@@ -2111,6 +2111,12 @@ def packing_order_candidates(
             continue
         # 荷受け画面と同じく、取り込んだ日を便の名前にする
         ts = r.created_at or r.updated_at
+        # 記録はUTC。そのまま日付にすると朝9時前の取り込みが前日の便になり、
+        # 荷受けタブ（日本時間）と便の名前が食い違うので、日本時間に直す
+        if ts:
+            if ts.tzinfo is None:
+                ts = ts.replace(tzinfo=timezone.utc)
+            ts = ts.astimezone(JST)
         label = f"{ts.month}/{ts.day}" if ts else "(日付なし)"
         if batch and label != batch:
             continue
