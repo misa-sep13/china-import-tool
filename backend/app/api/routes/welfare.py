@@ -825,7 +825,8 @@ def _import_rows(rows: list[dict], db: Session, *, source_file: str, clear_exist
             m.source_sheet or "",
         ), []).append((m.shipment_no, m.source_file))
     existing_work_keys: dict[tuple, list] = {}
-    for w in db.query(WelfareWorkInstruction).all():
+    for w in db.query(WelfareWorkInstruction).options(
+            defer(WelfareWorkInstruction.image_data_url)).all():
         existing_work_keys.setdefault((
             w.sku,
             _norm_url(w.buy_url),
@@ -2104,7 +2105,9 @@ def packing_order_candidates(
 
     grouped: dict[int, dict] = {}
     no_instruction: list = []
-    rows = db.query(WelfareWorkInstruction).all()
+    # 画像（base64）は使わないので読まない。全行ぶん載せるとメモリを食う
+    rows = db.query(WelfareWorkInstruction).options(
+        defer(WelfareWorkInstruction.image_data_url)).all()
     for r in rows:
         remaining = r.remaining_qty or 0
         if remaining <= 0:
