@@ -25,6 +25,8 @@ CATEGORIES = {
     "printing":    ("チラシ・印刷（プリントパック）", "variable"),
     "supplies":    ("消耗品・資材", "variable"),
     "membership":  ("研修・会費", "fixed"),
+    # 昔のAmazonアカウント（旧店舗）でのカード払い
+    "amazon_old":  ("Amazon（旧アカウント）", "variable"),
     "misc":        ("雑費", "variable"),
     # ヤマトはツールが請求書から送料を計上している。カードの引き落としは
     # その支払いなので、ここで費用にすると二重になる
@@ -40,6 +42,9 @@ RULES = [
     (("カード残高利用",), "balance"),
     (("LANCERS", "ランサーズ", "CROWDWORKS", "クラウドワークス"), "outsourcing"),
     (("MODEGI", "モデギ"), "consulting"),
+    (("AMAZONPAY", "AMZ*CLICKPOST"), "postage"),   # クリックポストのAmazon Pay払い
+    (("AMAZON.CO.JP",), "amazon_old"),
+    (("TAPCASH",), "software"),                      # tool4seller の利用料
     (("ADOBE", "OPENAI", "ANTHROPIC", "RENDER.COM", "CHATGPT", "CLAUDE"), "software"),
     (("POST OFFICE", "ユウビンキヨク", "CLICKPOST", "KURITSUKUPOSU", "クリツクポスト"), "postage"),
     (("PRINTPAC", "プリントパツク"), "printing"),

@@ -84,6 +84,19 @@ async def card_import(files: List[UploadFile] = File(...), db: Session = Depends
             "months": yms}
 
 
+@router.post("/card/reclassify")
+def card_reclassify(db: Session = Depends(get_db)):
+    """振り分けの決まりを変えたあと、手で決めていない行に決まりを当て直す。"""
+    n = 0
+    for t in db.query(CardTransaction).filter(CardTransaction.category_manual != True):
+        c = card_statement.classify(t.merchant)
+        if c != t.category:
+            t.category = c
+            n += 1
+    db.commit()
+    return {"ok": True, "changed": n}
+
+
 @router.get("/card/months")
 def card_months(db: Session = Depends(get_db)):
     """月ごと・費目ごとの合計。"""
