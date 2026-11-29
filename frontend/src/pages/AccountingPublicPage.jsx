@@ -1,5 +1,7 @@
 import { useEffect, useState } from 'react'
 import MonthlySummaryPage from './MonthlySummaryPage'
+import ProfitLossPage from './ProfitLossPage'
+import CardExpensePage from './CardExpensePage'
 import DepositBreakdownPage from './DepositBreakdownPage'
 import FreightByShipmentPage from './FreightByShipmentPage'
 import WholesaleInvoicePage from './WholesaleInvoicePage'
@@ -20,6 +22,8 @@ import PublicDocs from '../components/PublicDocs'
 
 const TABS = [
   { key: 'summary',   label: '📈 月次サマリー' },
+  { key: 'pl',        label: '📋 損益表' },
+  { key: 'card',      label: '💳 カード明細' },
   { key: 'deposit',   label: '💰 デポジット内訳' },
   { key: 'freight',   label: '🚢 便ごとの送料' },
   { key: 'wholesale', label: '🧾 卸の仕入' },
@@ -64,6 +68,8 @@ export default function AccountingPublicPage() {
       </div>
 
       {tab === 'summary' && <MonthlySummaryPage share={share} />}
+      {tab === 'pl' && <ProfitLossPage share={share} />}
+      {tab === 'card' && <CardExpensePage share={share} />}
       {tab === 'deposit' && <DepositBreakdownPage />}
       {tab === 'freight' && <FreightByShipmentPage />}
       {tab === 'wholesale' && <WholesaleInvoicePage />}

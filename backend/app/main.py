@@ -9,6 +9,7 @@ from app.api.routes import work_status
 from app.api.routes import mercari
 from app.api.routes import materials
 from app.api.routes import accounting
+from app.api.routes import card_expense
 from app.api.routes import rakuten_shipping_daily
 from app.api.routes import amazon_sales
 from app.api.routes import season as season_routes
@@ -91,6 +92,7 @@ def _migrate():
     import app.models.taotaro_send_order  # noqa: F401
     import app.models.bank_payment  # noqa: F401
     import app.models.taotaro_order_channel  # noqa: F401
+    import app.models.card_expense  # noqa: F401
     Base.metadata.create_all(bind=engine)
 
     migrations = [
@@ -2167,6 +2169,7 @@ app.include_router(work_status.router, prefix="/api")
 app.include_router(mercari.router, prefix="/api")
 app.include_router(materials.router, prefix="/api")
 app.include_router(accounting.router, prefix="/api")
+app.include_router(card_expense.router, prefix="/api")
 app.include_router(rakuten_shipping_daily.router, prefix="/api")
 app.include_router(amazon_sales.router, prefix="/api")
 app.include_router(season_routes.router, prefix="/api")

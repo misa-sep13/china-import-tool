@@ -5,6 +5,8 @@ import FreightByShipmentPage from './FreightByShipmentPage'
 import ImportTaxPage from './ImportTaxPage'
 import InventoryValuePage from './InventoryValuePage'
 import MonthlySummaryPage from './MonthlySummaryPage'
+import ProfitLossPage from './ProfitLossPage'
+import CardExpensePage from './CardExpensePage'
 import AccountingDocsPage from './AccountingDocsPage'
 import MonthlyAccountingDesignPage from './MonthlyAccountingDesignPage'
 import WholesaleInvoicePage from './WholesaleInvoicePage'
@@ -21,6 +23,8 @@ import WholesaleInvoicePage from './WholesaleInvoicePage'
 
 const TABS = [
   { key: 'summary',  label: '📈 月次サマリー' },
+  { key: 'pl',       label: '📋 損益表' },
+  { key: 'card',     label: '💳 カード明細' },
   { key: 'deposit',  label: '💰 デポジット内訳' },
   { key: 'freight',  label: '🚢 便ごとの送料' },
   { key: 'wholesale', label: '🧾 卸の仕入' },
@@ -135,6 +139,10 @@ export default function AccountingPage() {
       )}
 
       {tab === 'summary' && <><ShareLink /><MonthlySummaryPage /></>}
+
+      {tab === 'pl' && <ProfitLossPage />}
+
+      {tab === 'card' && <CardExpensePage />}
 
       {tab === 'freight' && <FreightByShipmentPage />}
 
