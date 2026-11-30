@@ -1885,6 +1885,45 @@ async def _secretary_notify():
         logger.warning(f"[scheduler] 秘書のLINEでエラー: {e}")
 
 
+def _rss_mb() -> float:
+    """このプロセスがいま使っているメモリ(MB)。Linux以外では0を返す。"""
+    try:
+        with open("/proc/self/status") as f:
+            for line in f:
+                if line.startswith("VmRSS:"):
+                    return int(line.split()[1]) / 1024
+    except Exception:
+        pass
+    return 0.0
+
+
+# Renderは512MB。ここを超えたら、どの巡回でも記録に残す
+_MEM_WARN_MB = 380.0
+_mem_peak = 0.0
+
+
+async def _job(name: str, coro):
+    """巡回を1本走らせて、増えたメモリを記録する。
+
+    512MBを超えて落ちたとき「そのとき何が動いていたか」が分からないと
+    直しようがない。1本ごとに前後のRSSを見て、大きく増えたものだけ出す。
+    例外はここで止める（1本の失敗で巡回全体が止まらないように）。
+    """
+    global _mem_peak
+    before = _rss_mb()
+    try:
+        await coro
+    except Exception as e:
+        logger.warning(f"[scheduler] {name} でエラー: {e}")
+    finally:
+        after = _rss_mb()
+        _mem_peak = max(_mem_peak, after)
+        if after - before >= 10 or after >= _MEM_WARN_MB:
+            logger.warning(
+                f"[mem] {name}: {before:.0f}MB → {after:.0f}MB "
+                f"(+{after - before:.0f}) これまでの最大 {_mem_peak:.0f}MB")
+
+
 async def _scheduler_loop():
     """1分ごとに受注差分の在庫同期＋RMS在庫取得、30分ごとにキャンセル再チェックを実行。
 
@@ -1897,48 +1936,53 @@ async def _scheduler_loop():
     while True:
         await asyncio.sleep(60)
         tick += 1
-        await _sync_rakuten_stock()
-        await _pull_rms_stock()
+        # 30分ごとに、何も起きていなくても今のメモリを残す。
+        # 落ちる前にじわじわ増えているのか、特定の巡回で跳ねるのかを見分けるため
+        if tick % 30 == 0:
+            logger.warning(f"[mem] 定時: {_rss_mb():.0f}MB / 512MB "
+                           f"（これまでの最大 {_mem_peak:.0f}MB）")
+        await _job("在庫同期", _sync_rakuten_stock())
+        await _job("RMS在庫取得", _pull_rms_stock())
         # 月末の在庫を自動で確定する。押し忘れるとその月の棚卸高が残らない
         try:
             _capture_month_end_inventory()
         except Exception as e:
             logger.warning(f"[scheduler] 期末在庫の自動確定でエラー: {e}")
         if tick % 30 == 0:
-            await _check_delayed_cancellations()
+            await _job("キャンセル再チェック", _check_delayed_cancellations())
         # 6時間ごと: 出品済みでASIN・FNSKUが空のSKUをAmazonから埋める。
         # 自己発送はFBA在庫の取り込みに出てこないので、ここが唯一の入り口
         if tick % 360 == 0:
-            await _fill_amazon_ids()
+            await _job("Amazon ID埋め", _fill_amazon_ids())
         # 10分ごと: 配送依頼が「お支払い待ち」になったらChatworkへ。
         # 支払いのお願いはメールで来るので、気づくのが遅れて出荷が遅れていた
         if tick % 10 == 0:
-            await _watch_send_orders()
+            await _job("配送依頼の見回り", _watch_send_orders())
         # 10分ごと: 配達が終わった便を見つけて入荷まで進める。
         # 就労支援から「届いた」と言われるまで入荷が立たず、遅れていた。
         # 配送依頼の見回りと重ならないよう、5分ずらして呼ぶ
         if tick % 10 == 5:
-            await _watch_deliveries()
+            await _job("配達の見回り", _watch_deliveries())
         # 2時間ごと: 輸入許可書をメールから拾い、原価の計算まで進める。
         # メールは1日に何度も来るものではないので、これくらいで足りる
         if tick % 120 == 20:
-            await _watch_permits()
+            await _job("輸入許可書の取り込み", _watch_permits())
         # 1時間ごとに見に行き、前回から20時間経っていたら走る。
         # 再起動で tick が戻っても、何度も走らないようにするため
         if tick % 60 == 0:
-            await _sync_amazon_daily_sales()
+            await _job("Amazon日別実績", _sync_amazon_daily_sales())
         # 5分ごと: 秘書の毎朝の知らせ。送る時刻かどうかは中で見る
         if tick % 5 == 0:
-            await _secretary_notify()
+            await _job("秘書の知らせ", _secretary_notify())
         # 20分ごと: タオタロウの動画をチャットワークへ。
         # 動画は1通数MBあるので、見出しだけ見て新しいものだけ落とす
         if tick % 20 == 0:
-            await _taotaro_videos()
+            await _job("タオタロウの動画", _taotaro_videos())
         # 1時間ごとに見に行き、前回から20時間経っていたら走る。
         # 卸への出金をMFから取り込む（月初のCSV入れを無くすため）。
         # ほかの1日1回の巡回と重ならないよう、ずらして呼ぶ
         if tick % 60 == 40:
-            await _bank_from_mf()
+            await _job("MFから銀行取込", _bank_from_mf())
 
 
 @asynccontextmanager
@@ -2063,6 +2107,26 @@ def _accounting_share_ok(request: _StarletteRequest) -> bool:
         _accounting_share_ok._cache = cached
     want = cached[1]
     return bool(want) and got == want
+
+
+@app.middleware("http")
+async def _memory_watch(request: _StarletteRequest, call_next):
+    """画面からの呼び出しで、メモリが大きく増えたものを記録する。
+
+    落ちるのは巡回のときとは限らない。どの口が重いのかが分からないと
+    512MBのまま収める直しようがないので、増えた分が大きいものだけ出す。
+    """
+    global _mem_peak
+    before = _rss_mb()
+    res = await call_next(request)
+    after = _rss_mb()
+    _mem_peak = max(_mem_peak, after)
+    if after - before >= 10 or after >= _MEM_WARN_MB:
+        logger.warning(
+            f"[mem] {request.method} {request.url.path}: "
+            f"{before:.0f}MB → {after:.0f}MB (+{after - before:.0f}) "
+            f"これまでの最大 {_mem_peak:.0f}MB")
+    return res
 
 
 @app.middleware("http")
