@@ -123,6 +123,7 @@ def _migrate():
         ("order_settings","cost_watch", "ALTER TABLE order_settings ADD COLUMN cost_watch TEXT"),
         ("order_settings","auto_cost_from_permit", "ALTER TABLE order_settings ADD COLUMN auto_cost_from_permit BOOLEAN DEFAULT TRUE"),
         ("order_settings","auto_receive_on_delivery", "ALTER TABLE order_settings ADD COLUMN auto_receive_on_delivery BOOLEAN DEFAULT TRUE"),
+        ("order_settings","auto_bank_from_mf", "ALTER TABLE order_settings ADD COLUMN auto_bank_from_mf BOOLEAN DEFAULT TRUE"),
         ("order_settings","receive_remind_days", "ALTER TABLE order_settings ADD COLUMN receive_remind_days INTEGER DEFAULT 2"),
         ("amazon_listing_children","attrs", "ALTER TABLE amazon_listing_children ADD COLUMN attrs TEXT"),
         ("order_settings","cny_closed_before",   "ALTER TABLE order_settings ADD COLUMN cny_closed_before INTEGER DEFAULT 7"),
@@ -1800,6 +1801,36 @@ async def _sync_amazon_daily_sales():
         logger.warning(f"[scheduler] Amazonの日別実績でエラー: {e}")
 
 
+async def _bank_from_mf():
+    """卸への出金を、マネーフォワードが集めた明細から取り込む。1日1回。
+
+    これまで月初に楽天銀行のCSVを手で入れていたぶん。
+    何度流しても同じ出金は増えないので、毎日呼んでよい。
+    """
+    def _run():
+        from app.core.database import SessionLocal
+        from app.services.bank_mf_sync import daily_tick
+        db = SessionLocal()
+        try:
+            return daily_tick(db)
+        finally:
+            db.close()
+    try:
+        out = await asyncio.to_thread(_run)
+        if out and not out.get("skipped"):
+            logger.info(f"[scheduler] 卸の出金をMFから: {out}")
+            if out.get("added"):
+                detail = "・".join(f"{k}{v}件"
+                                   for k, v in (out.get("suppliers") or {}).items())
+                _log_auto("bank_mf_sync", "both",
+                          f"卸への出金を{out['added']}件入れました"
+                          + (f"（{detail}）" if detail else ""))
+    except Exception as e:
+        logger.warning(f"[scheduler] 卸の出金の取り込みでエラー: {e}")
+        _log_auto("bank_mf_sync", "both",
+                  f"卸への出金を取り込めませんでした：{e}", status="error")
+
+
 async def _taotaro_videos():
     """タオタロウから届いた動画を、チャットワークの北田しずくさんへ流す。
 
@@ -1900,6 +1931,11 @@ async def _scheduler_loop():
         # 動画は1通数MBあるので、見出しだけ見て新しいものだけ落とす
         if tick % 20 == 0:
             await _taotaro_videos()
+        # 1時間ごとに見に行き、前回から20時間経っていたら走る。
+        # 卸への出金をMFから取り込む（月初のCSV入れを無くすため）。
+        # ほかの1日1回の巡回と重ならないよう、ずらして呼ぶ
+        if tick % 60 == 40:
+            await _bank_from_mf()
 
 
 @asynccontextmanager

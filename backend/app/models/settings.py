@@ -57,6 +57,9 @@ class OrderSettings(Base):
     # 配達が終わった便を、自動で入荷（在庫加算）するか。
     # 止めたいときは画面のスイッチで切る
     auto_receive_on_delivery = Column(Boolean, default=True)
+    # 卸への出金を、マネーフォワードが集めた明細から自動で取り込むか。
+    # 止めると月初に楽天銀行のCSVを手で入れることになる
+    auto_bank_from_mf = Column(Boolean, default=True)
     # 配達済のまま入荷されない便に催促を出すまでの日数
     receive_remind_days = Column(Integer, default=2)
     # FBAに何日分の在庫を持たせるか。0なら無料保管日数から自動で出す
