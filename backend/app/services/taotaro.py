@@ -26,6 +26,10 @@ from app.core.config import settings
 TIMEOUT = 30
 # 残りがこれを下回ったら少し待つ。一覧を全ページ取るときに効く
 RATE_LOW = 5
+# 一時的な不調のときに待つ秒数。この回数だけ送り直す（GETのみ）
+_RETRY_WAITS = (2, 5)
+# 向こう側の一時的な不調。429は呼びすぎ
+_RETRY_STATUS = {429, 500, 502, 503, 504}
 
 
 class TaotaroError(Exception):
@@ -64,23 +68,47 @@ def _request(path: str, params: Optional[dict] = None,
         "User-Agent": "china-import-tool/1.0",
     })
 
-    try:
-        with urllib.request.urlopen(req, timeout=TIMEOUT) as res:
-            raw = res.read()
-            remaining = res.headers.get("X-RateLimit-Remaining")
-    except urllib.error.HTTPError as e:
-        raw = e.read()
-        remaining = e.headers.get("X-RateLimit-Remaining")
+    # タオタロウが重い日があり、1回のタイムアウトで処理ごと落ちていた。
+    # 発注済の突き合わせはタオタロウを17回続けて呼ぶので、どれか1つが
+    # 30秒を超えると全部やり直しになる（GitHub Actions #80 がこれ）。
+    # 少し待って送り直す。
+    #
+    # 送り直すのはGETだけ。POSTは配送依頼の作成などで、返事が来ないまま
+    # 向こうでは成立していることがある。送り直すと二重に作ってしまう
+    last = None
+    for attempt in range(len(_RETRY_WAITS) + 1):
         try:
-            j = json.loads(raw)
-        except Exception:
-            raise TaotaroError(f"タオタロウAPIがエラーを返しました（HTTP {e.code}）",
-                               status=e.code)
-        # 存在しないパスのときだけ code を含まない形で返ってくる
-        raise TaotaroError(j.get("message") or f"HTTP {e.code}",
-                           code=j.get("code") or 0, status=e.code)
-    except Exception as e:
-        raise TaotaroError(f"タオタロウAPIに繋がりませんでした（{type(e).__name__}）")
+            with urllib.request.urlopen(req, timeout=TIMEOUT) as res:
+                raw = res.read()
+                remaining = res.headers.get("X-RateLimit-Remaining")
+            break
+        except urllib.error.HTTPError as e:
+            raw = e.read()
+            remaining = e.headers.get("X-RateLimit-Remaining")
+            if (e.code in _RETRY_STATUS and method == "GET"
+                    and attempt < len(_RETRY_WAITS)):
+                time.sleep(_RETRY_WAITS[attempt])
+                continue
+            try:
+                j = json.loads(raw)
+            except Exception:
+                raise TaotaroError(
+                    f"タオタロウAPIがエラーを返しました（HTTP {e.code}）",
+                    status=e.code)
+            # 存在しないパスのときだけ code を含まない形で返ってくる
+            raise TaotaroError(j.get("message") or f"HTTP {e.code}",
+                               code=j.get("code") or 0, status=e.code)
+        except Exception as e:
+            last = e
+            if method == "GET" and attempt < len(_RETRY_WAITS):
+                time.sleep(_RETRY_WAITS[attempt])
+                continue
+            raise TaotaroError(
+                f"タオタロウAPIに繋がりませんでした（{type(e).__name__}）")
+    else:
+        raise TaotaroError(
+            "タオタロウAPIに繋がりませんでした"
+            f"（{type(last).__name__ if last else 'Timeout'}・再試行しても駄目でした）")
 
     try:
         j = json.loads(raw)
