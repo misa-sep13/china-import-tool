@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react'
+import { Fragment, useEffect, useState } from 'react'
 import api from '../api/client'
 
 /**
@@ -160,6 +160,9 @@ export default function ProfitLossPage({ share = '' }) {
   const [err, setErr] = useState('')
   // 決算は税抜なので既定は税抜。請求書と見比べるときだけ税込にする
   const [tax, setTax] = useState('ex')
+  // ▼で開いた行。全部開くボタンもある
+  const [open, setOpen] = useState({})
+  const [allOpen, setAllOpen] = useState(false)
 
   const load = () => {
     setErr('')
@@ -192,16 +195,38 @@ export default function ProfitLossPage({ share = '' }) {
         {rows.length === 0 && (
           <tr><td colSpan={3} style={{ padding: '2px 22px', color: '#94a3b8', fontSize: 12 }}>なし</td></tr>
         )}
-        {rows.map((r, i) => (
-          <tr key={i} style={{ borderBottom: '1px solid #f1f5f9' }}>
-            <td style={{ padding: '4px 10px 4px 22px' }}>
-              {r.label}
-              {r.note && <div style={{ fontSize: 11, color: '#b45309' }}>{r.note}</div>}
-            </td>
-            <td style={{ padding: '4px 10px', fontSize: 11, color: '#94a3b8', whiteSpace: 'nowrap' }}>{r.source}</td>
-            <td style={{ padding: '4px 10px', textAlign: 'right', whiteSpace: 'nowrap' }}>{yen(r.amount)}</td>
-          </tr>
-        ))}
+        {rows.map((r, i) => {
+          const k = `${key}-${i}`
+          const has = (r.details || []).length > 0
+          const isOpen = allOpen || open[k]
+          return (
+            <Fragment key={k}>
+              <tr style={{ borderBottom: '1px solid #f1f5f9', cursor: has ? 'pointer' : undefined }}
+                onClick={() => has && setOpen(o => ({ ...o, [k]: !isOpen }))}>
+                <td style={{ padding: '4px 10px 4px 22px' }}>
+                  <span style={{ display: 'inline-block', width: 14, color: '#64748b', fontSize: 11 }}>
+                    {has ? (isOpen ? '▼' : '▶') : ''}
+                  </span>
+                  {r.label}
+                  {r.note && <div style={{ fontSize: 11, color: '#b45309', marginLeft: 14 }}>{r.note}</div>}
+                </td>
+                <td style={{ padding: '4px 10px', fontSize: 11, color: '#94a3b8', whiteSpace: 'nowrap' }}>{r.source}</td>
+                <td style={{ padding: '4px 10px', textAlign: 'right', whiteSpace: 'nowrap' }}>{yen(r.amount)}</td>
+              </tr>
+              {has && isOpen && r.details.map((x, j) => (
+                <tr key={j} style={{ background: '#f8fafc', fontSize: 12,
+                  color: x.head ? '#334155' : '#475569' }}>
+                  <td style={{ padding: '2px 10px 2px 50px', fontWeight: x.head ? 700 : 400 }} colSpan={2}>
+                    {x.label}
+                    {x.note && <span style={{ marginLeft: 8, fontSize: 11, color: '#94a3b8' }}>{x.note}</span>}
+                  </td>
+                  <td style={{ padding: '2px 10px', textAlign: 'right', whiteSpace: 'nowrap',
+                    fontWeight: x.head ? 700 : 400 }}>{yen(x.amount)}</td>
+                </tr>
+              ))}
+            </Fragment>
+          )
+        })}
         {line(`${SECTION[key]} 計`, pl.totals[key])}
       </>
     )
@@ -219,6 +244,9 @@ export default function ProfitLossPage({ share = '' }) {
               onClick={() => setTax(k)}>{l}</button>
           ))}
         </div>
+        <button className="btn btn-sm btn-secondary" onClick={() => { setAllOpen(!allOpen); setOpen({}) }}>
+          {allOpen ? '内訳をたたむ' : '内訳を全部開く'}
+        </button>
         <span style={{ fontSize: 12, color: '#64748b' }}>
           {tax === 'ex'
             ? '全部を税抜に揃えています。払った額（税込）の行は1.1で割っています。消費税のかからないもの（中国輸入・関税・外貨払い・人件費など）はそのままです。'

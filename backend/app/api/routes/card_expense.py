@@ -292,11 +292,35 @@ def profit_and_loss(ym: str, tax: str = "ex", db: Session = Depends(get_db)):
 
     sections = {k: [] for k in ("sales", "cogs", "variable", "fixed", "non_op_in", "non_op_out")}
 
-    def add(sec, label, amount, source, note=""):
+    def add(sec, label, amount, source, note="", details=None):
         if amount is None or round(amount) == 0:
             return
         sections[sec].append({"label": label, "amount": round(amount),
-                              "source": source, "note": note})
+                              "source": source, "note": note,
+                              # ▼で開く内訳。合計と同じ基準（税抜／税込）に揃えてある
+                              "details": [x for x in (details or [])
+                                          if x.get("head") or x.get("amount") is None
+                                          or round(x["amount"]) != 0]})
+
+    def d(label, amount, note="", head=False):
+        return {"label": label, "amount": None if amount is None else round(amount),
+                "note": note, "head": head}
+
+    from app.models.billing_line import BillingLine
+    from app.models.taotaro_transaction import TaotaroTransaction
+
+    def bill_details(source, buckets):
+        """請求書の行を品目ごとに。楽天・ヤマトとも税抜で入っている。"""
+        agg: dict = defaultdict(float)
+        for b in db.query(BillingLine).filter(BillingLine.source == source,
+                                              BillingLine.ym == ym,
+                                              BillingLine.bucket.in_(buckets)):
+            nm = (b.name or b.bucket or "").strip()
+            agg[nm] += (b.amount or 0) * (R if (inc_mode and b.taxable is not False) else 1)
+        return [d(k, v) for k, v in sorted(agg.items(), key=lambda x: -x[1])]
+
+    PNAMES = {"goods": "商品代", "domestic": "中国国内送料", "agency": "代行手数料",
+              "international": "国際送料", "customs_fee": "通関手数料", "duty": "関税"}
 
     has_sales = bool(s and s.get("has_rakuten_sales"))
     if s:
@@ -308,31 +332,78 @@ def profit_and_loss(ym: str, tax: str = "ex", db: Session = Depends(get_db)):
             manu = s.get("manu_cogs") or 0
             amz = s.get("amazon_cogs") or 0
             manu_v = from_ex(manu)
+            det = [d("中国輸入（楽天向け）", china, head=True),
+                   d("　期首在庫", s.get("inventory_begin"))]
+            for k, v in (s.get("purchase") or {}).items():
+                det.append(d(f"　＋ 仕入 {PNAMES.get(k, k)}", v))
+            det.append(d("　− 期末在庫", s.get("inventory_end")))
+            inv_ok = s.get("manu_method") == "inventory"
+            det.append(d("メーカー品", manu_v, head=True,
+                         note="" if inv_ok else "在庫の記録が無いので、売れた数×原価で出しています"))
+            if inv_ok:
+                det.append(d("　期首在庫", from_ex(s.get("manu_inventory_begin") or 0)))
+                for sup, x in (s.get("manu_by_supplier") or {}).items():
+                    det.append(d(f"　＋ 仕入 {sup}", from_ex(x.get("used") or 0)))
+                det.append(d("　− 期末在庫", from_ex(s.get("manu_inventory_end") or 0)))
+            amz_ok = s.get("amazon_method") == "inventory"
+            det.append(d("Amazon向け", amz, head=True,
+                         note="" if amz_ok else "Amazonの在庫の記録がまだ無いので、仕入は全部在庫に積んでいます"))
+            if amz_ok:
+                det.append(d("　期首在庫", s.get("amazon_inventory_begin")))
+                for k, v in (s.get("purchase_amazon") or {}).items():
+                    det.append(d(f"　＋ 仕入 {PNAMES.get(k, k)}", v))
+                det.append(d("　− 期末在庫", s.get("amazon_inventory_end")))
             add("cogs", "売上原価（期首＋仕入−期末）", china + manu_v + amz, "月次サマリー",
-                f"中国輸入 {round(china):,}／メーカー品 {round(manu_v):,}／Amazon {round(amz):,}")
+                f"中国輸入 {round(china):,}／メーカー品 {round(manu_v):,}／Amazon {round(amz):,}",
+                details=det)
         sga = s.get("sga") or {}
         src = s.get("sga_source") or {}
-        add("variable", "ヤマト送料", from_ex(sga.get("shipping") or 0), "ヤマトの請求書")
+        add("variable", "ヤマト送料", from_ex(sga.get("shipping") or 0), "ヤマトの請求書",
+            details=bill_details("yamato", ["shipping"]))
         add("fixed", "楽天 出店料・決済・システム利用料など", from_ex(sga.get("platform_fee") or 0),
-            "楽天の内訳書" if src.get("platform_fee") == "invoice" else "率からの見込み")
+            "楽天の内訳書" if src.get("platform_fee") == "invoice" else "率からの見込み",
+            details=(bill_details("rakuten_rms", ["payment_fee", "system_fee", "rent", "other"])
+                     if src.get("platform_fee") == "invoice" else []))
         add("fixed", "楽天 広告（RPPなど）", from_ex(sga.get("ad") or 0),
-            "楽天の内訳書" if src.get("ad") == "invoice" else "広告の実績")
+            "楽天の内訳書" if src.get("ad") == "invoice" else "広告の実績",
+            details=bill_details("rakuten_rms", ["ad"]) if src.get("ad") == "invoice" else [])
         # ポイント原資は消費税がかからない（クーポンも含めて分けられないので非課税として扱う）
         add("fixed", "楽天 ポイント・クーポン", sga.get("promo") or 0,
-            "楽天の内訳書" if src.get("promo") == "invoice" else "見込み")
-        add("fixed", "代行（タオタロウ）の月会費など", sga.get("fixed") or 0, "タオタロウの明細")
+            "楽天の内訳書" if src.get("promo") == "invoice" else "見込み",
+            details=bill_details("rakuten_rms", ["promo"]) if src.get("promo") == "invoice" else [])
+        # 代行の月会費など（元建て。その月のレートで円に）
+        rate = s.get("rate") or 0
+        fee_agg: dict = defaultdict(float)
+        for t in db.query(TaotaroTransaction).filter(TaotaroTransaction.ym == ym,
+                                                     TaotaroTransaction.category == "fee"):
+            fee_agg[(t.action or "その他").strip()] += -(t.money or 0) * rate
+        add("fixed", "代行（タオタロウ）の月会費など", sga.get("fixed") or 0, "タオタロウの明細",
+            details=[d(k, v) for k, v in sorted(fee_agg.items(), key=lambda x: -x[1])])
 
     # 就労支援の作業代（作業依頼の金額。税込）
-    work = sum((o.amount or 0) for o in db.query(WelfarePackingOrder)
-               .filter(WelfarePackingOrder.order_month == ym))
-    add("cogs", "就労支援作業代", from_inc(work), "就労支援の作業依頼")
+    orders = db.query(WelfarePackingOrder).filter(WelfarePackingOrder.order_month == ym).all()
+    work = sum((o.amount or 0) for o in orders)
+    add("cogs", "就労支援作業代", from_inc(work), "就労支援の作業依頼",
+        details=[d(f"{(o.order_date or '')[5:]} {o.name_jp or o.sku or ''} × {o.set_count or 0}",
+                   from_inc(o.amount or 0)) for o in orders])
 
     # カード。円での国内の支払いは税込、外貨払い（海外のサービス）は消費税なし
     card: dict = defaultdict(float)
+    card_rows: dict = defaultdict(list)
     card_unknown = 0
-    for t in db.query(CardTransaction).filter(CardTransaction.ym == ym):
+    for t in (db.query(CardTransaction).filter(CardTransaction.ym == ym)
+              .order_by(CardTransaction.used_on)):
         amt = t.amount or 0
-        card[t.category] += amt if (t.currency or "JPY") != "JPY" else from_inc(amt)
+        foreign = (t.currency or "JPY") != "JPY"
+        v = amt if foreign else from_inc(amt)
+        card[t.category] += v
+        notes = []
+        if foreign and t.fx_amount:
+            notes.append(f"{t.fx_amount:g} {t.currency}（消費税なし）")
+        if t.note:
+            notes.append(t.note)
+        card_rows[t.category].append(d(f"{(t.used_on or '')[5:]} {t.merchant}", v,
+                                       note=" ".join(notes)))
         if t.category == "unknown":
             card_unknown += 1
     for cat, amt in card.items():
@@ -340,7 +411,8 @@ def profit_and_loss(ym: str, tax: str = "ex", db: Session = Depends(get_db)):
         if grp == "skip":
             continue
         add(grp, label, amt, "UPSIDERカード",
-            f"費目が決まっていない明細が{card_unknown}件" if cat == "unknown" else "")
+            f"費目が決まっていない明細が{card_unknown}件" if cat == "unknown" else "",
+            details=card_rows[cat])
 
     # 手入力
     for r in db.query(ManualExpense).filter(ManualExpense.ym == ym).order_by(ManualExpense.id):
