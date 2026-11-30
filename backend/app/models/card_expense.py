@@ -59,5 +59,15 @@ class ManualExpense(Base):
     # 金額に消費税が入っているか。人件費・社保・利息・補填などは入っていない
     taxable = Column(Boolean, default=True)
 
+    # どこから来た行か。manual … 画面で手入力 / bank … 銀行の出金から自動
+    # 自動のぶんは毎日作り直すので、手で直したものを消さないよう分けて持つ
+    source = Column(String, default="manual")
+    # 自動のときの出どころ（銀行の出金のkey）。二重に作らないための目印
+    ref = Column(String, index=True)
+    # どの販路の費用か。rakuten / amazon / both
+    # 販管費・外注費はこれまで全部楽天に寄せていたが、ランサーズはAmazon、
+    # KANATAもAmazonが大半なので、販路別の利益が歪む
+    channel = Column(String, default="rakuten")
+
     created_at = Column(DateTime(timezone=True), server_default=func.now())
     updated_at = Column(DateTime(timezone=True), server_default=func.now(), onupdate=func.now())

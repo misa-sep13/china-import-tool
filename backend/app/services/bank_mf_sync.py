@@ -91,6 +91,14 @@ def daily_tick(db: Session, min_hours: int = 20,
     for r in fresh:
         db.add(BankPayment(**r))
 
+    # 同じ明細から外注費も立てる。KANATAは請求書＋銀行振込で、
+    # カードにも卸の仕入にも出てこないため、ここでしか拾えない
+    try:
+        from app.services import outsourcing_from_bank
+        out_res = outsourcing_from_bank.apply(db, mine)
+    except Exception:
+        out_res = {"error": True}
+
     row = _sync_row(db)
     row.last_run_at = now
     row.last_error = None
@@ -100,4 +108,5 @@ def daily_tick(db: Session, min_hours: int = 20,
     for r in fresh:
         by_sup[r["supplier"]] = by_sup.get(r["supplier"], 0) + 1
     return {"skipped": False, "found": len(rows), "added": len(fresh),
-            "from": f_day, "to": t_day, "suppliers": by_sup}
+            "from": f_day, "to": t_day, "suppliers": by_sup,
+            "outsourcing": out_res}

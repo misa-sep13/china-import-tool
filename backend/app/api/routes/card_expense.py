@@ -181,13 +181,16 @@ class ManualIn(BaseModel):
     note: Optional[str] = None
     recurring: Optional[bool] = None
     taxable: Optional[bool] = None
+    channel: Optional[str] = None   # rakuten / amazon / both
 
 
 def _manual_out(r: ManualExpense) -> dict:
     return {"id": r.id, "ym": r.ym, "group": r.group, "item": r.item,
             "amount": r.amount or 0, "note": r.note or "",
             "recurring": bool(r.recurring),
-            "taxable": r.taxable is not False}
+            "taxable": r.taxable is not False,
+            "source": r.source or "manual", "ref": r.ref,
+            "channel": r.channel or "rakuten"}
 
 
 @router.get("/manual")
@@ -209,7 +212,8 @@ def manual_add(data: ManualIn, db: Session = Depends(get_db)):
                       item=data.item.strip(), amount=data.amount or 0,
                       note=data.note, recurring=bool(data.recurring),
                       taxable=(data.taxable if data.taxable is not None
-                               else _default_taxable(data.item)))
+                               else _default_taxable(data.item)),
+                      channel=(data.channel or "rakuten"), source="manual")
     db.add(r)
     db.commit()
     db.refresh(r)
@@ -221,7 +225,8 @@ def manual_update(row_id: int, data: ManualIn, db: Session = Depends(get_db)):
     r = db.query(ManualExpense).filter(ManualExpense.id == row_id).first()
     if not r:
         raise HTTPException(404, "行が見つかりません")
-    for k in ("group", "item", "amount", "note", "recurring", "taxable"):
+    for k in ("group", "item", "amount", "note", "recurring", "taxable",
+              "channel"):
         v = getattr(data, k)
         if v is not None:
             if k == "group" and v not in MANUAL_GROUPS:

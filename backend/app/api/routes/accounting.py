@@ -1506,5 +1506,11 @@ def bank_import_mf(start_date: str, end_date: str, dry_run: bool = False,
     for r in fresh:
         db.add(BankPayment(**r))
     db.commit()
+
+    # 同じ明細から外注費（KANATAなど）も立てる。銀行振込で、カードにも
+    # 卸の仕入にも出てこないため、ここでしか拾えない
+    from app.services import outsourcing_from_bank
+    result["outsourcing"] = outsourcing_from_bank.apply(db, mine)
+
     result["added"] = len(fresh)
     return result
