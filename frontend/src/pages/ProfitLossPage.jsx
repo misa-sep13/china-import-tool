@@ -31,7 +31,7 @@ function recentMonths(n = 18) {
 
 function ManualEditor({ ym, onChanged }) {
   const [data, setData] = useState(null)
-  const [form, setForm] = useState({ group: 'variable', item: '', amount: '', recurring: false })
+  const [form, setForm] = useState({ group: 'variable', item: '', amount: '', recurring: false, taxable: true })
   const [busy, setBusy] = useState(false)
 
   const load = () => api.get('/accounting/manual', { params: { ym } }).then(r => setData(r.data))
@@ -68,7 +68,8 @@ function ManualEditor({ ym, onChanged }) {
       <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
         <b>手で入れる数字（{ym}）</b>
         <span style={{ fontSize: 12, color: '#64748b' }}>
-          明細から取れないもの。「毎月」に印を付けた行は、次の月で「前月から写す」で引き継げます。
+          明細から取れないもの。金額は払った額のまま入れてください（「税込」の印で税抜に直します）。
+          「毎月」に印を付けた行は、次の月で「前月から写す」で引き継げます。
         </span>
         <button className="btn btn-sm btn-secondary" style={{ marginLeft: 'auto' }}
           disabled={busy} onClick={copyPrev}>前月から写す</button>
@@ -93,9 +94,13 @@ function ManualEditor({ ym, onChanged }) {
                   onBlur={e => Number(e.target.value) !== r.amount && update(r, { amount: Number(e.target.value) || 0 })}
                   style={{ width: '100%', fontSize: 13, textAlign: 'right' }} />
               </td>
-              <td style={{ padding: 4, width: 70, whiteSpace: 'nowrap', fontSize: 12 }}>
+              <td style={{ padding: 4, width: 130, whiteSpace: 'nowrap', fontSize: 12 }}>
                 <label><input type="checkbox" defaultChecked={r.recurring}
                   onChange={e => update(r, { recurring: e.target.checked })} /> 毎月</label>
+                {' '}
+                <label title="金額に消費税が入っているか（人件費・社保・利息などは外す）">
+                  <input type="checkbox" defaultChecked={r.taxable}
+                    onChange={e => update(r, { taxable: e.target.checked })} /> 税込</label>
               </td>
               <td style={{ padding: 4, width: 50 }}>
                 <button className="btn btn-sm btn-secondary" onClick={() => remove(r)}>消す</button>
@@ -114,7 +119,10 @@ function ManualEditor({ ym, onChanged }) {
                 onChange={e => {
                   const item = e.target.value
                   const s = data.suggest.find(x => x.item === item)
-                  setForm({ ...form, item, group: s ? s.group : form.group })
+                  // 人件費・社保・利息などは消費税がかからない
+                  const noTax = /人件費|給与|給料|役員報酬|社保|雇保|保険料|利息|補填|租税公課/.test(item)
+                    || (/家賃/.test(item) && !/倉庫|事務所/.test(item))
+                  setForm({ ...form, item, group: s ? s.group : form.group, taxable: !noTax })
                 }}
                 style={{ width: '100%', fontSize: 13 }} />
               <datalist id="manual-suggest">
@@ -130,6 +138,10 @@ function ManualEditor({ ym, onChanged }) {
             <td style={{ padding: 4, fontSize: 12, whiteSpace: 'nowrap' }}>
               <label><input type="checkbox" checked={form.recurring}
                 onChange={e => setForm({ ...form, recurring: e.target.checked })} /> 毎月</label>
+              {' '}
+              <label title="金額に消費税が入っているか（人件費・社保・利息などは外す）">
+                <input type="checkbox" checked={form.taxable}
+                  onChange={e => setForm({ ...form, taxable: e.target.checked })} /> 税込</label>
             </td>
             <td style={{ padding: 4 }}>
               <button className="btn btn-sm btn-primary" disabled={busy || !form.item.trim()} onClick={add}>足す</button>
@@ -146,14 +158,16 @@ export default function ProfitLossPage({ share = '' }) {
   const [ym, setYm] = useState(months[1])   // 締まった前月から
   const [pl, setPl] = useState(null)
   const [err, setErr] = useState('')
+  // 決算は税抜なので既定は税抜。請求書と見比べるときだけ税込にする
+  const [tax, setTax] = useState('ex')
 
   const load = () => {
     setErr('')
-    api.get('/accounting/pl', { params: { ym } })
+    api.get('/accounting/pl', { params: { ym, tax } })
       .then(r => setPl(r.data))
       .catch(e => setErr(e.response?.data?.detail || e.message))
   }
-  useEffect(() => { setPl(null); load() }, [ym])
+  useEffect(() => { setPl(null); load() }, [ym, tax])
 
   const line = (label, amount, opts = {}) => (
     <tr style={{ borderTop: opts.strong ? '2px solid #cbd5e1' : undefined,
@@ -199,8 +213,16 @@ export default function ProfitLossPage({ share = '' }) {
         <select value={ym} onChange={e => setYm(e.target.value)} style={{ fontSize: 14, padding: '4px 8px' }}>
           {months.map(m => <option key={m} value={m}>{m.replace('-', '年')}月</option>)}
         </select>
+        <div style={{ display: 'flex', gap: 4 }}>
+          {[['ex', '税抜（決算と同じ）'], ['inc', '税込（請求額と見比べる）']].map(([k, l]) => (
+            <button key={k} className={`btn btn-sm ${tax === k ? 'btn-primary' : 'btn-secondary'}`}
+              onClick={() => setTax(k)}>{l}</button>
+          ))}
+        </div>
         <span style={{ fontSize: 12, color: '#64748b' }}>
-          売上は税込、楽天の手数料とヤマト送料は請求書の税抜、カードと手入力は支払った額です。
+          {tax === 'ex'
+            ? '全部を税抜に揃えています。払った額（税込）の行は1.1で割っています。消費税のかからないもの（中国輸入・関税・外貨払い・人件費など）はそのままです。'
+            : '全部を税込に揃えています。請求書・明細の金額と見比べるときに使います。'}
         </span>
       </div>
 

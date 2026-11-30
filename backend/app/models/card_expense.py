@@ -56,6 +56,8 @@ class ManualExpense(Base):
     note = Column(Text)
     # 毎月同じ額の行（人件費など）。「前月から写す」で次の月に引き継ぐ
     recurring = Column(Boolean, default=False)
+    # 金額に消費税が入っているか。人件費・社保・利息・補填などは入っていない
+    taxable = Column(Boolean, default=True)
 
     created_at = Column(DateTime(timezone=True), server_default=func.now())
     updated_at = Column(DateTime(timezone=True), server_default=func.now(), onupdate=func.now())

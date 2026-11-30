@@ -31,7 +31,7 @@ MANUAL_GROUPS = {
 # 利益表で使っていた行。手入力の候補として画面に出す
 MANUAL_SUGGEST = [
     ("sales", "メルカリ"),
-    ("cogs", "KANATA外注費"), ("cogs", "就労支援倉庫代"),
+    ("cogs", "KANATA外注費"), ("fixed", "家賃（就労支援倉庫）"),
     ("variable", "人件費"), ("variable", "通勤手当"), ("variable", "社保・雇保"),
     ("variable", "振込手数料"), ("variable", "別納送料"), ("variable", "EMS通関料"),
     ("variable", "郵便書簡"), ("variable", "送料用切手代"), ("variable", "材料費"),
@@ -40,6 +40,22 @@ MANUAL_SUGGEST = [
     ("non_op_in", "ヤマト補填"), ("non_op_in", "雑収入"),
     ("non_op_out", "支払利息"),
 ]
+
+
+# 消費税がかからない項目（金額をそのまま使う）
+NON_TAXABLE_WORDS = ("人件費", "給与", "給料", "役員報酬", "社保", "雇保", "保険料",
+                     "利息", "補填", "租税公課", "家賃")
+
+
+def _default_taxable(item: str) -> bool:
+    """手入力の行の既定。家賃は住まいなら非課税だが、倉庫・事務所は課税。
+
+    就労支援の倉庫代は課税なので「家賃」の語だけでは決めない（倉庫・事務所なら課税）。
+    """
+    t = item or ""
+    if "倉庫" in t or "事務所" in t:
+        return True
+    return not any(w in t for w in NON_TAXABLE_WORDS)
 
 
 # ---------- カード明細 ----------
@@ -164,12 +180,14 @@ class ManualIn(BaseModel):
     amount: Optional[float] = None
     note: Optional[str] = None
     recurring: Optional[bool] = None
+    taxable: Optional[bool] = None
 
 
 def _manual_out(r: ManualExpense) -> dict:
     return {"id": r.id, "ym": r.ym, "group": r.group, "item": r.item,
             "amount": r.amount or 0, "note": r.note or "",
-            "recurring": bool(r.recurring)}
+            "recurring": bool(r.recurring),
+            "taxable": r.taxable is not False}
 
 
 @router.get("/manual")
@@ -189,7 +207,9 @@ def manual_add(data: ManualIn, db: Session = Depends(get_db)):
         raise HTTPException(400, "区分が違います")
     r = ManualExpense(ym=data.ym, group=data.group or "variable",
                       item=data.item.strip(), amount=data.amount or 0,
-                      note=data.note, recurring=bool(data.recurring))
+                      note=data.note, recurring=bool(data.recurring),
+                      taxable=(data.taxable if data.taxable is not None
+                               else _default_taxable(data.item)))
     db.add(r)
     db.commit()
     db.refresh(r)
@@ -201,7 +221,7 @@ def manual_update(row_id: int, data: ManualIn, db: Session = Depends(get_db)):
     r = db.query(ManualExpense).filter(ManualExpense.id == row_id).first()
     if not r:
         raise HTTPException(404, "行が見つかりません")
-    for k in ("group", "item", "amount", "note", "recurring"):
+    for k in ("group", "item", "amount", "note", "recurring", "taxable"):
         v = getattr(data, k)
         if v is not None:
             if k == "group" and v not in MANUAL_GROUPS:
@@ -234,7 +254,7 @@ def manual_copy_prev(ym: str, db: Session = Depends(get_db)):
         if (s.group, s.item) in have:
             continue
         db.add(ManualExpense(ym=ym, group=s.group, item=s.item, amount=s.amount,
-                             note=s.note, recurring=True))
+                             note=s.note, recurring=True, taxable=s.taxable))
         n += 1
     db.commit()
     return {"ok": True, "copied": n}
@@ -243,55 +263,76 @@ def manual_copy_prev(ym: str, db: Session = Depends(get_db)):
 # ---------- 損益表 ----------
 
 @router.get("/pl")
-def profit_and_loss(ym: str, db: Session = Depends(get_db)):
+def profit_and_loss(ym: str, tax: str = "ex", db: Session = Depends(get_db)):
     """その月の損益表。楽天利益表と同じ並び（売上 → 原価 → 変動費 → 固定費 → 営業外）。
 
+    tax="ex"（既定）… 全部を税抜に揃える（決算と同じ見方）
+    tax="inc"         … 全部を税込に揃える（請求額・支払額と見比べる用）
+
+    取り込んだ数字の基準は項目で違うので、行ごとに揃える。
+      売上（楽天・Amazon）… 税込で入っている
+      中国輸入の原価・関税・代行の月会費・外貨のカード払い … 消費税がかからない（どちらでも同じ）
+      メーカー品の原価・楽天の手数料・ヤマト送料 … 税抜で入っている
+      就労支援作業代・国内のカード払い・手入力（課税） … 税込（払った額）で入っている
     各行に「どこから取った数字か」を付ける。空の行は出さない。
     """
     from app.api.routes.accounting import monthly_summary
     from app.models.welfare import WelfarePackingOrder
+
+    R = 1.1
+    inc_mode = tax == "inc"
+
+    def from_inc(v):   # 税込で入っている数字
+        return v if inc_mode else v / R
+
+    def from_ex(v):    # 税抜で入っている数字
+        return v * R if inc_mode else v
 
     s = next((x for x in monthly_summary(months=36, db=db)["months"] if x["ym"] == ym), None)
 
     sections = {k: [] for k in ("sales", "cogs", "variable", "fixed", "non_op_in", "non_op_out")}
 
     def add(sec, label, amount, source, note=""):
-        if amount is None:
-            return
-        if round(amount) == 0:
+        if amount is None or round(amount) == 0:
             return
         sections[sec].append({"label": label, "amount": round(amount),
                               "source": source, "note": note})
 
     has_sales = bool(s and s.get("has_rakuten_sales"))
     if s:
-        add("sales", "楽天", s["sales_rakuten"], "楽天の売上管理",
+        add("sales", "楽天", from_inc(s["sales_rakuten"]), "楽天の売上管理",
             "" if has_sales else "楽天の売上がまだ取り込まれていません")
-        add("sales", "Amazon", s["sales_amazon"], "Amazonの売上")
+        add("sales", "Amazon", from_inc(s["sales_amazon"]), "Amazonの売上")
         if s.get("cogs") is not None:
-            add("cogs", "売上原価（期首＋仕入−期末）", s["cogs"], "月次サマリー",
-                f"中国輸入 {s.get('china_cogs') or 0:,}／メーカー品 {s.get('manu_cogs') or 0:,}"
-                f"／Amazon {s.get('amazon_cogs') or 0:,}")
+            china = s.get("china_cogs") or 0
+            manu = s.get("manu_cogs") or 0
+            amz = s.get("amazon_cogs") or 0
+            manu_v = from_ex(manu)
+            add("cogs", "売上原価（期首＋仕入−期末）", china + manu_v + amz, "月次サマリー",
+                f"中国輸入 {round(china):,}／メーカー品 {round(manu_v):,}／Amazon {round(amz):,}")
         sga = s.get("sga") or {}
-        add("variable", "ヤマト送料", sga.get("shipping"), "ヤマトの請求書")
-        add("fixed", "楽天 出店料・決済・システム利用料など", sga.get("platform_fee"),
-            "楽天の内訳書" if (s.get("sga_source") or {}).get("platform_fee") == "invoice" else "率からの見込み")
-        add("fixed", "楽天 広告（RPPなど）", sga.get("ad"),
-            "楽天の内訳書" if (s.get("sga_source") or {}).get("ad") == "invoice" else "広告の実績")
-        add("fixed", "楽天 ポイント・クーポン", sga.get("promo"),
-            "楽天の内訳書" if (s.get("sga_source") or {}).get("promo") == "invoice" else "見込み")
-        add("fixed", "代行（タオタロウ）の月会費など", sga.get("fixed"), "タオタロウの明細")
+        src = s.get("sga_source") or {}
+        add("variable", "ヤマト送料", from_ex(sga.get("shipping") or 0), "ヤマトの請求書")
+        add("fixed", "楽天 出店料・決済・システム利用料など", from_ex(sga.get("platform_fee") or 0),
+            "楽天の内訳書" if src.get("platform_fee") == "invoice" else "率からの見込み")
+        add("fixed", "楽天 広告（RPPなど）", from_ex(sga.get("ad") or 0),
+            "楽天の内訳書" if src.get("ad") == "invoice" else "広告の実績")
+        # ポイント原資は消費税がかからない（クーポンも含めて分けられないので非課税として扱う）
+        add("fixed", "楽天 ポイント・クーポン", sga.get("promo") or 0,
+            "楽天の内訳書" if src.get("promo") == "invoice" else "見込み")
+        add("fixed", "代行（タオタロウ）の月会費など", sga.get("fixed") or 0, "タオタロウの明細")
 
-    # 就労支援の作業代（作業依頼の金額）
+    # 就労支援の作業代（作業依頼の金額。税込）
     work = sum((o.amount or 0) for o in db.query(WelfarePackingOrder)
                .filter(WelfarePackingOrder.order_month == ym))
-    add("cogs", "就労支援作業代", work, "就労支援の作業依頼")
+    add("cogs", "就労支援作業代", from_inc(work), "就労支援の作業依頼")
 
-    # カード
+    # カード。円での国内の支払いは税込、外貨払い（海外のサービス）は消費税なし
     card: dict = defaultdict(float)
     card_unknown = 0
     for t in db.query(CardTransaction).filter(CardTransaction.ym == ym):
-        card[t.category] += t.amount or 0
+        amt = t.amount or 0
+        card[t.category] += amt if (t.currency or "JPY") != "JPY" else from_inc(amt)
         if t.category == "unknown":
             card_unknown += 1
     for cat, amt in card.items():
@@ -303,23 +344,26 @@ def profit_and_loss(ym: str, db: Session = Depends(get_db)):
 
     # 手入力
     for r in db.query(ManualExpense).filter(ManualExpense.ym == ym).order_by(ManualExpense.id):
-        add(r.group if r.group in sections else "variable", r.item, r.amount, "手入力", r.note or "")
+        v = r.amount or 0
+        add(r.group if r.group in sections else "variable", r.item,
+            from_inc(v) if r.taxable is not False else v, "手入力", r.note or "")
 
     tot = {k: sum(x["amount"] for x in v) for k, v in sections.items()}
     sales = tot["sales"]
     gross = sales - tot["cogs"]
-    sga = tot["variable"] + tot["fixed"]
-    operating = gross - sga
+    sga_total = tot["variable"] + tot["fixed"]
+    operating = gross - sga_total
     ordinary = operating + tot["non_op_in"] - tot["non_op_out"]
     pct = (lambda v: round(v / sales * 100, 1) if sales else None)
     return {
         "ym": ym,
+        "tax": "inc" if inc_mode else "ex",
         "has_rakuten_sales": has_sales,
         "card_imported": bool(card),
         "sections": sections,
         "totals": tot,
         "gross_profit": gross, "gross_rate": pct(gross),
-        "sga": sga,
+        "sga": sga_total,
         "operating_profit": operating, "operating_rate": pct(operating),
         "ordinary_profit": ordinary,
         "inventory": ({"begin": s.get("inventory_begin"), "end": s.get("inventory_end")}
