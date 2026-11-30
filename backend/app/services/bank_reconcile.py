@@ -318,3 +318,52 @@ def fill_by_month(db) -> Dict[tuple, dict]:
         if p["supplier"] in FILL_SUPPLIERS:
             o["fill"] += p["amount"] / TAX
     return out
+
+
+def rows_from_mf(transactions: List[dict]) -> List[dict]:
+    """マネーフォワードの入出金明細から、卸への出金だけを拾う。
+
+    parse_rakuten_csv と同じ形・同じ key を返す。key は
+    「日付|金額|取引先|同じ日の何件目か」なので、CSVから入れたものと
+    MFから入れたものが同じ出金なら1件にしかならない。
+    どちらの道で入れても二重にならないよう、ここは必ず揃えておくこと。
+
+    MFの content は銀行名や依頼人名まで入った長い文字列だが、
+    supplier_of は NFKC で揃えてからの部分一致なので当たる
+    （例「ド)マレフイオ-レ(依頼人名:カ)ミソノコウゲイシヤ…」）。
+    """
+    out, seq = [], defaultdict(int)
+    rows = sorted(transactions,
+                  key=lambda x: ((x.get("date") or ""), str(x.get("id") or "")))
+    for t in rows:
+        if (t.get("side") or "") != "EXPENSE":
+            continue
+        try:
+            amt = int(t.get("value") or 0)
+        except (TypeError, ValueError):
+            continue
+        if amt <= 0:
+            continue
+        sup = supplier_of(t.get("content") or "")
+        if not sup:
+            continue
+        day = (t.get("date") or "")[:10]
+        if len(day) != 10:
+            continue
+        k0 = f"{day}|{amt}|{sup}"
+        seq[k0] += 1
+        out.append({"key": f"{k0}|{seq[k0]}", "paid_on": day, "ym": day[:7],
+                    "supplier": sup, "amount": float(amt)})
+    return out
+
+
+def mf_range(transactions: List[dict]) -> tuple:
+    """取り込んだ明細の最初と最後の取引日。
+
+    CSVのときと同じで、卸への出金だけでなく明細全体の端を見る。
+    出金の無い日が「明細の外」なのか「ただ払っていない」のかを
+    区別するために要る。
+    """
+    days = sorted((t.get("date") or "")[:10] for t in transactions
+                  if (t.get("date") or ""))
+    return (days[0], days[-1]) if days else ("", "")

@@ -232,3 +232,42 @@ def accounts() -> list:
 
 def trade_partners() -> list:
     return _get("/trade_partners").get("trade_partners") or []
+
+
+def find_account(name_contains: str) -> Optional[dict]:
+    """名前の一部で連携サービスを1つ探す。
+
+    「楽天銀行」のように画面に出ている名前で引く。IDは環境ごとに
+    変わる長い文字列なので、コードに書かずに毎回引く。
+    """
+    want = (name_contains or "").strip()
+    if not want:
+        return None
+    for a in connected_accounts():
+        if want in (a.get("name") or ""):
+            return a
+    return None
+
+
+def account_id_set(account: dict) -> set:
+    """その連携サービスの明細かどうかを見分けるためのIDの集まり。
+
+    明細は connected_account_id か connected_sub_account_id のどちらかに
+    入ってくるので、親と口座の両方を集めておく。
+    """
+    ids = set()
+    for key in ("id", "account_id", "sub_account_id"):
+        v = (account or {}).get(key)
+        if v:
+            ids.add(v)
+    for s in (account or {}).get("connected_sub_accounts") or []:
+        for key in ("id", "account_id", "sub_account_id"):
+            v = s.get(key)
+            if v:
+                ids.add(v)
+    return ids
+
+
+def belongs_to(tx: dict, ids: set) -> bool:
+    return bool(ids and (tx.get("connected_account_id") in ids
+                         or tx.get("connected_sub_account_id") in ids))

@@ -10,6 +10,7 @@
 設計の全体像は docs/月次管理表_発生ベース会計_設計.md にある。
 """
 import re
+from collections import defaultdict
 from datetime import datetime, timezone
 from typing import Optional
 
@@ -1432,3 +1433,78 @@ def mf_transactions(start_date: str, end_date: str,
                   if (r.get("side") or "") == "EXPENSE")
     return {"count": len(rows), "income": income, "expense": expense,
             "transactions": rows}
+
+
+@router.post("/bank/import-mf")
+def bank_import_mf(start_date: str, end_date: str, dry_run: bool = False,
+                   db: Session = Depends(get_db)):
+    """楽天銀行の出金を、CSVの代わりにマネーフォワードから入れる。
+
+    CSVの取り込み（/bank/import）はそのまま残してある。key の作り方を
+    揃えてあるので、同じ出金をCSVとMFの両方から入れても二重にならない。
+
+    三井住友カード（建設用）はここでは扱わない。物販の損益表には
+    入れないため、楽天銀行の明細だけに絞る。
+
+    dry_run=true なら保存せずに、何が入るかだけ返す。
+    """
+    from datetime import date as _date
+    from app.models.bank_payment import BankPayment, BankStatement
+    from app.services import bank_reconcile
+    from app.services import moneyforward as mf
+
+    try:
+        s = _date.fromisoformat(start_date)
+        e = _date.fromisoformat(end_date)
+    except ValueError:
+        raise HTTPException(400, "日付は 2026-11-01 の形で指定してください")
+    if e < s:
+        raise HTTPException(400, "終わりの日が始まりより前になっています")
+    if (e - s).days > 366:
+        raise HTTPException(400, "一度に取れるのは366日までです。年で分けてください")
+
+    try:
+        acc = mf.find_account("楽天銀行")
+        if not acc:
+            raise HTTPException(
+                400, "マネーフォワードに「楽天銀行」の連携が見つかりません")
+        ids = mf.account_id_set(acc)
+        txs = mf.transactions(start_date, end_date)
+    except mf.MFError as ex:
+        raise HTTPException(400, str(ex))
+
+    mine = [t for t in txs if mf.belongs_to(t, ids)]
+    rows = bank_reconcile.rows_from_mf(mine)
+    f_day, t_day = bank_reconcile.mf_range(mine)
+
+    have = {k for (k,) in db.query(BankPayment.key).filter(
+        BankPayment.key.in_([r["key"] for r in rows])).all()} if rows else set()
+    fresh = [r for r in rows if r["key"] not in have]
+
+    by_sup: dict = defaultdict(int)
+    for r in rows:
+        by_sup[r["supplier"]] += 1
+
+    result = {"ok": True, "source": "moneyforward",
+              "account": acc.get("name"),
+              "scanned": len(txs), "in_account": len(mine),
+              "found": len(rows), "added": 0, "already": len(rows) - len(fresh),
+              "from": f_day or None, "to": t_day or None,
+              "suppliers": dict(by_sup),
+              "rows": [{"paid_on": r["paid_on"], "supplier": r["supplier"],
+                        "amount": r["amount"],
+                        "new": r["key"] not in have} for r in rows]}
+    if dry_run:
+        result["dry_run"] = True
+        return result
+
+    if f_day:
+        skey = f"rakuten|{f_day}|{t_day}"
+        if not db.query(BankStatement).filter(
+                BankStatement.key == skey).first():
+            db.add(BankStatement(key=skey, from_day=f_day, to_day=t_day))
+    for r in fresh:
+        db.add(BankPayment(**r))
+    db.commit()
+    result["added"] = len(fresh)
+    return result
