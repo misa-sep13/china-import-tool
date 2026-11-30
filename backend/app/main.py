@@ -1965,7 +1965,9 @@ _AUTH_OWNER_ONLY_PREFIXES = ("/api/settings", "/api/rakuten/settings",
                             "/api/cost-histories")
 # 外注さんには読ませない。秘書には支払い・給与・税理士とのやり取りまで
 # 並ぶので、画面を隠すだけでなくAPIごと止める
-_AUTH_OWNER_ONLY_READ = ("/api/secretary", "/api/automations")
+_AUTH_OWNER_ONLY_READ = ("/api/secretary", "/api/automations",
+                         # 会計は帳簿がまるごと見える
+                         "/api/accounting")
 
 
 def _cors_headers_for(request: _StarletteRequest) -> dict:
@@ -2055,7 +2057,10 @@ async def auth_middleware(request: _StarletteRequest, call_next):
     # 合言葉つきのURLでだけ通す。GETだけなので、見るしかできない
     # （取り込みや書き換えは一切できない）。合言葉はDBに持っていて、
     # 作り直せばその時点で前のURLは開かなくなる
-    if request.method == "GET" and path.startswith("/api/accounting/"):
+    # ただし /api/accounting/mf/ は通さない。こちらはマネーフォワードの
+    # 帳簿をそのまま読む口で、月次管理表に出していない明細まで見えてしまう
+    if (request.method == "GET" and path.startswith("/api/accounting/")
+            and not path.startswith("/api/accounting/mf/")):
         if _accounting_share_ok(request):
             return await call_next(request)
     # 同じURLから、その月の書類（輸入許可書・内訳書・請求書）も渡す。

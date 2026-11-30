@@ -29,6 +29,11 @@ class Settings(BaseSettings):
     TOOL4SELLER_PASSWORD: Optional[str] = None
     TOOL4SELLER_SHOP_ID: Optional[str] = None
 
+    # マネーフォワード クラウド会計 API（読み取り専用で使う）。
+    # アプリポータルで発行したAPIキー（mf_api_pro_...）。これ自体が
+    # 会計を書き換えられる権限なので、サーバー側だけで持つ
+    MF_API_KEY: Optional[str] = None
+
     # Amazon Ads API
     ADS_API_CLIENT_ID: Optional[str] = None
     ADS_API_CLIENT_SECRET: Optional[str] = None

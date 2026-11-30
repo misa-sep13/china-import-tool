@@ -1369,3 +1369,66 @@ def drop_share(db: Session = Depends(get_db)):
         st.accounting_share_token = None
         db.commit()
     return {"ok": True, "token": "", "url": ""}
+
+
+# ---------- マネーフォワード クラウド会計（読み取り専用） ----------
+#
+# 設計の着手順6「MFからの取込」。CSVを手で入れている楽天銀行・カードの
+# 明細を、MFが集めたものから直に読む。
+#
+# 読むだけにしてある。APIキーの権限は発行者（オーナー）のクラウド会計
+# 権限そのもので、仕訳の作成・削除まで通ってしまうため。
+
+@router.get("/mf/ping")
+def mf_ping():
+    """つながるか、どの事業者が見えるかを確かめる。"""
+    from app.services import moneyforward as mf
+    if not mf.configured():
+        raise HTTPException(400, "MF_API_KEY が設定されていません")
+    try:
+        offices = mf.accessible_offices()
+        code = mf.office_code()
+        info = mf.office()
+    except mf.MFError as e:
+        raise HTTPException(400, str(e))
+    periods = [
+        {"start": p.get("start_date"), "end": p.get("end_date"),
+         "year": p.get("year")}
+        for p in (info.get("accounting_periods") or [])
+    ]
+    return {"ok": True, "office_code": code,
+            "name": info.get("name"), "type": info.get("type"),
+            "offices": [{"code": o.get("code"), "name": o.get("name")}
+                        for o in offices],
+            "accounting_periods": periods}
+
+
+@router.get("/mf/connected-accounts")
+def mf_connected_accounts():
+    """MFにつないである金融機関・カードの一覧。"""
+    from app.services import moneyforward as mf
+    try:
+        rows = mf.connected_accounts()
+    except mf.MFError as e:
+        raise HTTPException(400, str(e))
+    return {"count": len(rows), "connected_accounts": rows}
+
+
+@router.get("/mf/transactions")
+def mf_transactions(start_date: str, end_date: str,
+                    connected_account_id: Optional[str] = None,
+                    side: Optional[str] = None):
+    """入出金明細。start_date と end_date の差は366日まで。"""
+    from app.services import moneyforward as mf
+    try:
+        rows = mf.transactions(start_date, end_date,
+                               connected_account_id=connected_account_id,
+                               side=side)
+    except mf.MFError as e:
+        raise HTTPException(400, str(e))
+    income = sum(int(r.get("value") or 0) for r in rows
+                 if (r.get("side") or "") == "INCOME")
+    expense = sum(int(r.get("value") or 0) for r in rows
+                  if (r.get("side") or "") == "EXPENSE")
+    return {"count": len(rows), "income": income, "expense": expense,
+            "transactions": rows}
