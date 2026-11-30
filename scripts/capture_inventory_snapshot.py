@@ -39,7 +39,9 @@ print(f"対象月: {period} / 対象: {', '.join(PLATFORMS)} （JST {now:%Y-%m-%
 
 failed = []
 for platform in PLATFORMS:
-    url = f"{BACKEND_URL}/inventory-snapshots/capture"
+    # BACKEND_URL は https://…onrender.com まで（/api を含まない）。
+    # ここで /api を付け忘れていて、月末に当たった回は毎回404で落ちていた
+    url = f"{BACKEND_URL}/api/inventory-snapshots/capture"
     try:
         # Amazonは在庫をSP-APIから取得するため時間がかかる
         res = httpx.post(url, json={"period": period, "platform": platform}, headers=AUTH_HEADERS, timeout=600)
