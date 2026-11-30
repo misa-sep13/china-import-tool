@@ -343,7 +343,11 @@ def profit_and_loss(ym: str, tax: str = "ex", db: Session = Depends(get_db)):
             if inv_ok:
                 det.append(d("　期首在庫", from_ex(s.get("manu_inventory_begin") or 0)))
                 for sup, x in (s.get("manu_by_supplier") or {}).items():
-                    det.append(d(f"　＋ 仕入 {sup}", from_ex(x.get("used") or 0)))
+                    det.append(d(f"　＋ 仕入 {sup or '取引先が未設定の入荷'}",
+                                 from_ex(x.get("used") or 0),
+                                 note={"bank": "銀行の出金", "bank_invoice": "請求書（銀行で確認）",
+                                       "invoice": "請求書", "receipt": "入荷履歴"}.get(
+                                     x.get("source"), "")))
                 det.append(d("　− 期末在庫", from_ex(s.get("manu_inventory_end") or 0)))
             amz_ok = s.get("amazon_method") == "inventory"
             det.append(d("Amazon向け", amz, head=True,
