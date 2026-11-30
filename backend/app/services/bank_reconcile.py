@@ -25,7 +25,8 @@ SUPPLIER_PATTERNS = [
     (("マレフイオ",), "マレフィオーレ"),
     (("エシ", "ソンハンハ"), "株式会社エジソン販売"),
     (("リヒ", "ツク"), "株式会社リビック"),
-    (("イノウ", "エンテツク"), "イノベンテック"),
+    (("イノウ", "エンテツク"), "イノベンテック"),   # イノヴェンテック
+    (("イノヘンテツク",), "イノベンテック"),      # イノベンテック（濁点を落とした後の形）
 ]
 
 # 請求書が無い支払いを仕入に足す取引先（納品ごとに請求・即日払い）
@@ -123,8 +124,31 @@ TAX = 1.1
 TOL = 3   # 円。端数の丸め違い
 
 
+# 濁点・半濁点。同じ取引先でも資料によって書き方が違う。
+#   楽天銀行CSV … 半角カナ。NFKCをかけると「エシ゛ソンハンハ゛イ」と
+#                  濁点が independent な1文字として残る
+#   マネーフォワード … ふつうのカナ。「エジソンハンバイ」
+# どちらも同じ相手なので、濁点は落としてから見る。
+_MARKS = ("゙", "゚", "゛", "゜")
+
+# 小書きも揺れる（ヴェ / ウ゛エ）。大きい字に寄せる
+_SMALL = str.maketrans(
+    "ァィゥェォッャュョヮヵヶ",
+    "アイウエオツヤユヨワカケ")
+
+
 def _norm(s: str) -> str:
-    return unicodedata.normalize("NFKC", s or "").replace(" ", "").replace("　", "")
+    """取引先の名前を見分けるための形に揃える。
+
+    NFKC → 濁点・半濁点を落とす → 小書きを大きい字に → 空白を抜く。
+    「カ)エシ゛ソンハンハ゛イ」も「カ)エジソンハンバイ」も
+    「カ)エシソンハンハイ」になる。
+    """
+    t = unicodedata.normalize("NFKC", s or "")
+    t = unicodedata.normalize("NFD", t)
+    t = "".join(c for c in t if c not in _MARKS)
+    t = unicodedata.normalize("NFC", t).translate(_SMALL)
+    return t.replace(" ", "").replace("　", "")
 
 
 def supplier_of(memo: str) -> Optional[str]:
