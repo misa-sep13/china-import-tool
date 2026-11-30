@@ -446,6 +446,89 @@ def update_order(oid: int, data: OrderIn, db: Session = Depends(get_db)):
     return _order_dict(o, items, s)
 
 
+class QtyFixItem(BaseModel):
+    id: int          # WholesaleOrderItem の id
+    qty: int
+
+
+class QtyFixIn(BaseModel):
+    """送ったあとに数量を直す。"""
+    items: List[QtyFixItem] = []
+    note: Optional[str] = None
+
+
+@router.put("/orders/{oid:int}/quantities")
+def fix_quantities(oid: int, data: QtyFixIn, db: Session = Depends(get_db)):
+    """送信済みの発注の数量を直す。
+
+    発注書を送ったあとに「数を間違えた」と電話で直すことがある。
+    送信済みは消せない作りなので、数だけ入れ替えられるようにする。
+
+    発注済（inbound / 発注済2）は差分だけ動かす。すでに反映して
+    あるぶんを一度外して入れ直すと、発注済1と2の積み方が変わって
+    しまい、どの便がいつ届くのか分からなくなるため。
+
+    すでに入荷したものは触らない。数が合わなくなる。
+    """
+    o, items, _ = _load(db, oid)
+    if any((x.received_qty or 0) for x in items):
+        raise HTTPException(400, "入荷済みの発注は直せません")
+
+    want = {x.id: int(x.qty) for x in (data.items or [])}
+    if not want:
+        raise HTTPException(400, "直す明細がありません")
+    by_id = {x.id: x for x in items}
+    bad = [i for i in want if i not in by_id]
+    if bad:
+        raise HTTPException(400, f"この発注に無い明細です: {bad}")
+    if any(v < 0 for v in want.values()):
+        raise HTTPException(400, "数量にマイナスは入れられません")
+
+    prods = _linked_products(db, items) if o.inbound_applied else {}
+    changed = []
+    for iid, qty in want.items():
+        x = by_id[iid]
+        before_qty = int(x.qty or 0)
+        if qty == before_qty:
+            continue
+        diff = qty - before_qty
+        x.qty = qty
+        x.amount = (x.unit_price or 0) * qty
+
+        p = prods.get(x.item_id)
+        if p is not None:
+            # 足すときは発注済2が空なら1へ、埋まっていれば2へ（_apply_inbound と同じ）。
+            # 引くときは後から積んだ2から先に減らす（apply-inbound の取り消しと同じ）
+            b1, b2 = p.inbound or 0, p.standard_stock or 0
+            if diff > 0:
+                if b2 > 0:
+                    p.standard_stock = b2 + diff
+                else:
+                    p.inbound = b1 + diff
+            else:
+                take2 = min(-diff, b2)
+                p.standard_stock = b2 - take2
+                p.inbound = max(0, b1 - (-diff - take2))
+            changed.append({"sku": p.sku, "name": x.name, "diff": diff,
+                            "before": b1 + b2,
+                            "after": (p.inbound or 0) + (p.standard_stock or 0)})
+        else:
+            changed.append({"sku": None, "name": x.name, "diff": diff})
+
+    rows = [{"unit_price": x.unit_price, "qty": x.qty} for x in items]
+    o.subtotal, o.tax, o.total = wx.calc_totals(rows)
+    stamp = datetime.now(timezone(timedelta(hours=9))).strftime("%Y-%m-%d %H:%M")
+    line = (data.note or "送信後に数量を直しました") + f"（{stamp}）"
+    o.memo = (o.memo + chr(10) + line) if o.memo else line
+    db.commit()
+    return {"ok": True, "order_id": oid,
+            "items": [{"id": x.id, "name": x.name, "qty": x.qty,
+                       "amount": x.amount} for x in items],
+            "ordered_total": sum(int(x.qty or 0) for x in items),
+            "subtotal": o.subtotal, "tax": o.tax, "total": o.total,
+            "inbound_changed": changed, "memo": o.memo}
+
+
 @router.delete("/orders/{oid:int}")
 def delete_order(oid: int, db: Session = Depends(get_db)):
     o, _, _ = _load(db, oid)
