@@ -78,6 +78,24 @@ def _imported_keys(db: Session) -> set:
     return keys
 
 
+def _received_on(db: Session, sn: str, sid: str) -> str:
+    """手で入荷した日（「11/28」）。分からなければ空。"""
+    for v in (sn, sid):
+        if not v:
+            continue
+        o = (db.query(ShipmentOrder)
+             .filter((ShipmentOrder.order_no == v) | (ShipmentOrder.tracking_no == v))
+             .first())
+        if o is not None:
+            t = getattr(o, "received_at", None) or getattr(o, "created_at", None)
+            if t:
+                if t.tzinfo is None:
+                    t = t.replace(tzinfo=timezone.utc)
+                return t.astimezone(JST).strftime("%m/%d")
+            return ""
+    return ""
+
+
 def _notify(text: str) -> None:
     """LINEへ1通。送れなくても巡回は止めない。"""
     if not secretary_line.is_configured():
@@ -87,6 +105,14 @@ def _notify(text: str) -> None:
         secretary_line.push(text)
     except Exception as e:
         logger.warning(f"[delivery-watch] LINEに送れませんでした: {e}")
+        # 送れなかったことが分からないと、知らせが来ないまま気づけない。画面に残す
+        try:
+            from app.services.automation_log import record_new_session
+            record_new_session("delivery_watch", "rakuten",
+                               f"LINEに送れませんでした（{str(e)[:80]}）：{text.splitlines()[0][:40]}",
+                               "stopped")
+        except Exception:
+            pass
 
 
 def _delivered_at(x: dict, allow_detail: list) -> str:
@@ -217,15 +243,31 @@ async def tick(db: Session) -> dict:
     budget = [None] * DETAIL_MAX
     found = received = failed = reminded = 0
     waiting = {}
+    # 先に手で入荷した便が配達されたことを知らせ済みの sid。
+    # 知らせないと、配達されたのか分からないまま終わる（2026-11-30 の 722480）
+    done = [str(v) for v in (state.pop("_done", None) or [])]
 
     for x in items:
         sid = str(x.get("sid") or "").strip()
         sn = str(x.get("sn") or "").strip()
         if not sid:
             continue
-        # 取り込み済み＝入荷済み。覚えていたものは落とす
+        # 取り込み済み＝入荷済み。覚えていたものは落とす。
+        # 配達が終わったことだけは1回知らせる（古い便まで一度に送らないよう3日以内だけ）
         if sn in keys or sid in keys:
             state.pop(sid, None)
+            if sid not in done and taotaro.destination(x) != "fba":
+                # 一覧に出ている配達日だけで見る（取り込み済みの便のために詳細を取りに行かない）
+                when = _parse_jst(x.get("delivered_at") or "")
+                if when and when >= now - timedelta(days=3):
+                    got = _received_on(db, sn, sid)
+                    msg = (f"📦 配達が終わりました\n{sn or sid}（{x.get('order_count') or 0}注文）\n"
+                           f"{when.strftime('%m/%d %H:%M')} 配達完了\n\n"
+                           f"✅ 入荷は{got or '先に'}済んでいます（自動では何もしていません）")
+                    if _is_sea(x):
+                        msg += "\n\n" + _welfare_reminder(sn or sid)
+                    _notify(msg)
+                    done.append(sid)
             continue
         # FBA宛はAmazonの荷物。楽天の在庫に入れてはいけないので触らない
         dest = taotaro.destination(x)
@@ -289,6 +331,7 @@ async def tick(db: Session) -> dict:
                 f"{when.strftime('%m/%d %H:%M')} 配達完了"
                 f"（{(now - when).days}日経過）\n{cur.get('why') or ''}")
 
+    waiting["_done"] = done[-100:]
     st.delivery_watch = json.dumps(waiting, ensure_ascii=False)
     db.commit()
     return {"checked": len(items), "found": found, "received": received,
@@ -305,6 +348,8 @@ def waiting_list(db: Session) -> list:
         return []
     out = []
     for sid, v in state.items():
+        if sid.startswith("_"):      # 知らせ済みの控えなど。待ちの便ではない
+            continue
         out.append({"sid": sid, "sn": v.get("sn") or sid,
                     "delivered_at": v.get("at"), "order_count": v.get("n"),
                     "consignee": v.get("to") or "",

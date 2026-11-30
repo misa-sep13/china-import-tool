@@ -53,6 +53,14 @@ def _notify(text: str) -> None:
         secretary_line.push(text)
     except Exception as e:
         logger.warning(f"[cost-watch] LINEに送れませんでした: {e}")
+        # 送れなかったことが分からないと、知らせが来ないまま気づけない。画面に残す
+        try:
+            from app.services.automation_log import record_new_session
+            record_new_session("permit_cost", "rakuten",
+                               f"LINEに送れませんでした（{str(e)[:80]}）：{text.splitlines()[0][:40]}",
+                               "stopped")
+        except Exception:
+            pass
 
 
 def _permit_label(p: ImportPermit) -> str:
