@@ -6,10 +6,12 @@ import os
 import base64
 import json
 import asyncio
+import logging
 from datetime import datetime, timedelta, timezone
 from typing import Optional
 import httpx
 
+logger = logging.getLogger("rakuten_rms")
 
 RMS_BASE = "https://api.rms.rakuten.co.jp/es"
 # Render(512MB)でOOMしないよう省メモリ設定。1回40件×3並列＝同時に載る受注は最大120件分。
@@ -337,6 +339,17 @@ async def fetch_inventory_from_rms(
     """
     headers = {**_auth_header(service_secret, license_key), "Content-Type": "application/json"}
     result = {}
+
+    # 商品管理番号が1文字以下のものは外す。RMSは2バイト未満を受け付けず、
+    # 1件でも混ざると1000件まるごと400で落ちる（= 在庫の読み戻しが全部止まる）。
+    # 梱包資材（z_bag_*）のように楽天に出していないSKUは商品管理番号を持たず、
+    # sku.split("_")[0] が "z" になってここに来ていた。
+    bad = [it for it in items if len((it.get("manage_number") or "").strip()) < 2]
+    if bad:
+        logger.warning(
+            "[RMS在庫取得] 商品管理番号が短いSKUを除外: %d件 %s",
+            len(bad), ", ".join(sorted(it.get("variant_id") or "?" for it in bad)[:10]))
+        items = [it for it in items if len((it.get("manage_number") or "").strip()) >= 2]
 
     # 1000件ずつ分割してリクエスト
     for i in range(0, len(items), 1000):
