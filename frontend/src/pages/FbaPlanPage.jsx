@@ -436,11 +436,16 @@ export default function FbaPlanPage() {
   const [shipPreview, setShipPreview] = useState(null)
   const [shipJob, setShipJob] = useState(null)   // {status, steps, result, error, plan_id}
   const [shipBusy, setShipBusy] = useState(false)
-  const previewShipAll = async () => {
+  // 画面で直した数 {SKU: 数}。タオタロウは見かけの数量を変えられないので、
+  // インボイスで減らしてもらった便はここで実際の数に直してから送る
+  const [shipQty, setShipQty] = useState({})
+  const previewShipAll = async (qty = null) => {
     if (!planSid) return
+    const q = qty || {}
+    if (!qty) setShipQty({})
     setShipBusy(true); setShipPreview(null); setShipJob(null)
     try {
-      const { data } = await api.post('/fba-plan/ship-all/preview', { sid: planSid, ready_date: shipDate })
+      const { data } = await api.post('/fba-plan/ship-all/preview', { sid: planSid, ready_date: shipDate, qty: q })
       setShipPreview(data)
     } catch (e) {
       setShipPreview({ problems: [e.response?.data?.detail || e.message], items: [] })
@@ -453,7 +458,7 @@ export default function FbaPlanPage() {
       + '途中で確定したものは取り消しにくいので、内容を確かめてから押してください。')) return
     setShipBusy(true)
     try {
-      const { data } = await api.post('/fba-plan/ship-all/start', { sid: planSid, ready_date: shipDate })
+      const { data } = await api.post('/fba-plan/ship-all/start', { sid: planSid, ready_date: shipDate, qty: shipQty })
       pollShip(data.job_id)
     } catch (e) {
       setShipJob({ status: 'error', error: e.response?.data?.detail || e.message, steps: [] })
@@ -1004,7 +1009,7 @@ export default function FbaPlanPage() {
               style={{ marginLeft: 6, fontSize: 13, padding: '3px 6px' }} />
           </label>
           <button className="btn btn-secondary" style={{ fontSize: 13 }}
-            onClick={previewShipAll} disabled={!planSid || shipBusy}>
+            onClick={() => previewShipAll()} disabled={!planSid || shipBusy}>
             {shipBusy && !shipJob ? '確認しています…' : '1. 中身を確かめる'}
           </button>
           <button className="btn btn-primary" style={{ fontSize: 13 }}
@@ -1029,8 +1034,27 @@ export default function FbaPlanPage() {
               <div style={{ color: '#334155' }}>
                 <b>{shipPreview.box_count}箱・{shipPreview.items.length}商品・{shipPreview.units}個</b>
                 （出荷日 {shipPreview.ready_date}）
-                <div style={{ fontSize: 12, color: '#64748b', marginTop: 4 }}>
-                  {shipPreview.items.map(x => `${x.sku} ${x.qty}`).join('　')}
+                <div style={{ fontSize: 12, color: '#64748b', marginTop: 6, display: 'flex',
+                  flexWrap: 'wrap', gap: '6px 14px', alignItems: 'center' }}>
+                  {shipPreview.items.map(x => (
+                    <label key={x.sku} style={{ display: 'inline-flex', alignItems: 'center', gap: 4 }}>
+                      {x.sku}
+                      <input type="number" min={0} defaultValue={x.qty} key={`${x.sku}-${x.qty}`}
+                        style={{ width: 64, fontSize: 12, padding: '2px 4px',
+                          background: shipQty[x.sku] != null ? '#fef9c3' : undefined }}
+                        onBlur={e => {
+                          const v = Number(e.target.value)
+                          if (!Number.isFinite(v) || v === x.qty) return
+                          const next = { ...shipQty, [x.sku]: v }
+                          setShipQty(next)
+                          previewShipAll(next)
+                        }} />
+                    </label>
+                  ))}
+                </div>
+                <div style={{ fontSize: 11, color: '#94a3b8', marginTop: 4 }}>
+                  インボイスで数を減らしてもらった便は、ここで実際に箱に入っている数に直してから送ってください
+                  （タオタロウの画面の数は注文のまま変わらないため）。直した数は黄色になります。
                 </div>
               </div>
             )}
