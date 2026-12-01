@@ -47,6 +47,18 @@ NON_TAXABLE_WORDS = ("人件費", "給与", "給料", "役員報酬", "社保", 
                      "利息", "補填", "租税公課", "家賃")
 
 
+# 郵便局の窓口で買う切手・はがき・郵便書簡（ミニレター）は非課税。
+# 1.1で割ると、払った額より小さく載ってしまう。
+# クリックポストは運送の料金なので課税のまま（ここには入れない）。
+STAMP_MERCHANTS = ("POST OFFICE", "ユウビンキヨク", "ニツポンユウビン",
+                   "郵便局", "日本郵便")
+
+
+def _is_stamp_purchase(merchant: str) -> bool:
+    m = (merchant or "").upper()
+    return any(w.upper() in m for w in STAMP_MERCHANTS)
+
+
 def _default_taxable(item: str) -> bool:
     """手入力の行の既定。家賃は住まいなら非課税だが、倉庫・事務所は課税。
 
@@ -404,11 +416,14 @@ def profit_and_loss(ym: str, tax: str = "ex", db: Session = Depends(get_db)):
               .order_by(CardTransaction.used_on)):
         amt = t.amount or 0
         foreign = (t.currency or "JPY") != "JPY"
-        v = amt if foreign else from_inc(amt)
+        stamps = _is_stamp_purchase(t.merchant)
+        v = amt if (foreign or stamps) else from_inc(amt)
         card[t.category] += v
         notes = []
         if foreign and t.fx_amount:
             notes.append(f"{t.fx_amount:g} {t.currency}（消費税なし）")
+        if stamps:
+            notes.append("切手・郵便書簡（非課税）")
         if t.note:
             notes.append(t.note)
         card_rows[t.category].append(d(f"{(t.used_on or '')[5:]} {t.merchant}", v,
