@@ -292,7 +292,7 @@ async def tick(db: Session) -> dict:
                     got, oid = _received_on(db, sn, sid)
                     msg = (f"📦 配達が終わりました\n{sn or sid}（{x.get('order_count') or 0}注文）\n"
                            f"{when.strftime('%m/%d %H:%M')} 配達完了\n\n"
-                           f"✅ 入荷は{got or '先に'}済んでいます（自動では何もしていません）")
+                           f"✅ 在庫は{got or '先に'}入れてあるので、今回は追加していません（二重にはなりません）")
                     items_txt = _items_text(db, oid) if oid else ""
                     if items_txt:
                         msg += "\n入荷した商品：\n" + items_txt
