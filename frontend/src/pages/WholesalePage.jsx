@@ -8,6 +8,11 @@ function today() {
   return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())}`
 }
 
+/** 入荷日数をどこから取ったか。商品ごとに入れていない行の説明に使う */
+const LEAD_SRC_LABEL = {
+  history: '実績から', supplier: '取引先の標準', default: '既定',
+}
+
 /**
  * 卸発注（メーカー品）。
  *
@@ -66,6 +71,45 @@ export default function WholesalePage() {
       .then(r => setOrders(r.data))
       .catch(() => {})
   }, [supplierId])
+
+  // 提案発注数の内訳。数だけ出されても判断できないので、何でこの数なのか
+  // 出どころまで見えるようにする（入荷までの日数は商品ごとに違う）
+  const LEAD_SRC = {
+    item: 'この商品の設定', history: '入荷の実績',
+    supplier: '取引先の標準', default: '既定の14日',
+  }
+  const suggestTip = i => {
+    const h = i.lead_days_history
+    const lines = [
+      `30日で売れる見込み ${i.predicted_30 ?? '—'} 個`,
+      `入荷までに売れる ${i.lead_sales ?? '—'} 個`,
+      `安全在庫 ${i.safety_stock ?? '—'} 個`,
+      `いまの在庫＋発注済 ${i.total_stock ?? '—'} 個を引く`,
+      `＝ 提案 ${i.order_qty} 個${i.case_qty && i.order_qty !== i.order_qty_raw
+        ? `（計算は${i.order_qty_raw}個。1箱${i.case_qty}本に切り上げ）` : ''}`,
+      '',
+      `日販 ${i.daily_avg ?? '—'} 個／いまの在庫で ${i.days_left ?? '—'} 日`,
+      `入荷までの日数 ${i.lead_days_used} 日（${LEAD_SRC[i.lead_days_source] || ''}）`,
+    ]
+    if (h) {
+      lines.push(`これまでの実績 ${h.n}回：最短${h.min}日・中央${h.median}日・最長${h.max}日`)
+    }
+    lines.push('', 'クリックすると発注数に入ります')
+    return lines.join('\n')
+  }
+
+  // 発注の時期が来ている商品だけ、提案の数を入れる。時期が来ていない
+  // ものまで入れると、頼まなくてよい商品が発注書に乗ってしまう
+  const dueItems = items.filter(i => i.needs_order && (i.order_qty || 0) > 0)
+  const fillSuggested = () => {
+    if (!dueItems.length) {
+      alert('いま発注の時期が来ている商品はありません')
+      return
+    }
+    const next = { ...qty }
+    for (const i of dueItems) next[i.id] = i.order_qty
+    setQty(next)
+  }
 
   const chosen = items.filter(i => (qty[i.id] || 0) > 0)
   const subtotal = chosen.reduce((a, i) => a + (i.unit_price || 0) * (qty[i.id] || 0), 0)
@@ -311,6 +355,11 @@ export default function WholesalePage() {
                 今日に戻す
               </button>
             )}
+            <button className="btn btn-secondary" style={{ fontSize: 12, padding: '4px 10px' }}
+              title="在庫が減ってきた商品に、提案の数をまとめて入れます"
+              onClick={fillSuggested}>
+              提案を入れる{dueItems.length ? `（${dueItems.length}件）` : ''}
+            </button>
           </>
         )}
       </div>
@@ -330,6 +379,10 @@ export default function WholesalePage() {
                 <th style={{ textAlign: 'right', width: 70, borderLeft: '1px solid #e2e8f0' }}>在庫</th>
                 <th style={{ textAlign: 'right', width: 70, color: '#2563eb' }}>発注1</th>
                 <th style={{ textAlign: 'right', width: 70, color: '#2563eb' }}>発注2</th>
+                <th style={{ textAlign: 'right', width: 80, color: '#b45309' }}
+                  title="在庫と売れ方から出した数です。入荷までの日数は商品ごとに決められます（⚙️商品・取引先タブ）">
+                  提案
+                </th>
                 <th style={{ textAlign: 'right', width: 100 }}>発注数</th>
                 <th style={{ textAlign: 'right', width: 70, color: '#0f766e' }}>箱数</th>
                 <th style={{ textAlign: 'right', width: 100, color: '#0f766e' }}>金額</th>
@@ -361,6 +414,25 @@ export default function WholesalePage() {
                     </td>
                     <td style={{ textAlign: 'right', color: '#2563eb' }}>{i.inbound || ''}</td>
                     <td style={{ textAlign: 'right', color: '#2563eb' }}>{i.standard_stock || ''}</td>
+                    {/* 提案発注数。発注の時期が来ている行だけ色を付ける。
+                        押すと発注数に入る（数は手で直せる） */}
+                    <td style={{ textAlign: 'right' }}>
+                      {i.order_qty == null ? (
+                        <span style={{ color: '#cbd5e1' }}
+                          title="楽天の商品マスタと結び付いていないので、在庫と売れ方が分かりません">—</span>
+                      ) : (
+                        <button className="btn btn-secondary" title={suggestTip(i)}
+                          onClick={() => setQty({ ...qty, [i.id]: i.order_qty })}
+                          style={{
+                            padding: '2px 8px', fontSize: 13, fontWeight: 700,
+                            color: i.needs_order ? '#b45309' : '#94a3b8',
+                            background: i.needs_order ? '#fffbeb' : undefined,
+                            borderColor: i.needs_order ? '#fde68a' : undefined,
+                          }}>
+                          {i.needs_order ? '⚠ ' : ''}{i.order_qty}
+                        </button>
+                      )}
+                    </td>
                     <td style={{ textAlign: 'right' }}>
                       <input type="number" min="0" value={q || ''}
                         onChange={e => setQty({ ...qty, [i.id]: Number(e.target.value) || 0 })}
@@ -624,6 +696,22 @@ function PreviewDialog({ p, supplier, busy, onChange, onDownload, onSend, onClos
 function WholesaleMaster({ suppliers, supplierId, items, onChanged }) {
   const [edit, setEdit] = useState(null)
   const yen = n => (n || 0).toLocaleString('ja-JP')
+  const supplier = suppliers.find(s => s.id === supplierId)
+  const [lead, setLead] = useState('')
+  useEffect(() => { setLead(supplier?.lead_days ?? '') }, [supplier?.id, supplier?.lead_days])
+
+  // 取引先の標準入荷日数。商品ごとに入れていない商品がこれを使う。
+  // 取引先の中身は全部送り直す（送らなかった項目が既定に戻るのを防ぐ）
+  const saveLead = async () => {
+    if (!supplier) return
+    const v = lead === '' ? null : Number(lead)
+    try {
+      await api.put(`/wholesale/suppliers/${supplier.id}`, { ...supplier, lead_days: v })
+      onChanged()
+    } catch (e) {
+      alert(e.response?.data?.detail || e.message)
+    }
+  }
 
   const save = async (it) => {
     try {
@@ -637,11 +725,23 @@ function WholesaleMaster({ suppliers, supplierId, items, onChanged }) {
 
   return (
     <div>
-      <div style={{ marginBottom: 12 }}>
+      <div style={{ marginBottom: 12, display: 'flex', alignItems: 'center', gap: 12,
+        flexWrap: 'wrap' }}>
         <button className="btn btn-primary"
           onClick={() => setEdit({ name: '', unit_price: 0, supplier_id: supplierId, is_active: true })}>
           ＋ 商品を追加
         </button>
+        {supplier && (
+          <label style={{ fontSize: 13, color: '#475569' }}>
+            {supplier.name}の標準入荷日数
+            <input type="number" min="0" value={lead}
+              placeholder="空なら実績から"
+              onChange={e => setLead(e.target.value)}
+              style={{ width: 90, padding: '6px 8px', marginLeft: 8, textAlign: 'right' }} />
+            <button className="btn btn-secondary" onClick={saveLead}
+              style={{ fontSize: 12, padding: '4px 10px', marginLeft: 8 }}>保存</button>
+          </label>
+        )}
       </div>
       <table className="table" style={{ width: '100%', background: '#fff' }}>
         <thead>
@@ -649,6 +749,8 @@ function WholesaleMaster({ suppliers, supplierId, items, onChanged }) {
             <th style={{ textAlign: 'left' }}>商品名</th><th>JAN</th>
             <th style={{ textAlign: 'right' }}>単価(税抜)</th>
             <th style={{ textAlign: 'right' }}>入数</th>
+            <th style={{ textAlign: 'right' }}
+              title="発注から入荷までの日数。提案発注数の計算に使います">入荷日数</th>
             <th style={{ textAlign: 'left' }}>納品先</th><th></th>
           </tr>
         </thead>
@@ -660,6 +762,17 @@ function WholesaleMaster({ suppliers, supplierId, items, onChanged }) {
               <td style={{ textAlign: 'right' }}>{yen(i.unit_price)}</td>
               <td style={{ textAlign: 'right', fontSize: 12, color: '#64748b',
                 whiteSpace: 'nowrap' }}>{i.case_qty ? `1箱${i.case_qty}本` : '—'}</td>
+              {/* 入荷日数。商品ごとに決めていなければ、何を使っているかを
+                  薄い字で出す（実績・取引先の標準・既定の14日） */}
+              <td style={{ textAlign: 'right', fontSize: 12, whiteSpace: 'nowrap',
+                color: i.lead_days_source === 'item' ? '#0f172a' : '#94a3b8' }}>
+                {i.lead_days_used ? `${i.lead_days_used}日` : '—'}
+                {i.lead_days_source && i.lead_days_source !== 'item' && (
+                  <span style={{ fontSize: 11 }}>
+                    <br />{LEAD_SRC_LABEL[i.lead_days_source]}
+                  </span>
+                )}
+              </td>
               <td style={{ fontSize: 12 }}>{i.deliver_note || i.deliver_address || '—'}</td>
               <td><button className="btn btn-secondary" onClick={() => setEdit(i)}>編集</button></td>
             </tr>
@@ -699,6 +812,22 @@ function WholesaleMaster({ suppliers, supplierId, items, onChanged }) {
                 <input type="number" min="0" value={edit.case_qty || 0}
                   onChange={e => setEdit({ ...edit, case_qty: Number(e.target.value) || null })}
                   style={{ width: '100%', padding: 8, marginTop: 4 }} />
+              </label>
+              {/* 歯磨き粉のように商品ごとに納期が違うものがあるので、
+                  ここで1件ずつ入れられるようにしている。空なら実績から出す */}
+              <label style={{ fontSize: 13 }}>入荷までの日数（空なら実績・取引先の標準から出します）
+                <input type="number" min="0" value={edit.lead_days || ''}
+                  placeholder={edit.lead_days_source && edit.lead_days_source !== 'item'
+                    ? `いまは ${edit.lead_days_used}日（${LEAD_SRC_LABEL[edit.lead_days_source]}）`
+                    : '例: 7'}
+                  onChange={e => setEdit({ ...edit, lead_days: Number(e.target.value) || null })}
+                  style={{ width: '100%', padding: 8, marginTop: 4 }} />
+                {edit.lead_days_history && (
+                  <span style={{ display: 'block', marginTop: 4, color: '#64748b', fontSize: 12 }}>
+                    これまで{edit.lead_days_history.n}回の入荷：最短{edit.lead_days_history.min}日・
+                    中央{edit.lead_days_history.median}日・最長{edit.lead_days_history.max}日
+                  </span>
+                )}
               </label>
             </div>
             <div style={{ display: 'flex', gap: 10, marginTop: 18, justifyContent: 'flex-end' }}>

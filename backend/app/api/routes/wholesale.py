@@ -4,6 +4,7 @@
 送信は取り消せないので、作る（draft）と送る（send）を必ず分けている。
 """
 import base64
+import json
 from datetime import date, datetime, timedelta, timezone
 from typing import List, Optional
 
@@ -40,6 +41,7 @@ class SupplierIn(BaseModel):
     mail_body: Optional[str] = None
     prepay: Optional[bool] = False         # 前入金の取引先
     payment_note: Optional[str] = None     # 振込先など
+    lead_days: Optional[int] = None        # 入荷までの標準日数
     sort_order: Optional[int] = 0
     is_active: Optional[bool] = True
 
@@ -53,6 +55,7 @@ def _supplier_dict(s):
         "mail_body": s.mail_body, "sort_order": s.sort_order,
         "prepay": bool(getattr(s, "prepay", False)),
         "payment_note": getattr(s, "payment_note", None),
+        "lead_days": getattr(s, "lead_days", None),
         "is_active": s.is_active,
     }
 
@@ -149,6 +152,7 @@ class ItemIn(BaseModel):
     name: str
     unit_price: Optional[float] = 0
     case_qty: Optional[int] = None    # 1箱の入数
+    lead_days: Optional[int] = None   # 入荷までの日数（この商品だけ）
     note: Optional[str] = None
     deliver_zip: Optional[str] = None
     deliver_address: Optional[str] = None
@@ -163,6 +167,7 @@ def _item_dict(i, stock=None):
         "rakuten_product_id": i.rakuten_product_id,
         "item_code": i.item_code, "jan_code": i.jan_code, "name": i.name,
         "unit_price": i.unit_price, "case_qty": i.case_qty, "note": i.note,
+        "lead_days": getattr(i, "lead_days", None),
         "deliver_zip": i.deliver_zip, "deliver_address": i.deliver_address,
         "deliver_note": i.deliver_note,
         "sort_order": i.sort_order, "is_active": i.is_active,
@@ -170,6 +175,194 @@ def _item_dict(i, stock=None):
     if stock is not None:
         d.update(stock)
     return d
+
+
+# ---------- 提案発注数（メーカー品） ----------
+#
+# 中国輸入は発注推奨の画面で数が出るが、メーカー品はタオタロウの
+# 仕入URLを持たないので、あちらの一覧には乗らない。計算のしかたは
+# 同じでよいので、ここで卸商品の行に添えて返す。
+#
+# 中国の長期休暇で納期が延びる話は、国内のメーカー品には効かせない。
+# そのぶんの日数を足すと、春節のあいだだけ国内品まで多めに出てしまう。
+
+DEFAULT_WHOLESALE_LEAD_DAYS = 14   # 何も分からないときの入荷日数
+
+
+def _lead_time_history(db) -> dict:
+    """発注から入荷までに実際かかった日数を、商品ごとにまとめる。
+
+    歯磨き粉のように入荷がばらつく商品があるので、何日で入ったのかを
+    実績から出して、入荷日数を決める手がかりにする。
+
+    分納は「全部そろった日」で数える（最後の入荷日を使う）。先に
+    届いた一部で数えると、頼んだ数がそろう日より早く見積もってしまう。
+    日付の入っていない入荷行と、ありえない日数（0未満・180日超）は捨てる。
+    """
+    rows = (db.query(WholesaleOrderItem.item_id,
+                     WholesaleReceipt.order_item_id,
+                     WholesaleOrder.order_date,
+                     WholesaleReceipt.received_date)
+            .join(WholesaleReceipt,
+                  WholesaleReceipt.order_item_id == WholesaleOrderItem.id)
+            .join(WholesaleOrder,
+                  WholesaleOrder.id == WholesaleOrderItem.order_id)
+            .all())
+    # 明細1件につき1つ（最後の入荷日）にまとめる
+    per_line: dict = {}
+    for item_id, line_id, od, rd in rows:
+        if not item_id or not od or not rd:
+            continue
+        cur = per_line.get(line_id)
+        if cur is None or rd[:10] > cur[1]:
+            per_line[line_id] = (item_id, rd[:10], od[:10])
+
+    by: dict = {}
+    for item_id, rd, od in per_line.values():
+        try:
+            days = (date.fromisoformat(rd) - date.fromisoformat(od)).days
+        except Exception:
+            continue
+        if days < 0 or days > 180:
+            continue
+        by.setdefault(item_id, []).append(days)
+
+    out = {}
+    for item_id, ds in by.items():
+        ds.sort()
+        n = len(ds)
+        med = ds[n // 2] if n % 2 else (ds[n // 2 - 1] + ds[n // 2]) / 2
+        out[item_id] = {"n": n, "median": med, "min": ds[0], "max": ds[-1]}
+    return out
+
+
+def _lead_days_for(item, supplier, hist) -> tuple:
+    """この商品の入荷日数と、その根拠。
+
+    商品ごとの指定 → 実績の中央値（3回以上入荷していれば）
+    → 取引先の標準 → 14日。
+    """
+    if getattr(item, "lead_days", None):
+        return int(item.lead_days), "item"
+    h = hist.get(item.id)
+    if h and h["n"] >= 3:
+        return max(1, int(round(h["median"]))), "history"
+    if supplier is not None and getattr(supplier, "lead_days", None):
+        return int(supplier.lead_days), "supplier"
+    return DEFAULT_WHOLESALE_LEAD_DAYS, "default"
+
+
+def _daily_avg_with_sets(db) -> dict:
+    """SKUごとの日販。セットで売れたぶんを中身の単品にも足す。
+
+    メーカー品は単品で売るものが多いが、セットの中身になっている
+    ものもある。中身のSKUは直接売れていないので日販が0になり、
+    そのままでは提案発注数が出ない。中国輸入の発注推奨と同じように按分する。
+    """
+    from app.api.routes.rakuten import _daily_avg_from_table
+    base = _daily_avg_from_table(db)
+    out = {k: dict(v) for k, v in base.items()}
+    prods = db.query(RakutenProduct).filter(RakutenProduct.is_active == True).all()
+    for p in prods:
+        if not p.set_components:
+            continue
+        parent = base.get(p.sku)
+        if not parent:
+            continue
+        try:
+            comps = json.loads(p.set_components or "[]")
+        except Exception:
+            continue
+        for c in comps:
+            sku = c.get("sku")
+            if not sku:
+                continue
+            q = c.get("qty") or 1
+            d = out.setdefault(sku, {"avg_7": 0, "avg_30": 0, "avg_prev_30": 0})
+            for k in ("avg_7", "avg_30", "avg_prev_30"):
+                d[k] = round((d.get(k) or 0) + (parent.get(k) or 0) * q, 2)
+    return out
+
+
+def _suggest_order_qty(db, rows, suppliers_by_id) -> dict:
+    """卸商品の行ごとに提案発注数を出す。{item_id: {...}} を返す。
+
+    楽天マスタに結び付いていない商品は数を出せない（在庫も売れ方も
+    分からない）。その場合も入荷日数だけは返して、画面で理由を出す。
+    """
+    from app.api.routes.rakuten import _get_or_create_settings
+    from app.services.rakuten_calc import calc_rakuten_order, RakutenCalcSettings
+
+    st = _get_or_create_settings(db)
+    hist = _lead_time_history(db)
+    avgs = _daily_avg_with_sets(db)
+
+    pids = [r.rakuten_product_id for r in rows if r.rakuten_product_id]
+    prods = {}
+    if pids:
+        for p in db.query(RakutenProduct).filter(RakutenProduct.id.in_(pids)).all():
+            prods[p.id] = p
+
+    out = {}
+    for r in rows:
+        lead, src = _lead_days_for(r, suppliers_by_id.get(r.supplier_id), hist)
+        info = {
+            # lead_days は商品ごとの設定そのまま（_item_dict が入れる）。
+            # ここでは計算に使った日数を別の名前で返す。同じ名前にすると
+            # 編集画面が実際の設定と取り違えて、空だった商品に数が入ってしまう
+            "lead_days_used": lead,
+            "lead_days_source": src,
+            "lead_days_history": hist.get(r.id),
+            "order_qty": None,
+            "order_qty_raw": None,
+            "needs_order": False,
+            "days_left": None,
+            "daily_avg": None,
+        }
+        p = prods.get(r.rakuten_product_id)
+        if p is None:
+            out[r.id] = info
+            continue
+        da = avgs.get(p.sku, {})
+        calc = calc_rakuten_order(
+            stock=p.stock or 0,
+            inbound=0,
+            # メーカー品は発注済を楽天マスタの列で持っている
+            # （タオタロウの発注履歴には乗らない）
+            ordered=(p.inbound or 0) + (p.standard_stock or 0),
+            sales_30_recent=p.sales_30_recent or 0,
+            sales_30_prev=p.sales_30_prev or 0,
+            sales_90=p.sales_90 or 0,
+            stockout_days_90=p.stockout_days_90 or 0,
+            daily_avg_7=da.get("avg_7", 0),
+            daily_avg_30=da.get("avg_30", 0),
+            daily_avg_prev_30=da.get("avg_prev_30", 0),
+            s=RakutenCalcSettings(
+                lead_days=lead,
+                target_days=st.target_days,
+                safety_stock_rate=st.safety_stock_rate,
+                threshold_days=st.threshold_days or 30,
+            ),
+        )
+        qty = calc.order_qty
+        # 箱単位でしか頼めない商品は、箱の数に切り上げる
+        case = int(r.case_qty or 0)
+        if case > 0 and qty > 0:
+            qty = -(-qty // case) * case
+        info.update({
+            "order_qty": qty,
+            "order_qty_raw": calc.order_qty,
+            "needs_order": bool(calc.needs_order),
+            "days_left": calc.days_left,
+            "daily_avg": calc.daily_avg,
+            "predicted_30": calc.predicted_30,
+            "lead_sales": calc.lead_sales,
+            "safety_stock": calc.safety_stock,
+            "total_stock": calc.total_stock,
+            "growth_rate": calc.growth_rate,
+        })
+        out[r.id] = info
+    return out
 
 
 @router.get("/items")
@@ -198,7 +391,22 @@ def list_items(supplier_id: Optional[int] = None,
                 "standard_stock": p.standard_stock or 0,
                 "sales_90": p.sales_90 or 0,
             }
-    return [_item_dict(r, stocks.get(r.rakuten_product_id)) for r in rows]
+
+    # 提案発注数。出せなくても一覧は返す（ここで落ちると発注できなくなる）
+    try:
+        sup_by_id = {x.id: x for x in db.query(WholesaleSupplier).all()}
+        sug = _suggest_order_qty(db, rows, sup_by_id)
+    except Exception:
+        import logging
+        logging.getLogger("wholesale").exception("提案発注数の計算に失敗")
+        sug = {}
+
+    out = []
+    for r in rows:
+        d = _item_dict(r, stocks.get(r.rakuten_product_id))
+        d.update(sug.get(r.id, {}))
+        out.append(d)
+    return out
 
 
 @router.post("/items")

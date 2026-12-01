@@ -33,6 +33,9 @@ class WholesaleSupplier(Base):
     # 発注の画面で入金を忘れないよう、目立つ案内を出す
     prepay = Column(Boolean, default=False)
     payment_note = Column(Text)                    # 振込先など、案内に添える文
+    # 発注から入荷までの標準日数。商品ごとに決めていないときの既定値。
+    # 中国輸入とは別に持つ（国内なので中国の長期休暇で延びることがない）
+    lead_days = Column(Integer, nullable=True)
     sort_order = Column(Integer, default=0)
     is_active = Column(Boolean, default=True)
     created_at = Column(DateTime(timezone=True), server_default=func.now())
@@ -64,6 +67,10 @@ class WholesaleItem(Base):
     # なるのかを発注画面とLINEの文面に出すために持つ（Ciの歯ブラシは
     # 1箱50本、Ci201系は1箱100本）
     case_qty = Column(Integer)
+    # この商品の入荷までの日数。歯磨き粉のように商品ごとに納期が
+    # 違うものがあるので、取引先の標準とは別に持てるようにする。
+    # 空なら、実績（発注日→入荷日）→取引先の標準→14日の順に使う
+    lead_days = Column(Integer)
 
     # 納品場所。発注書のB8とC9に入る
     deliver_zip = Column(String)
