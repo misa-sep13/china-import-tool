@@ -54,9 +54,11 @@ export default function CardExpensePage({ share = '' }) {
 
   const setCategory = async (row, category) => {
     const same = window.confirm(
-      `「${row.merchant}」のほかの明細（ほかの月も）も同じ費目にしますか？\n` +
-      'OK＝まとめて / キャンセル＝この1行だけ')
-    await api.patch('/accounting/card/category', { key: row.key, category, same_merchant: same })
+      `「${row.merchant}」のほかの明細（ほかの月も）も同じ扱いにしますか？
+OK＝まとめて / キャンセル＝この1行だけ
+※郵便局は切手（非課税）と送料（課税）が混ざるので、1行だけにしてください`)
+    await api.patch('/accounting/card/tax',
+      { key: row.key, non_taxable: nonTaxable, same_merchant: same })
     const r = await api.get('/accounting/card', { params: { ym } })
     setRows(r.data.rows)
     loadMonths()
@@ -125,12 +127,12 @@ export default function CardExpensePage({ share = '' }) {
           <div style={{ overflowX: 'auto' }}>
             <table style={{ width: '100%', fontSize: 13, borderCollapse: 'collapse' }}>
               <thead><tr style={{ background: '#f8fafc' }}>
-                {['日付', '利用先', '金額', 'カード', '備考', '費目'].map(h => (
+                {['日付', '利用先', '金額', 'カード', '備考', '費目', '非課税'].map(h => (
                   <th key={h} style={{ padding: '6px 8px', textAlign: 'left', whiteSpace: 'nowrap' }}>{h}</th>
                 ))}
               </tr></thead>
               <tbody>
-                {rows === null && <tr><td colSpan={6} style={{ padding: 8 }}>読み込み中…</td></tr>}
+                {rows === null && <tr><td colSpan={7} style={{ padding: 8 }}>読み込み中…</td></tr>}
                 {rows?.map(r => (
                   <tr key={r.key} style={{ borderBottom: '1px solid #f1f5f9',
                     background: r.category === 'unknown' ? '#fffbeb' : undefined }}>
@@ -153,6 +155,13 @@ export default function CardExpensePage({ share = '' }) {
                         </select>
                       )}
                       {r.category_manual && <span style={{ fontSize: 11, color: '#94a3b8' }}> 手で決めた</span>}
+                    </td>
+                    <td style={{ padding: '5px 8px', textAlign: 'center', whiteSpace: 'nowrap' }}>
+                      {share ? (r.non_taxable ? '非課税' : '') : (
+                        <input type="checkbox" checked={!!r.non_taxable}
+                          title="切手・郵便書簡など消費税のかからない利用。印を付けると、損益表で1.1で割らずにそのまま載せます"
+                          onChange={e => setTax(r, e.target.checked)} />
+                      )}
                     </td>
                   </tr>
                 ))}

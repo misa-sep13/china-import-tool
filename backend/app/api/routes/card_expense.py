@@ -221,6 +221,7 @@ def card_list(ym: str, db: Session = Depends(get_db)):
         "amount": t.amount, "currency": t.currency, "fx_amount": t.fx_amount,
         "card_name": t.card_name, "note": t.note, "memo": t.memo,
         "category": t.category, "category_manual": bool(t.category_manual),
+        "non_taxable": bool(t.non_taxable), "source": t.source or "csv",
     } for t in rows]}
 
 
@@ -245,6 +246,37 @@ def card_set_category(data: CardCategoryIn, db: Session = Depends(get_db)):
     for x in targets:
         x.category = data.category
         x.category_manual = True
+    db.commit()
+    return {"ok": True, "changed": len(targets)}
+
+
+class CardTaxIn(BaseModel):
+    key: str
+    non_taxable: bool
+    # 同じ利用先の行（ほかの月も）をまとめて同じ扱いにする
+    same_merchant: bool = False
+
+
+@router.patch("/card/tax")
+def card_set_tax(data: CardTaxIn, db: Session = Depends(get_db)):
+    """その利用に消費税がかかるかどうかを決める。
+
+    郵便局の窓口払いは、切手・郵便書簡なら非課税、ゆうパックなどの
+    運賃なら課税で、利用先の名前では区別できない。中身を知っている
+    本人が1行ずつ印を付ける。
+
+    same_merchant は、クリックポストのように中身がいつも同じ利用先で
+    まとめて決めるためのもの。郵便局のように分かれるものには使わない。
+    """
+    t = db.query(CardTransaction).filter(CardTransaction.key == data.key).first()
+    if not t:
+        raise HTTPException(404, "明細が見つかりません")
+    targets = [t]
+    if data.same_merchant:
+        targets = db.query(CardTransaction).filter(
+            CardTransaction.merchant == t.merchant).all()
+    for x in targets:
+        x.non_taxable = bool(data.non_taxable)
     db.commit()
     return {"ok": True, "changed": len(targets)}
 
@@ -482,11 +514,14 @@ def profit_and_loss(ym: str, tax: str = "ex", db: Session = Depends(get_db)):
               .order_by(CardTransaction.used_on)):
         amt = t.amount or 0
         foreign = (t.currency or "JPY") != "JPY"
-        v = amt if foreign else from_inc(amt)
+        # 外貨払いと、印を付けた非課税の利用は、税の出し入れをしない
+        v = amt if (foreign or t.non_taxable) else from_inc(amt)
         card[t.category] += v
         notes = []
         if foreign and t.fx_amount:
             notes.append(f"{t.fx_amount:g} {t.currency}（消費税なし）")
+        if t.non_taxable:
+            notes.append("非課税")
         if t.note:
             notes.append(t.note)
         card_rows[t.category].append(d(f"{(t.used_on or '')[5:]} {t.merchant}", v,

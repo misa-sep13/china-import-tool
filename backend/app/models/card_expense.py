@@ -36,6 +36,10 @@ class CardTransaction(Base):
     # CSVを入れたらその月のmf行は消す。毎日の自動取込で穴を開けないための
     # 仮置きがmf、確定がcsv、という関係
     source = Column(String, default="csv", index=True)
+    # 消費税がかからない利用。既定は課税（国内の円払いは税込とみなす）。
+    # 郵便局の切手・郵便書簡のように、同じ利用先でも中身で分かれるものが
+    # あるので、利用先の名前では決められない。画面で1行ずつ印を付ける
+    non_taxable = Column(Boolean, default=False)
 
     created_at = Column(DateTime(timezone=True), server_default=func.now())
 

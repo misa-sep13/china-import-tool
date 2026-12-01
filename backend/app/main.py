@@ -126,6 +126,7 @@ def _migrate():
         ("order_settings","auto_bank_from_mf", "ALTER TABLE order_settings ADD COLUMN auto_bank_from_mf BOOLEAN DEFAULT TRUE"),
         ("order_settings","auto_card_from_mf", "ALTER TABLE order_settings ADD COLUMN auto_card_from_mf BOOLEAN DEFAULT TRUE"),
         ("card_transactions","source", "ALTER TABLE card_transactions ADD COLUMN source VARCHAR DEFAULT 'csv'"),
+        ("card_transactions","non_taxable", "ALTER TABLE card_transactions ADD COLUMN non_taxable BOOLEAN DEFAULT FALSE"),
         ("manual_expenses","source", "ALTER TABLE manual_expenses ADD COLUMN source VARCHAR DEFAULT 'manual'"),
         ("manual_expenses","ref", "ALTER TABLE manual_expenses ADD COLUMN ref VARCHAR"),
         ("manual_expenses","channel", "ALTER TABLE manual_expenses ADD COLUMN channel VARCHAR DEFAULT 'rakuten'"),
