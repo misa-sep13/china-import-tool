@@ -22,6 +22,58 @@ function currentMonth() {
   return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}`
 }
 
+// 税理士・会計に渡すCSV。画面で見るための率（粗利率・広告費率など）は入れず、
+// 金額と個数だけを並べる。Excelで開いたときに文字化けしないようBOMを付ける。
+// 月をまたいで続けて出せるよう、期間の列を先頭に置いてある
+const CSV_COLUMNS = [
+  ['period', '期間'],
+  ['product_key', '商品管理番号'],
+  ['sku_key', 'SKU管理番号'],
+  ['product_name', '商品名'],
+  ['units', '販売個数'],
+  ['sales', '売上高'],
+  ['point_cost', 'ポイント原資'],
+  ['store_coupon', '店舗クーポン'],
+  ['all_coupon', '全体クーポン'],
+  ['coupon_fee', 'クーポン手数料'],
+  ['rpp_cost', 'RPP広告費'],
+  ['coupon_ad_cost', 'その他広告費'],
+  ['affiliate_cost', 'アフィリエイト報酬'],
+  ['affiliate_fee', 'アフィリエイト手数料'],
+  ['platform_fee', 'システム利用料'],
+  ['shipping_cost', '送料'],
+  ['product_cost', '商品原価'],
+]
+const NUM_KEYS = CSV_COLUMNS.slice(4).map(c => c[0])
+
+function downloadSalesCsv(period, level, rows) {
+  const q = v => {
+    const t = v == null ? '' : String(v)
+    return /[",\r\n]/.test(t) ? `"${t.replace(/"/g, '""')}"` : t
+  }
+  // 小数の誤差がそのまま出ると会計側で照合しづらいので、円単位で丸める
+  const n2 = v => Math.round((Number(v) || 0) * 100) / 100
+  const cell = (r, k) => q(NUM_KEYS.includes(k) ? n2(r[k]) : r[k])
+
+  const lines = [CSV_COLUMNS.map(c => c[1]).join(',')]
+  for (const r of rows) lines.push(CSV_COLUMNS.map(c => cell(r, c[0])).join(','))
+
+  const sum = { period: `${period} 合計`, product_key: '', sku_key: '',
+    product_name: `${rows.length}${level === 'sku' ? 'SKU' : '商品'}` }
+  for (const k of NUM_KEYS) sum[k] = n2(rows.reduce((a, r) => a + (Number(r[k]) || 0), 0))
+  lines.push(CSV_COLUMNS.map(c => q(sum[c[0]])).join(','))
+
+  const name = `楽天売上_${level === 'sku' ? 'SKU別' : '商品別'}_${period}.csv`
+  const a = document.createElement('a')
+  // 先頭のBOMはExcel対策。改行をCRLFにしているのも同じ理由
+  const csv = '﻿' + lines.join('\r\n') + '\r\n'
+  a.href = URL.createObjectURL(new Blob([csv], { type: 'text/csv;charset=utf-8' }))
+  a.download = name
+  document.body.appendChild(a)
+  a.click()
+  a.remove()
+}
+
 export default function RakutenSalesPage() {
   const qc = useQueryClient()
   const [period, setPeriod] = useState(currentMonth())
@@ -246,6 +298,12 @@ export default function RakutenSalesPage() {
           <button className={`btn ${level === 'parent' ? 'btn-primary' : 'btn-secondary'}`} onClick={() => setLevel('parent')}>親商品</button>
           <button className={`btn ${level === 'sku' ? 'btn-primary' : 'btn-secondary'}`} onClick={() => setLevel('sku')}>SKU別</button>
         </div>
+        <button className="btn btn-secondary"
+          disabled={!rows.length}
+          title="いま出ている月・いまの並び（親商品／SKU別）を、そのままCSVで落とします。税理士に渡す用に金額だけを入れています"
+          onClick={() => downloadSalesCsv(activePeriod, level, rows)}>
+          ⬇ CSVで出す
+        </button>
         <input
           value={search}
           onChange={e => setSearch(e.target.value)}
