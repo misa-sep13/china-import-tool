@@ -1,6 +1,6 @@
 import json
 
-from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, UploadFile, File
+from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Request, UploadFile, File
 from sqlalchemy.orm import Session
 from sqlalchemy import func as sqlfunc
 from app.core.database import get_db
@@ -646,7 +646,8 @@ def set_auto_receive(data: AutoReceiveIn, db: Session = Depends(get_db)):
 
 
 @router.post("/{order_id}/receive")
-async def receive_shipment(order_id: int, background_tasks: BackgroundTasks, db: Session = Depends(get_db)):
+async def receive_shipment(order_id: int, request: Request, background_tasks: BackgroundTasks,
+                           db: Session = Depends(get_db)):
     """入荷済みにして在庫を加算する"""
     order = db.query(ShipmentOrder).filter(ShipmentOrder.id == order_id).first()
     if not order:
@@ -655,7 +656,21 @@ async def receive_shipment(order_id: int, background_tasks: BackgroundTasks, db:
         raise HTTPException(status_code=400, detail="すでに入荷済みです")
 
     items = db.query(ShipmentOrderItem).filter(ShipmentOrderItem.shipment_order_id == order_id).all()
-    return await _apply_receive(db, order, items, mark_received=True)
+    out = await _apply_receive(db, order, items, mark_received=True)
+    # 画面から入荷したときもLINEで知らせる。誰がいつ何を入れたか、あとで分からなくなるため
+    # （2026-11-28 の VIP6004091038 は配達前に画面から入荷され、配達後に「されていない」と見えた）
+    try:
+        from app.services import delivery_watch
+        role = getattr(request.state, "actor_role", "") or ""
+        who = {"owner": "管理画面", "contractor": "外注さんの画面"}.get(role, "画面")
+        txt = delivery_watch._items_text(db, order.id)
+        delivery_watch._notify(
+            f"📥 入荷しました（{who}から）\n{order.order_no or order.tracking_no or order.id}\n"
+            f"在庫に入れました：{out.get('updated', 0)}件"
+            + (f"\n{txt}" if txt else ""))
+    except Exception:
+        pass
+    return out
 
 
 @router.post("/{order_id}/receive-remaining")

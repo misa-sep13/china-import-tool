@@ -78,8 +78,34 @@ def _imported_keys(db: Session) -> set:
     return keys
 
 
-def _received_on(db: Session, sn: str, sid: str) -> str:
-    """手で入荷した日（「11/28」）。分からなければ空。"""
+def _items_text(db: Session, order_id: int, limit: int = 30) -> str:
+    """入荷した商品と個数を、LINEに載せる形で。
+
+    配送依頼の数は仕入れ単位なので、販売の単位（set_size で割った数）に直す。
+    色ごとに行が分かれる詰め合わせもあるので、商品ごとに足してから割る。
+    """
+    from app.models.rakuten_product import RakutenProduct
+    units: dict = {}
+    for it in db.query(ShipmentOrderItem).filter(
+            ShipmentOrderItem.shipment_order_id == order_id,
+            ShipmentOrderItem.is_reflected == True):
+        if it.product_id:
+            units[it.product_id] = units.get(it.product_id, 0) + (it.qty or 0)
+    if not units:
+        return ""
+    rows = []
+    for p in db.query(RakutenProduct).filter(RakutenProduct.id.in_(list(units))):
+        n = units[p.id] // (p.set_size or 1) if (p.set_size or 1) > 1 else units[p.id]
+        rows.append((p.sku or "", p.name or p.sku or "", n))
+    rows.sort()
+    out = [f"・{name} ×{n}" for _, name, n in rows[:limit]]
+    if len(rows) > limit:
+        out.append(f"ほか{len(rows) - limit}商品")
+    return "\n".join(out)
+
+
+def _received_on(db: Session, sn: str, sid: str) -> tuple:
+    """手で入荷した日（「11/28」）と、その配送依頼のID。分からなければ ("", None)。"""
     for v in (sn, sid):
         if not v:
             continue
@@ -91,9 +117,9 @@ def _received_on(db: Session, sn: str, sid: str) -> str:
             if t:
                 if t.tzinfo is None:
                     t = t.replace(tzinfo=timezone.utc)
-                return t.astimezone(JST).strftime("%m/%d")
-            return ""
-    return ""
+                return t.astimezone(JST).strftime("%m/%d"), o.id
+            return "", o.id
+    return "", None
 
 
 def _notify(text: str) -> None:
@@ -186,6 +212,9 @@ async def _import_and_receive(db: Session, sid: int) -> tuple:
 
     r = await _apply_receive(db, order, rows, mark_received=True)
     lines = [f"在庫に入れました：{r.get('updated', 0)}件"]
+    detail = _items_text(db, order.id)
+    if detail:
+        lines.append(detail)
     if r.get("skipped"):
         why = "／".join(f"{x.get('name_cn') or '名前なし'}（{x.get('reason')}）"
                         for x in (r.get("skipped_rows") or [])[:3])
@@ -260,10 +289,13 @@ async def tick(db: Session) -> dict:
                 # 一覧に出ている配達日だけで見る（取り込み済みの便のために詳細を取りに行かない）
                 when = _parse_jst(x.get("delivered_at") or "")
                 if when and when >= now - timedelta(days=3):
-                    got = _received_on(db, sn, sid)
+                    got, oid = _received_on(db, sn, sid)
                     msg = (f"📦 配達が終わりました\n{sn or sid}（{x.get('order_count') or 0}注文）\n"
                            f"{when.strftime('%m/%d %H:%M')} 配達完了\n\n"
                            f"✅ 入荷は{got or '先に'}済んでいます（自動では何もしていません）")
+                    items_txt = _items_text(db, oid) if oid else ""
+                    if items_txt:
+                        msg += "\n入荷した商品：\n" + items_txt
                     if _is_sea(x):
                         msg += "\n\n" + _welfare_reminder(sn or sid)
                     _notify(msg)
