@@ -1,3 +1,6 @@
+import ctypes
+import gc
+
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 from app.core.database import Base, engine
@@ -1930,6 +1933,30 @@ def _rss_mb() -> float:
     return 0.0
 
 
+_libc = None
+
+
+def _trim_memory() -> float:
+    """使い終わったメモリをOSへ返す。返せた量(MB)を返す。
+
+    Pythonが解放したメモリは、glibcの中（アリーナ）に溜まったままで
+    OSからは「使っている」ように見える。Renderはこの見かけの量で
+    512MBを判定して落とすので、重い巡回のあとに明示的に返させる。
+    居座りが415MB/512MBと高いまま下がらないのはこれが大きい。
+    Linux以外・libcが無いときは何もしない。
+    """
+    global _libc
+    before = _rss_mb()
+    gc.collect()
+    try:
+        if _libc is None:
+            _libc = ctypes.CDLL("libc.so.6")
+        _libc.malloc_trim(0)
+    except Exception:
+        return 0.0
+    return before - _rss_mb()
+
+
 # Renderは512MB。ここを超えたら、どの巡回でも記録に残す。
 # 普段の居座りが415MB前後あるので、閾値をそれより上に置かないと
 # 全部の呼び出しがログに出て、1時間ぶんのログが2分で流れてしまう
@@ -1951,12 +1978,17 @@ async def _job(name: str, coro):
     except Exception as e:
         logger.warning(f"[scheduler] {name} でエラー: {e}")
     finally:
+        peak = _rss_mb()
+        # 巡回のたびに使い終わったぶんをOSへ返す。これをしないと
+        # 1本ごとの増分は小さくても、居座りがじりじり上がって落ちる
+        freed = _trim_memory()
         after = _rss_mb()
-        _mem_peak = max(_mem_peak, after)
-        if after - before >= 10 or after >= _MEM_WARN_MB:
+        _mem_peak = max(_mem_peak, peak)
+        if peak - before >= 10 or peak >= _MEM_WARN_MB:
             logger.warning(
-                f"[mem] {name}: {before:.0f}MB → {after:.0f}MB "
-                f"(+{after - before:.0f}) これまでの最大 {_mem_peak:.0f}MB")
+                f"[mem] {name}: {before:.0f}MB → {peak:.0f}MB "
+                f"(+{peak - before:.0f}) 返却後 {after:.0f}MB(-{freed:.0f}) "
+                f"これまでの最大 {_mem_peak:.0f}MB")
 
 
 async def _scheduler_loop():
@@ -1974,8 +2006,10 @@ async def _scheduler_loop():
         # 30分ごとに、何も起きていなくても今のメモリを残す。
         # 落ちる前にじわじわ増えているのか、特定の巡回で跳ねるのかを見分けるため
         if tick % 10 == 0:
+            freed = _trim_memory()
             logger.warning(f"[mem] 定時: {_rss_mb():.0f}MB / 512MB "
-                           f"（これまでの最大 {_mem_peak:.0f}MB）")
+                           f"（OSへ返した {freed:.0f}MB・"
+                           f"これまでの最大 {_mem_peak:.0f}MB）")
         await _job("在庫同期", _sync_rakuten_stock())
         await _job("RMS在庫取得", _pull_rms_stock())
         # 月末の在庫を自動で確定する。押し忘れるとその月の棚卸高が残らない
@@ -2161,10 +2195,16 @@ async def _memory_watch(request: _StarletteRequest, call_next):
     res = await call_next(request)
     after = _rss_mb()
     _mem_peak = max(_mem_peak, after)
-    if after - before >= 10 or after >= _MEM_WARN_MB:
+    heavy = after - before >= 10 or after >= _MEM_WARN_MB
+    freed = 0.0
+    # 重かった呼び出しのあとだけ、使い終わったぶんをOSへ返す。
+    # 毎回やると軽い呼び出しまで遅くなるので、増えたときだけ
+    if heavy:
+        freed = _trim_memory()
         logger.warning(
             f"[mem] {request.method} {request.url.path}: "
             f"{before:.0f}MB → {after:.0f}MB (+{after - before:.0f}) "
+            f"返却後 {_rss_mb():.0f}MB(-{freed:.0f}) "
             f"これまでの最大 {_mem_peak:.0f}MB")
     return res
 
