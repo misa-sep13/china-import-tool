@@ -186,7 +186,11 @@ function App() {
         >
           🇨🇳 中国輸入管理
         </div>
-        {/* 毎日ここから始める。建設も物販も混ざるので一番上に置く */}
+        {/* 毎日ここから始める。建設も物販も混ざるので一番上に置く。
+            月次管理表はいちばん見る画面なので先頭に出す（外注も見る） */}
+        <NavLink to="/accounting" className={({ isActive }) => isActive ? 'nav-item active' : 'nav-item'}>
+          📊 月次管理表
+        </NavLink>
         {!isContractor && (
           <>
             <NavLink to="/automations" className={({ isActive }) => isActive ? 'nav-item active' : 'nav-item'}>
@@ -255,11 +259,11 @@ function App() {
         <NavLink to="/wholesale" className={({ isActive }) => isActive ? 'nav-item active' : 'nav-item'}>
           🏭 卸発注
         </NavLink>
-        <NavLink to="/rakuten/materials" className={({ isActive }) => isActive ? 'nav-item active' : 'nav-item'}>
-          📦 資材・プレゼント
-        </NavLink>
         <NavLink to="/rakuten/stock" className={({ isActive }) => isActive ? 'nav-item active' : 'nav-item'}>
           📊 在庫・損益
+        </NavLink>
+        <NavLink to="/rakuten/materials" className={({ isActive }) => isActive ? 'nav-item active' : 'nav-item'}>
+          📦 資材・プレゼント
         </NavLink>
         <NavLink to="/rakuten/ads" className={({ isActive }) => isActive ? 'nav-item active' : 'nav-item'}>
           📣 広告管理
@@ -282,9 +286,7 @@ function App() {
         <NavLink to="/import-permits" className={({ isActive }) => isActive ? 'nav-item active' : 'nav-item'}>
           📑 輸入許可書
         </NavLink>
-        <NavLink to="/accounting" className={({ isActive }) => isActive ? 'nav-item active' : 'nav-item'}>
-          📊 月次管理表
-        </NavLink>
+        {/* 月次管理表はいちばん上へ移した */}
         <NavLink to="/rakuten/inventory-reflections" className={({ isActive }) => isActive ? 'nav-item active' : 'nav-item'}>
           📥 在庫反映履歴
         </NavLink>
