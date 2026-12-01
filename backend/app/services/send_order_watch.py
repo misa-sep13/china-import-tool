@@ -48,6 +48,10 @@ def check_once(db) -> dict:
         db.refresh(row)
 
     before = _load(row)
+    # インボイスを知らせ済みの配送依頼。状態が 7→8 と進んだり、
+    # 箱の確認が一度失敗して「できていない」に見えたりすると、
+    # 同じインボイスを2回知らせていた（2026-12-01 26028325934）
+    told = [str(v) for v in (before.pop("_inv", None) or [])]
     first_time = not before
 
     now, notices = {}, []
@@ -75,15 +79,29 @@ def check_once(db) -> dict:
                     "boxes_ready"))
             except Exception as e:
                 logger.warning(f"[send-order-watch] 箱の確認に失敗 {sid}: {e}")
+            # 確かめられなかったときは前回の結果を引き継ぐ。
+            # 「できていない」扱いにすると、次に取れたとき2回目が鳴る
+            if ready is None and str(before.get(sid, "")).endswith("R"):
+                ready = True
+            # 一度できたインボイスは消えない
+            if sid in told:
+                ready = True
 
         key = f"{state}R" if ready else str(state)
         now[sid] = key
         if first_time:
+            if ready:
+                told.append(sid)
             continue                      # 初回は今の状態を覚えるだけ
         if str(before.get(sid)) == key:
             continue
         if not label:
             continue
+        # インボイスはもう知らせた。7→8（支払い済み）になっただけなら黙る
+        if ready and sid in told and state in (7, 8):
+            continue
+        if ready:
+            told.append(sid)
         notices.append({
             "sid": sid,
             "sn": x.get("sn") or sid,
@@ -106,6 +124,7 @@ def check_once(db) -> dict:
         _send(n)
         lined += 1 if _line(n) else 0
 
+    now["_inv"] = told[-200:]
     row.send_order_states = json.dumps(now, ensure_ascii=False)
     db.commit()
     return {"watched": len(now), "notified": len(notices),
