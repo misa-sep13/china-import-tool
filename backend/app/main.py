@@ -124,6 +124,8 @@ def _migrate():
         ("order_settings","auto_cost_from_permit", "ALTER TABLE order_settings ADD COLUMN auto_cost_from_permit BOOLEAN DEFAULT TRUE"),
         ("order_settings","auto_receive_on_delivery", "ALTER TABLE order_settings ADD COLUMN auto_receive_on_delivery BOOLEAN DEFAULT TRUE"),
         ("order_settings","auto_bank_from_mf", "ALTER TABLE order_settings ADD COLUMN auto_bank_from_mf BOOLEAN DEFAULT TRUE"),
+        ("order_settings","auto_card_from_mf", "ALTER TABLE order_settings ADD COLUMN auto_card_from_mf BOOLEAN DEFAULT TRUE"),
+        ("card_transactions","source", "ALTER TABLE card_transactions ADD COLUMN source VARCHAR DEFAULT 'csv'"),
         ("manual_expenses","source", "ALTER TABLE manual_expenses ADD COLUMN source VARCHAR DEFAULT 'manual'"),
         ("manual_expenses","ref", "ALTER TABLE manual_expenses ADD COLUMN ref VARCHAR"),
         ("manual_expenses","channel", "ALTER TABLE manual_expenses ADD COLUMN channel VARCHAR DEFAULT 'rakuten'"),
@@ -1834,6 +1836,36 @@ async def _bank_from_mf():
                   f"卸への出金を取り込めませんでした：{e}", status="error")
 
 
+async def _card_from_mf():
+    """UPSIDERの利用明細を、マネーフォワードが集めた明細から取り込む。1日1回。
+
+    これまで月ごとにCSV（ZIP）を手で落として入れていたぶん。落とし忘れると
+    その月がまるごと損益表から抜ける（2026年11月が実際に抜けていた）。
+    CSVを入れた月は触らないので、あとからCSVを入れても二重にならない。
+    """
+    def _run():
+        from app.core.database import SessionLocal
+        from app.services.card_mf import daily_tick
+        db = SessionLocal()
+        try:
+            return daily_tick(db)
+        finally:
+            db.close()
+    try:
+        out = await asyncio.to_thread(_run)
+        if out and not out.get("skipped"):
+            logger.info(f"[scheduler] カード明細をMFから: {out}")
+            if out.get("added"):
+                months = "・".join(out.get("months") or [])
+                _log_auto("card_mf_sync", "both",
+                          f"カードの利用を{out['added']}件入れました"
+                          + (f"（{months}）" if months else ""))
+    except Exception as e:
+        logger.warning(f"[scheduler] カード明細の取り込みでエラー: {e}")
+        _log_auto("card_mf_sync", "both",
+                  f"カードの利用を取り込めませんでした：{e}", status="error")
+
+
 async def _taotaro_videos():
     """タオタロウから届いた動画を、チャットワークの北田しずくさんへ流す。
 
@@ -1985,6 +2017,11 @@ async def _scheduler_loop():
         # ほかの1日1回の巡回と重ならないよう、ずらして呼ぶ
         if tick % 60 == 40:
             await _job("MFから銀行取込", _bank_from_mf())
+        # 1時間ごとに見に行き、前回から20時間経っていたら走る。
+        # UPSIDERの利用明細をMFから取り込む（月ごとのCSV入れを無くすため）。
+        # 銀行の取込と重ならないよう、5分ずらして呼ぶ
+        if tick % 60 == 45:
+            await _job("MFからカード取込", _card_from_mf())
 
 
 @asynccontextmanager

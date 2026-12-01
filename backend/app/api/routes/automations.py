@@ -103,6 +103,16 @@ _JOBS = [
         "switch": "auto_bank_from_mf",
     },
     {
+        "id": "card_mf_sync", "area": "both", "every": "1日1回",
+        "name": "カードの利用明細をマネーフォワードから入れる",
+        "what": "UPSIDER（物販用）の利用明細をマネーフォワードから読み、"
+                "損益表のカード費目に入れます（直近120日を毎回見ます）。"
+                "月ごとにCSVを落として入れる作業の代わりです。"
+                "CSVを入れた月はCSVを優先するので、二重にはなりません。"
+                "三井住友カード（建設用）は物販に入れないので触りません。",
+        "switch": "auto_card_from_mf",
+    },
+    {
         "id": "rakuten_sales_sync", "area": "rakuten", "every": "毎日 3:00",
         "name": "楽天の売上を集計する",
         "what": "GitHub Actions が60日ぶんの受注を集計し、結果だけツールへ入れます"

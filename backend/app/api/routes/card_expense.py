@@ -86,18 +86,96 @@ async def card_import(files: List[UploadFile] = File(...), db: Session = Depends
         seen.add(r["key"])
         cur = db.query(CardTransaction).filter(CardTransaction.key == r["key"]).first()
         if cur is None:
-            db.add(CardTransaction(**r))
+            db.add(CardTransaction(source="csv", **r))
             added += 1
             continue
         for k, v in r.items():
             if k == "category" and cur.category_manual:
                 continue
             setattr(cur, k, v)
+        cur.source = "csv"
         updated += 1
-    db.commit()
     yms = sorted({r["ym"] for r in rows})
+    # 同じ月にマネーフォワードから入れた仮置きがあれば消す。
+    # CSVのほうが中身が多い（決済ID・通貨・外貨・保有者・明細URL）ので、
+    # 残すと同じ利用が2行になってしまう
+    dropped = 0
+    if yms:
+        dropped = (db.query(CardTransaction)
+                   .filter(CardTransaction.ym.in_(yms),
+                           CardTransaction.source == "mf")
+                   .delete(synchronize_session=False))
+    db.commit()
     return {"ok": True, "found": len(seen), "added": added, "updated": updated,
-            "months": yms}
+            "months": yms, "replaced_mf": dropped}
+
+
+@router.post("/card/import-mf")
+def card_import_mf(start_date: str, end_date: str, dry_run: bool = False,
+                   db: Session = Depends(get_db)):
+    """UPSIDERの利用明細を、CSVの代わりにマネーフォワードから入れる。
+
+    CSVの取り込み（/card/import）はそのまま残してある。CSVを入れた月は
+    こちらが手を出さないので、二重にはならない。
+
+    三井住友カード（建設用）は扱わない。物販の損益表に入れないため。
+
+    dry_run=true なら保存せずに、何が入るかだけ返す。
+    """
+    from datetime import date as _date
+    from app.services import card_mf
+    from app.services import moneyforward as mf
+
+    try:
+        s = _date.fromisoformat(start_date)
+        e = _date.fromisoformat(end_date)
+    except ValueError:
+        raise HTTPException(400, "日付は 2026-11-01 の形で指定してください")
+    if e < s:
+        raise HTTPException(400, "終わりの日が始まりより前になっています")
+    if (e - s).days > 366:
+        raise HTTPException(400, "一度に取れるのは366日までです。年で分けてください")
+
+    try:
+        acc = mf.find_account(card_mf.ACCOUNT_NAME)
+        if not acc:
+            raise HTTPException(
+                400, f"マネーフォワードに「{card_mf.ACCOUNT_NAME}」の連携が見つかりません")
+        txs = mf.transactions(start_date, end_date)
+    except mf.MFError as ex:
+        raise HTTPException(400, str(ex))
+
+    ids = mf.account_id_set(acc)
+    mine = [t for t in txs if mf.belongs_to(t, ids)]
+    rows = card_mf.rows_from_mf(mine, card_mf.sub_account_names(acc))
+
+    skip = card_mf._csv_months(db, {r["ym"] for r in rows})
+    have = set()
+    if rows:
+        have = {k for (k,) in db.query(CardTransaction.key).filter(
+            CardTransaction.key.in_([r["key"] for r in rows])).all()}
+
+    by_cat: dict = defaultdict(float)
+    for r in rows:
+        if r["ym"] not in skip:
+            by_cat[r["category"]] += r["amount"]
+
+    result = {"ok": True, "source": "moneyforward", "account": acc.get("name"),
+              "scanned": len(txs), "in_account": len(mine), "found": len(rows),
+              "skipped_months": sorted(skip),
+              "by_category": {k: round(v) for k, v in by_cat.items()},
+              "rows": [{"used_on": r["used_on"], "merchant": r["merchant"],
+                        "amount": r["amount"], "card": r["card_name"],
+                        "category": r["category"],
+                        "new": r["key"] not in have and r["ym"] not in skip}
+                       for r in rows]}
+    if dry_run:
+        result["dry_run"] = True
+        result["added"] = 0
+        return result
+
+    result.update(card_mf.apply(db, rows))
+    return result
 
 
 @router.post("/card/reclassify")

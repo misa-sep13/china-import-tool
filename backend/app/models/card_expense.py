@@ -31,6 +31,11 @@ class CardTransaction(Base):
     category = Column(String, index=True)
     category_manual = Column(Boolean, default=False)
     detail_url = Column(String)
+    # どこから来た行か。csv … UPSIDERの明細CSV / mf … マネーフォワード
+    # CSVのほうが中身が多い（決済ID・通貨・外貨・保有者・明細URL）ので、
+    # CSVを入れたらその月のmf行は消す。毎日の自動取込で穴を開けないための
+    # 仮置きがmf、確定がcsv、という関係
+    source = Column(String, default="csv", index=True)
 
     created_at = Column(DateTime(timezone=True), server_default=func.now())
 
