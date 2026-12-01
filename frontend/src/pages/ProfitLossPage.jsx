@@ -247,6 +247,18 @@ export default function ProfitLossPage({ share = '' }) {
         <button className="btn btn-sm btn-secondary" onClick={() => { setAllOpen(!allOpen); setOpen({}) }}>
           {allOpen ? '内訳をたたむ' : '内訳を全部開く'}
         </button>
+        {!share && (
+          // 印刷は月を横に並べた別の形（1か月ずつだと見比べられない）。
+          // 既定はこの月から3か月。範囲は印刷画面のURLで変えられる
+          <button className="btn btn-sm btn-secondary"
+            title="この月から3か月を横に並べて、A4に収まる形で開きます"
+            onClick={() => {
+              const [y, m] = ym.split('-').map(Number)
+              const to = new Date(y, m - 1 + 2, 1)
+              const toYm = `${to.getFullYear()}-${String(to.getMonth() + 1).padStart(2, '0')}`
+              window.open(`#/pl-print?from=${ym}&to=${toYm}&tax=${tax}`, '_blank')
+            }}>🖨 印刷</button>
+        )}
         <span style={{ fontSize: 12, color: '#64748b' }}>
           {tax === 'ex'
             ? '全部を税抜に揃えています。払った額（税込）の行は1.1で割っています。消費税のかからないもの（中国輸入・関税・外貨払い・人件費など）はそのままです。'

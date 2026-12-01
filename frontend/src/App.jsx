@@ -41,6 +41,7 @@ import WorkStatusPublicPage from './pages/WorkStatusPublicPage'
 import MonthlyAccountingDesignPage from './pages/MonthlyAccountingDesignPage'
 import AccountingPublicPage from './pages/AccountingPublicPage'
 import AccountingPage from './pages/AccountingPage'
+import PlPrintPage from './pages/PlPrintPage'
 import WorkStatusPage from './pages/WorkStatusPage'
 import FbaPlanPage from './pages/FbaPlanPage'
 import LoginPage from './pages/LoginPage'
@@ -160,6 +161,12 @@ function App() {
   const isContractor = authEnabled && role === 'contractor'
   if (isContractor && OWNER_ONLY_PATHS.includes(location.pathname)) {
     return <Navigate to="/" replace />
+  }
+
+  // 損益表の印刷用。紙に収めたいのでサイドバーを出さない。
+  // ログインは要る（ここに来る前に判定している）
+  if (location.pathname === '/pl-print') {
+    return <PlPrintPage />
   }
 
   const handleLogout = () => {
