@@ -1897,8 +1897,10 @@ def _rss_mb() -> float:
     return 0.0
 
 
-# Renderは512MB。ここを超えたら、どの巡回でも記録に残す
-_MEM_WARN_MB = 380.0
+# Renderは512MB。ここを超えたら、どの巡回でも記録に残す。
+# 普段の居座りが415MB前後あるので、閾値をそれより上に置かないと
+# 全部の呼び出しがログに出て、1時間ぶんのログが2分で流れてしまう
+_MEM_WARN_MB = 460.0
 _mem_peak = 0.0
 
 
@@ -1938,7 +1940,7 @@ async def _scheduler_loop():
         tick += 1
         # 30分ごとに、何も起きていなくても今のメモリを残す。
         # 落ちる前にじわじわ増えているのか、特定の巡回で跳ねるのかを見分けるため
-        if tick % 30 == 0:
+        if tick % 10 == 0:
             logger.warning(f"[mem] 定時: {_rss_mb():.0f}MB / 512MB "
                            f"（これまでの最大 {_mem_peak:.0f}MB）")
         await _job("在庫同期", _sync_rakuten_stock())
