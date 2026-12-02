@@ -1,0 +1,99 @@
+import { useEffect, useState } from 'react'
+import api from '../api/client'
+
+// やったことの記録と、その前後の販売数の比べ。
+// 始める前14日 ↔ 始めてから（最大14日・昨日まで）の1日あたり販売数。
+
+const KIND = { coupon: 'クーポン', rpp: 'RPP広告', price: '価格', review: 'レビュー施策',
+  image: '画像', title: '商品名・キーワード', stock: '在庫', other: 'その他' }
+const card = { background: '#fff', border: '1px solid #e2e8f0', borderRadius: 10, padding: 16, marginBottom: 16 }
+const today = () => new Date(Date.now() + 9 * 3600e3).toISOString().slice(0, 10)
+
+export default function RakutenActionsTab({ reloadKey }) {
+  const [rows, setRows] = useState([])
+  const [f, setF] = useState({ manage_number: '', kind: 'coupon', detail: '', start_date: today(), end_date: '', note: '' })
+  const [msg, setMsg] = useState('')
+
+  const load = async () => {
+    try { const r = await api.get('/rakuten/growth/actions'); setRows(r.data) }
+    catch (e) { setMsg(e.response?.data?.detail || e.message) }
+  }
+  useEffect(() => { load() }, [reloadKey])
+
+  const add = async () => {
+    if (!f.detail) { setMsg('何をやったかを入れてください'); return }
+    try {
+      await api.post('/rakuten/growth/actions', [{ ...f, end_date: f.end_date || null }])
+      setF({ ...f, manage_number: '', detail: '', note: '' }); setMsg('記録しました'); load()
+    } catch (e) { setMsg(e.response?.data?.detail || e.message) }
+  }
+  const stop = async (a) => {
+    await api.patch(`/rakuten/growth/actions/${a.id}`, { ...a, status: 'stopped', end_date: a.end_date || today() })
+    load()
+  }
+  const del = async (a) => {
+    if (!window.confirm('この記録を消しますか？')) return
+    await api.delete(`/rakuten/growth/actions/${a.id}`); load()
+  }
+
+  return (
+    <div>
+      <div style={card}>
+        <div style={{ fontWeight: 700, marginBottom: 8 }}>✍ やったことを記録する</div>
+        <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', fontSize: 13, alignItems: 'center' }}>
+          <input placeholder="商品管理番号（店全体なら空）" value={f.manage_number} style={{ width: 190 }}
+            onChange={e => setF({ ...f, manage_number: e.target.value.trim() })} />
+          <select value={f.kind} onChange={e => setF({ ...f, kind: e.target.value })}>
+            {Object.entries(KIND).map(([k, v]) => <option key={k} value={k}>{v}</option>)}
+          </select>
+          <input placeholder="何をやったか（例：10%OFFクーポン）" value={f.detail} style={{ width: 240 }}
+            onChange={e => setF({ ...f, detail: e.target.value })} />
+          始め <input type="date" value={f.start_date} onChange={e => setF({ ...f, start_date: e.target.value })} />
+          終わり <input type="date" value={f.end_date} onChange={e => setF({ ...f, end_date: e.target.value })} />
+          <input placeholder="メモ" value={f.note} style={{ width: 160 }} onChange={e => setF({ ...f, note: e.target.value })} />
+          <button onClick={add}>記録</button>
+          {msg && <span style={{ color: '#1d4ed8' }}>{msg}</span>}
+        </div>
+      </div>
+
+      <div style={{ ...card, overflowX: 'auto' }}>
+        <div style={{ fontSize: 12, color: '#64748b', marginBottom: 8 }}>
+          効き目：始める前14日と、始めてから（最大14日・昨日まで）の<b>1日あたり販売個数</b>を比べています。
+          SSの期間に重なるものは、SSのせいで増えた分も入るので、同じSS中の「何もしていない商品」と比べて見てください。
+        </div>
+        <table style={{ width: '100%', fontSize: 13, borderCollapse: 'collapse' }}>
+          <thead><tr style={{ color: '#64748b', textAlign: 'left' }}>
+            <th style={{ padding: 4 }}>始め</th><th>終わり</th><th>商品</th><th>種類</th><th>内容</th>
+            <th style={{ textAlign: 'right' }}>前 /日</th><th style={{ textAlign: 'right' }}>後 /日</th>
+            <th style={{ textAlign: 'right' }}>増減</th><th></th></tr></thead>
+          <tbody>
+            {rows.map(a => {
+              const e = a.effect || {}
+              const c = e.change_pct
+              return (
+                <tr key={a.id} style={{ borderTop: '1px solid #f1f5f9', opacity: a.status === 'stopped' ? 0.6 : 1 }}>
+                  <td style={{ padding: 4 }}>{a.start_date?.slice(5)}</td>
+                  <td>{a.end_date?.slice(5) || ''}</td>
+                  <td><b>{a.manage_number || '店全体'}</b></td>
+                  <td>{KIND[a.kind] || a.kind}{a.source === 'proposal' ? ' 🤖' : ''}</td>
+                  <td>{a.detail}{a.note && <div style={{ fontSize: 12, color: '#64748b' }}>{a.note}</div>}</td>
+                  <td style={{ textAlign: 'right' }}>{e.before_per_day ?? ''}</td>
+                  <td style={{ textAlign: 'right' }}>{e.waiting ? 'まだ' : (e.after_per_day ?? '')}</td>
+                  <td style={{ textAlign: 'right', color: c > 0 ? '#15803d' : c < 0 ? '#b91c1c' : '#64748b' }}>
+                    {c == null ? '' : `${c > 0 ? '+' : ''}${c}%`}
+                    {e.days_after ? <span style={{ color: '#94a3b8', fontSize: 11 }}>（{e.days_after}日{e.in_ss ? '・SS' : ''}）</span> : ''}
+                  </td>
+                  <td style={{ whiteSpace: 'nowrap' }}>
+                    {a.status !== 'stopped' && <button onClick={() => stop(a)}>やめた</button>}
+                    <button onClick={() => del(a)} style={{ marginLeft: 4 }}>消す</button>
+                  </td>
+                </tr>
+              )
+            })}
+            {!rows.length && <tr><td colSpan={9} style={{ padding: 8, color: '#64748b' }}>まだ記録がありません</td></tr>}
+          </tbody>
+        </table>
+      </div>
+    </div>
+  )
+}

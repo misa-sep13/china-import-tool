@@ -1,5 +1,7 @@
 import { Fragment, useEffect, useRef, useState } from 'react'
 import api from '../api/client'
+import RakutenSsPlanTab from './RakutenSsPlanTab'
+import RakutenActionsTab from './RakutenActionsTab'
 
 // 売上 ＝ アクセス人数 × 転換率 × 客単価。
 // RMSの「商品分析」CSVから、商品ごとにどこが弱いかと、打つ手を出す。
@@ -25,7 +27,7 @@ function Diff({ now, prev, unit = '', digits = 0 }) {
     {d > 0 ? '+' : ''}{digits ? d.toFixed(digits) : yen(d)}{unit}（{pct > 0 ? '+' : ''}{pct.toFixed(0)}%）</span>
 }
 
-export default function RakutenGrowthPage() {
+function DiagTab() {
   const [periods, setPeriods] = useState([])
   const [sel, setSel] = useState('')
   const [d, setD] = useState(null)
@@ -71,11 +73,7 @@ export default function RakutenGrowthPage() {
   const s = d?.summary, p = d?.prev
 
   return (
-    <div style={{ padding: 24, maxWidth: 1200 }}>
-      <h1 style={{ fontSize: 22, margin: '0 0 6px' }}>🚀 売上を伸ばす（楽天）</h1>
-      <div style={{ fontSize: 13, color: '#475569', marginBottom: 16 }}>
-        売上 ＝ <b>アクセス人数</b> × <b>転換率</b> × <b>客単価</b>。商品ごとに弱いところを見つけて、打つ手を出します。
-      </div>
+    <div>
 
       <div style={card}>
         <div style={{ display: 'flex', gap: 12, flexWrap: 'wrap', alignItems: 'center' }}>
@@ -164,6 +162,39 @@ export default function RakutenGrowthPage() {
       {d?.items && <div style={{ fontSize: 12, color: '#64748b' }}>
         伸びしろ目安：「来るのに買われない」は同じ価格帯の普通の転換率まで上がったとき、「買われるのに来ない」はアクセスが5割増えたときの、この期間の売上の増え方です。目安なので、順番を決めるのに使ってください。
       </div>}
+    </div>
+  )
+}
+
+
+const TABS = [
+  ['diag', '📊 診断（どこが弱いか）'],
+  ['ss', '🛍 SS準備（クーポン・広告の案）'],
+  ['actions', '✍ やったこと・効き目'],
+]
+
+export default function RakutenGrowthPage() {
+  const [tab, setTab] = useState(() => {
+    try { return localStorage.getItem('rakutenGrowthTab') || 'diag' } catch { return 'diag' }
+  })
+  const [reloadKey, setReloadKey] = useState(0)
+  const choose = (t) => { setTab(t); try { localStorage.setItem('rakutenGrowthTab', t) } catch { /* 保存できなくても動く */ } }
+  return (
+    <div style={{ padding: 24, maxWidth: 1200 }}>
+      <h1 style={{ fontSize: 22, margin: '0 0 6px' }}>🚀 売上を伸ばす（楽天）</h1>
+      <div style={{ fontSize: 13, color: '#475569', marginBottom: 12 }}>
+        売上 ＝ <b>アクセス人数</b> × <b>転換率</b> × <b>客単価</b>。弱いところを見つけて → 手を打って → 記録して効き目を確かめる、をここでまとめて回します。
+      </div>
+      <div style={{ display: 'flex', gap: 6, marginBottom: 16, flexWrap: 'wrap' }}>
+        {TABS.map(([k, l]) => (
+          <button key={k} onClick={() => choose(k)} style={{
+            padding: '8px 14px', borderRadius: 8, border: '1px solid #cbd5e1', cursor: 'pointer',
+            background: tab === k ? '#1e293b' : '#fff', color: tab === k ? '#fff' : '#1e293b', fontWeight: 600 }}>{l}</button>
+        ))}
+      </div>
+      {tab === 'diag' && <DiagTab />}
+      {tab === 'ss' && <RakutenSsPlanTab onRecorded={() => setReloadKey(k => k + 1)} />}
+      {tab === 'actions' && <RakutenActionsTab reloadKey={reloadKey} />}
     </div>
   )
 }

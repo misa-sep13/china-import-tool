@@ -41,3 +41,23 @@ class RakutenItemAnalysis(Base):
     fav_total = Column(Integer, default=0)
     stock = Column(Integer, default=0)
     imported_at = Column(DateTime, server_default=func.now())
+
+
+class RakutenAction(Base):
+    """楽天でやったこと（クーポン・広告の入札・価格・レビュー施策など）の記録。
+
+    始めた日の前後で、日別の販売数（自動で入る）と商品分析CSVの数字を比べて、
+    効いたかどうかを出す。効いた手だけ残していくため。
+    """
+    __tablename__ = "rakuten_actions"
+
+    id = Column(Integer, primary_key=True)
+    manage_number = Column(String, index=True)     # 商品管理番号（店全体なら空）
+    kind = Column(String)        # coupon / rpp / price / review / image / title / stock / other
+    detail = Column(String)      # 例：10%OFFクーポン（SS限定）
+    start_date = Column(Date, index=True)
+    end_date = Column(Date)
+    status = Column(String, default="done")   # planned … 予定 / done … やった / stopped … やめた
+    source = Column(String, default="manual")  # manual / proposal（Claudeの案から）
+    note = Column(String)
+    created_at = Column(DateTime, server_default=func.now())

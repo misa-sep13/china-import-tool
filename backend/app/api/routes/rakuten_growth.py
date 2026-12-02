@@ -15,6 +15,7 @@ from datetime import date, timedelta
 from typing import Optional
 
 from fastapi import APIRouter, Depends, File, HTTPException, UploadFile
+from pydantic import BaseModel
 from sqlalchemy.orm import Session
 
 from app.core.database import get_db
@@ -236,3 +237,254 @@ def diagnosis(period_from: Optional[date] = None, period_to: Optional[date] = No
         "summary": _summary(rows),
         **res,
     }
+
+
+# ===================== SS準備（クーポン・広告の案） =====================
+#
+# 考え方
+#  ・在庫が前回SSの販売数に届かない商品は、クーポンも広告も足さない
+#    （売れても在庫が切れて、残りの期間は広告費だけ出ていく。楽天のRPPは
+#      日予算が無いので、在庫切れの商品に広告が当たり続けるのが一番こわい）
+#  ・在庫に余裕があって、割り引いても利益が残る商品だけクーポンを付ける
+#  ・クーポン率は「割引後も利益率が下限以上残る」一番大きい率（5〜20%）
+#  ・数字はClaudeの案。RMSに入れる前に必ず目で確かめる
+
+COUPON_STEPS = (20, 15, 10, 5)
+
+
+def _ss_window(today: date):
+    """今回のSS（開催中ならそれ、まだなら次）と前回SSの日付。"""
+    starts = [(y, m) for y in (today.year - 1, today.year, today.year + 1) for m in (3, 6, 9, 12)]
+    cur = 0
+    for i, (y, m) in enumerate(starts):
+        if today <= date(y, m, 10):
+            cur = i
+            break
+    y, m = starts[cur]
+    py, pm = starts[cur - 1]
+    return {"key": f"{y}-{m:02d}", "start": date(y, m, 4), "end": date(y, m, 11),
+            "prev_key": f"{py}-{pm:02d}", "prev_start": date(py, pm, 4),
+            "prev_end": date(py, pm, 10)}
+
+
+def _prev_ss_units(db, w) -> dict:
+    """前回SSのSKU別販売数（保存済みのSS集計があればそれ、無ければ日別販売から）。"""
+    from sqlalchemy import func as sa_func
+    from app.models.rakuten_ss_sales import RakutenSsSales
+    rows = db.query(RakutenSsSales).filter(RakutenSsSales.ss_period == w["prev_key"]).all()
+    if rows:
+        return {r.sku: int(r.qty or 0) for r in rows}
+    from app.models.rakuten_daily_sales import RakutenDailySales
+    rows = (db.query(RakutenDailySales.sku, sa_func.sum(RakutenDailySales.qty))
+            .filter(RakutenDailySales.sale_date >= w["prev_start"],
+                    RakutenDailySales.sale_date <= w["prev_end"])
+            .group_by(RakutenDailySales.sku).all())
+    return {s: int(q or 0) for s, q in rows}
+
+
+def _profit_rate(price, cost, ship, comm, disc):
+    p = price * (1 - disc / 100)
+    if p <= 0:
+        return -1
+    return (p - cost - p * comm - ship) / p
+
+
+@router.get("/ss-plan")
+def ss_plan(min_margin: float = 15.0, db: Session = Depends(get_db)):
+    from app.models.rakuten_product import RakutenProduct
+    from app.models.rakuten_settings import RakutenSettings
+    st_row = db.query(RakutenSettings).first()
+    comm = float(getattr(st_row, "commission_rate", 0.12) or 0.12)
+    w = _ss_window(date.today())
+    prev_units = _prev_ss_units(db, w)
+
+    # 最新の商品分析（あれば）の診断を借りる
+    diag = {}
+    ps = list_periods(db)
+    if ps:
+        f, t = date.fromisoformat(ps[0]["from"]), date.fromisoformat(ps[0]["to"])
+        for x in diagnose(_load(db, f, t))["items"]:
+            diag[x["manage_number"]] = x
+
+    prods = db.query(RakutenProduct).filter(
+        RakutenProduct.is_active == True,                    # noqa: E712
+        RakutenProduct.is_component == False).all()          # noqa: E712
+    groups = {}
+    for p in prods:
+        mn = (p.rakuten_item_url or "").strip()
+        if not mn or getattr(p, "is_material", False) or getattr(p, "discontinued", False):
+            continue
+        groups.setdefault(mn, []).append(p)
+
+    out = []
+    for mn, vs in groups.items():
+        stock = sum(int(v.stock or 0) for v in vs)
+        inbound = sum(int(v.inbound or 0) for v in vs)
+        prev = sum(prev_units.get(v.sku, 0) for v in vs)
+        priced = [v for v in vs if (v.selling_price or 0) > 0 and (v.cost_jpy or 0) > 0]
+        price = statistics.median([v.selling_price for v in priced]) if priced else 0
+        cost = statistics.median([v.cost_jpy for v in priced]) if priced else 0
+        ship = statistics.median([v.shipping_fee or 0 for v in priced]) if priced else 0
+        margin0 = _profit_rate(price, cost, ship, comm, 0) * 100 if price else None
+        cover = (stock / prev) if prev else None
+        dx = diag.get(mn) or {}
+
+        coupon, ads, reason = 0, "そのまま", []
+        if stock <= 0:
+            ads = "RPPから外す（在庫0）"
+            reason.append("在庫が0。広告が当たってもクリック代だけかかる")
+        elif prev and cover < 0.7:
+            ads = "RPPの入札を下げる"
+            reason.append(f"在庫{stock}個が前回SSの販売数{prev}個の{cover*100:.0f}%しかない。"
+                          "クーポンを付けると早く切れる")
+            if inbound:
+                reason.append(f"発注済{inbound}個がSSに間に合うか確かめる")
+        elif price and margin0 is not None:
+            best = next((d for d in COUPON_STEPS
+                         if _profit_rate(price, cost, ship, comm, d) * 100 >= min_margin), 0)
+            enough = (cover is None and stock >= 30) or (cover is not None and cover >= 1.2)
+            if not best:
+                reason.append(f"利益率{margin0:.0f}%で、割り引くと{min_margin:.0f}%を切る")
+            elif not enough:
+                reason.append("在庫がぎりぎりなのでクーポンは付けない")
+            else:
+                kind = dx.get("kind")
+                if kind == "low_cvr":
+                    coupon = best
+                    reason.append("来るのに買われない商品。クーポンで背中を押す")
+                elif kind == "low_access":
+                    coupon = min(best, 10)
+                    ads = "RPPの入札を少し上げる"
+                    reason.append("買われるのに来ない商品。クーポンは控えめにして、アクセスを増やす")
+                else:
+                    coupon = min(best, 10)
+                    reason.append("在庫に余裕があり、割り引いても利益が残る")
+        if not price:
+            reason.append("売価か原価がマスタに無いので、利益が計算できない")
+
+        out.append({
+            "manage_number": mn, "name": (vs[0].name or "")[:40], "variants": len(vs),
+            "stock": stock, "inbound": inbound, "prev_ss_units": prev,
+            "cover": round(cover, 2) if cover is not None else None,
+            "price": round(price), "cost": round(cost),
+            "margin": round(margin0, 1) if margin0 is not None else None,
+            "margin_after": (round(_profit_rate(price, cost, ship, comm, coupon) * 100, 1)
+                             if coupon else None),
+            "coupon": coupon, "ads": ads, "reason": reason,
+            "kind": dx.get("kind"), "access": dx.get("access"), "cvr": dx.get("cvr"),
+        })
+
+    out.sort(key=lambda x: (0 if x["coupon"] else 1 if x["ads"] != "そのまま" else 2,
+                            -(x["prev_ss_units"] or 0)))
+    return {
+        "ss": {"key": w["key"], "start": w["start"].isoformat(), "end": w["end"].isoformat(),
+               "prev_key": w["prev_key"]},
+        "commission": comm, "min_margin": min_margin,
+        "has_analysis": bool(ps),
+        "items": out,
+    }
+
+
+# ===================== やったことの記録 =====================
+
+class ActionIn(BaseModel):
+    manage_number: str = ""
+    kind: str = "other"
+    detail: str = ""
+    start_date: date
+    end_date: Optional[date] = None
+    status: str = "done"
+    source: str = "manual"
+    note: str = ""
+
+
+def _units_by_item(db, f: date, t: date) -> dict:
+    """商品管理番号ごとの、期間中の販売個数（日別販売から）。"""
+    from sqlalchemy import func as sa_func
+    from app.models.rakuten_daily_sales import RakutenDailySales
+    from app.models.rakuten_product import RakutenProduct
+    to_mn = {p.sku: (p.rakuten_item_url or "").strip()
+             for p in db.query(RakutenProduct.sku, RakutenProduct.rakuten_item_url).all()}
+    rows = (db.query(RakutenDailySales.sku, sa_func.sum(RakutenDailySales.qty))
+            .filter(RakutenDailySales.sale_date >= f, RakutenDailySales.sale_date <= t)
+            .group_by(RakutenDailySales.sku).all())
+    out = {}
+    for sku, q in rows:
+        mn = to_mn.get(sku) or sku
+        out[mn] = out.get(mn, 0) + int(q or 0)
+    return out
+
+
+def _effect(db, a) -> dict:
+    """始める前14日と、始めてから（最大14日・今日まで）の1日あたり販売数を比べる。"""
+    if not a.start_date:
+        return {}
+    today = date.today()
+    # 今日の分はまだ途中なので、昨日までで比べる
+    a_to = min(a.end_date or today, today - timedelta(days=1), a.start_date + timedelta(days=13))
+    if a_to < a.start_date:
+        return {"waiting": True}
+    days_after = (a_to - a.start_date).days + 1
+    before = _units_by_item(db, a.start_date - timedelta(days=14),
+                            a.start_date - timedelta(days=1))
+    after = _units_by_item(db, a.start_date, a_to)
+    if a.manage_number:
+        bu, au = before.get(a.manage_number, 0), after.get(a.manage_number, 0)
+    else:
+        bu, au = sum(before.values()), sum(after.values())
+    bpd, apd = bu / 14, au / days_after
+    w = _ss_window(a.start_date)
+    in_ss = not (a_to < w["start"] or a.start_date > w["end"])
+    return {"before_per_day": round(bpd, 2), "after_per_day": round(apd, 2),
+            "change_pct": round((apd - bpd) / bpd * 100) if bpd else None,
+            "days_after": days_after, "in_ss": in_ss}
+
+
+def _action_out(db, a):
+    return {"id": a.id, "manage_number": a.manage_number, "kind": a.kind, "detail": a.detail,
+            "start_date": a.start_date.isoformat() if a.start_date else None,
+            "end_date": a.end_date.isoformat() if a.end_date else None,
+            "status": a.status, "source": a.source, "note": a.note,
+            "effect": _effect(db, a)}
+
+
+@router.get("/actions")
+def list_actions(db: Session = Depends(get_db)):
+    from app.models.rakuten_item_analysis import RakutenAction
+    rows = db.query(RakutenAction).order_by(RakutenAction.start_date.desc(),
+                                            RakutenAction.id.desc()).limit(300).all()
+    return [_action_out(db, a) for a in rows]
+
+
+@router.post("/actions")
+def add_actions(body: list[ActionIn], db: Session = Depends(get_db)):
+    from app.models.rakuten_item_analysis import RakutenAction
+    made = []
+    for x in body:
+        a = RakutenAction(**x.model_dump())
+        db.add(a)
+        made.append(a)
+    db.commit()
+    return [_action_out(db, a) for a in made]
+
+
+@router.patch("/actions/{aid}")
+def update_action(aid: int, body: ActionIn, db: Session = Depends(get_db)):
+    from app.models.rakuten_item_analysis import RakutenAction
+    a = db.get(RakutenAction, aid)
+    if not a:
+        raise HTTPException(404, "見つかりません")
+    for k, v in body.model_dump().items():
+        setattr(a, k, v)
+    db.commit()
+    return _action_out(db, a)
+
+
+@router.delete("/actions/{aid}")
+def delete_action(aid: int, db: Session = Depends(get_db)):
+    from app.models.rakuten_item_analysis import RakutenAction
+    a = db.get(RakutenAction, aid)
+    if a:
+        db.delete(a)
+        db.commit()
+    return {"ok": True}
