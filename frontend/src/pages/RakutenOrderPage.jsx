@@ -1161,6 +1161,21 @@ export default function RakutenOrderPage() {
       <SeasonAlertBanner site="rakuten" />
       {/* 中国の長期休暇で入荷が遅れるぶん、発注数を多めに出していることを知らせる。
           何も出ていないと「急に数が増えた」と見えて混乱するため */}
+      {allData?.super_sale_auto?.enabled && (
+        <div style={{ background: '#fdf2f8', border: '2px solid #db2777', borderRadius: 8,
+          padding: 14, marginBottom: 16 }}>
+          <div style={{ fontWeight: 700, color: '#9d174d', marginBottom: 4 }}>
+            🛍 スーパーセール（{allData.super_sale_auto.next_start}〜）まであと{allData.super_sale_auto.days_left}日。
+            前回SSのぶんを自動で上乗せしています
+          </div>
+          <div style={{ fontSize: 13, color: '#9d174d' }}>
+            前回（{allData.super_sale_auto.prev_key}）のSSで売れた数を、商品ごとに発注数へ足しています
+            （{allData.super_sale_auto.items}商品・合計{allData.super_sale_auto.total}個）。
+            設定は不要で、SSの30日前から始まり、SSが始まると自動で止まります。
+            一度発注すれば「発注済」に入るので、毎日足され続けることはありません。
+          </div>
+        </div>
+      )}
       {holiday?.enabled && (
         <div style={{ background: '#fff7ed', border: '2px solid #ea580c', borderRadius: 8,
           padding: 14, marginBottom: 16 }}>

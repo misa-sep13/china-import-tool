@@ -1429,19 +1429,99 @@ def _daily_avg_from_table(db, exclude_start=None, exclude_end=None) -> dict[str,
     return result
 
 
+# スーパーセールの何日前から、前回SSの販売数を自動で上乗せするか。
+# 設定を入れ忘れてSSのぶんを仕入れないまま本番を迎えたことがあるので、
+# 春節と同じく、何もしなくても近づいたら勝手に増えるようにする
+SS_AUTO_BEFORE_DAYS = 30
+
+
+def _ss_dates(y: int, m: int):
+    """SSの開始日と最終日（4日20時〜11日2時なので、日付では4日〜10日）。"""
+    from datetime import date as _date
+    return _date(y, m, 4), _date(y, m, 10)
+
+
+def _ss_auto_info(db, today=None):
+    """次のSSまで SS_AUTO_BEFORE_DAYS 日以内なら、上乗せに使う前回SSを返す。
+
+    戻り値 {next_key, next_start, prev_key, prev_start, prev_end, days_left} / 期間外なら None
+    """
+    from datetime import date as _date, timedelta as _td
+    today = today or _date.today()
+    starts = []
+    for y in (today.year - 1, today.year, today.year + 1):
+        for m in (3, 6, 9, 12):
+            starts.append((y, m))
+    nxt = next(((y, m) for y, m in starts if _ss_dates(y, m)[0] > today), None)
+    if not nxt:
+        return None
+    nstart = _ss_dates(*nxt)[0]
+    days_left = (nstart - today).days
+    if days_left > SS_AUTO_BEFORE_DAYS:
+        return None
+    i = starts.index(nxt)
+    prev = starts[i - 1]
+    ps, pe = _ss_dates(*prev)
+    return {
+        "next_key": f"{nxt[0]}-{nxt[1]:02d}", "next_start": nstart,
+        "prev_key": f"{prev[0]}-{prev[1]:02d}", "prev_start": ps, "prev_end": pe,
+        "days_left": days_left,
+    }
+
+
+def _ss_manual_b(settings_row) -> bool:
+    return bool(settings_row.super_sale_enabled
+                and (settings_row.super_sale_mode or "A") == "B"
+                and settings_row.super_sale_start and settings_row.super_sale_end)
+
+
+def _ss_prev_sales(db, info) -> dict[str, int]:
+    """前回SSのSKU別販売数。保存済みのSS集計があればそれ、無ければ日別販売から出す。"""
+    from app.models.rakuten_ss_sales import RakutenSsSales
+    rows = db.query(RakutenSsSales).filter(
+        RakutenSsSales.ss_period == info["prev_key"]).all()
+    if rows:
+        return {r.sku: int(r.qty or 0) for r in rows}
+    from app.models.rakuten_daily_sales import RakutenDailySales
+    from sqlalchemy import func as sa_func
+    rows = (
+        db.query(RakutenDailySales.sku, sa_func.sum(RakutenDailySales.qty))
+        .filter(RakutenDailySales.sale_date >= info["prev_start"],
+                RakutenDailySales.sale_date <= info["prev_end"])
+        .group_by(RakutenDailySales.sku).all()
+    )
+    return {sku: int(t or 0) for sku, t in rows}
+
+
+def _ss_auto_out(db, settings_row, auto_by_sku: dict):
+    """画面に出すための形。手動の反映モードを使っているときは出さない。"""
+    if _ss_manual_b(settings_row):
+        return {"enabled": False}
+    info = _ss_auto_info(db)
+    if not info:
+        return {"enabled": False}
+    return {
+        "enabled": True,
+        "next_key": info["next_key"],
+        "next_start": info["next_start"].isoformat(),
+        "days_left": info["days_left"],
+        "prev_key": info["prev_key"],
+        "items": sum(1 for v in auto_by_sku.values() if v > 0),
+        "total": sum(auto_by_sku.values()),
+    }
+
+
 def _super_sale_qty_by_sku(db, settings_row) -> dict[str, int]:
     """反映モード（B）のとき、設定した期間の販売実績をSKU別に集計する。
 
     商品ごとに手入力させると数百件では現実的でないので、日別販売数から
     自動で出す。期間を設定するだけで発注数に反映される。
     """
-    if not settings_row.super_sale_enabled:
-        return {}
-    if (settings_row.super_sale_mode or "A") != "B":
-        return {}
+    if not _ss_manual_b(settings_row):
+        # 手動の設定が無くても、SSの1か月前からは前回SSの実績を自動で使う
+        info = _ss_auto_info(db)
+        return _ss_prev_sales(db, info) if info else {}
     start, end = settings_row.super_sale_start, settings_row.super_sale_end
-    if not start or not end:
-        return {}
 
     from app.models.rakuten_daily_sales import RakutenDailySales
     from sqlalchemy import func as sa_func
@@ -1461,9 +1541,7 @@ def _super_sale_add_qty(settings_row, product, auto_by_sku: dict) -> int:
     基本は期間中の実績から自動で出す。商品マスタに手入力があればそちらを優先する
     （まだ実績が無い新商品などに備えた上書き用）。
     """
-    if not settings_row.super_sale_enabled:
-        return 0
-    if (settings_row.super_sale_mode or "A") != "B":
+    if not _ss_manual_b(settings_row) and not auto_by_sku:
         return 0
     manual = getattr(product, "super_sale_qty", 0) or 0
     if manual > 0:
@@ -1788,6 +1866,7 @@ def get_recommendations(db: Session = Depends(get_db)):
         "items": items,
         "settings": RakutenSettingsSchema.model_validate(settings_row),
         "china_holiday": _china_holiday_out(holiday),
+        "super_sale_auto": _ss_auto_out(db, settings_row, ss_qty_by_sku),
     }
 
 
@@ -1919,6 +1998,7 @@ def get_all_products_order(db: Session = Depends(get_db)):
         "items": items,
         "settings": RakutenSettingsSchema.model_validate(settings_row),
         "china_holiday": _china_holiday_out(holiday),
+        "super_sale_auto": _ss_auto_out(db, settings_row, ss_qty_by_sku),
     }
 
 
