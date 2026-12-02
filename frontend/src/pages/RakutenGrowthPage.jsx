@@ -1,4 +1,4 @@
-import { Fragment, useEffect, useState } from 'react'
+import { Fragment, useEffect, useRef, useState } from 'react'
 import api from '../api/client'
 
 // 売上 ＝ アクセス人数 × 転換率 × 客単価。
@@ -37,10 +37,14 @@ export default function RakutenGrowthPage() {
     setPeriods(r.data)
     return r.data
   }
+  // 遅れて返ってきた古い読み込みで、新しい結果を上書きしないように
+  const seq = useRef(0)
   const load = async (key) => {
+    const my = ++seq.current
     try {
       const params = key ? { period_from: key.split('_')[0], period_to: key.split('_')[1] } : {}
       const r = await api.get('/rakuten/growth/diagnosis', { params })
+      if (my !== seq.current) return
       setD(r.data)
       if (r.data.from) setSel(`${r.data.from}_${r.data.to}`)
     } catch (e) { setMsg(e.response?.data?.detail || e.message) }
