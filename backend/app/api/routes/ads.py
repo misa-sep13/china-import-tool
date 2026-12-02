@@ -1184,3 +1184,189 @@ def ads_dashboard():
         }
     finally:
         db.close()
+
+
+# ===== Vineのあとの広告（レビューが付いたらオートで始める） =====
+
+class AdsAutoSettingsIn(BaseModel):
+    mode: str = "propose"          # off / propose / auto
+    daily_budget: int = 200
+    default_bid: int = 16
+
+
+class AdsLaunchIn(BaseModel):
+    dry_run: bool = True
+
+
+def _ads_auto_status(db):
+    from app.models.ads_auto import AdsLaunch
+    from app.services import amazon_ads
+    from app.services.ads_auto_launch import get_conn
+    conn = get_conn(db)
+    order = {"ready": 0, "error": 1, "waiting": 2, "launched": 3,
+             "existing": 4, "skipped": 5}
+    rows = sorted(db.query(AdsLaunch).all(),
+                  key=lambda r: (order.get(r.status, 9), r.sku or ""))
+    iso = lambda d: d.isoformat() if d else None
+    return {
+        "has_client": amazon_ads.has_client(),
+        "connected": bool(conn.refresh_token and conn.profile_id),
+        "profile_name": conn.profile_name,
+        "connected_at": iso(conn.connected_at),
+        "redirect_uri": amazon_ads.REDIRECT_URI,
+        "mode": conn.mode or "propose",
+        "daily_budget": conn.daily_budget or 200,
+        "default_bid": conn.default_bid or 16,
+        "last_check_at": iso(conn.last_check_at),
+        "rows": [{
+            "asin": r.asin, "sku": r.sku, "name": r.name, "status": r.status,
+            "rating": r.rating, "vine_since": iso(r.vine_since),
+            "review_seen_at": iso(r.review_seen_at),
+            "campaign_id": r.campaign_id, "launched_at": iso(r.launched_at),
+            "note": r.note,
+        } for r in rows],
+    }
+
+
+@router.get("/auto")
+def ads_auto_status():
+    db = SessionLocal()
+    try:
+        return _ads_auto_status(db)
+    finally:
+        db.close()
+
+
+@router.post("/auto/settings")
+def ads_auto_settings(body: AdsAutoSettingsIn):
+    if body.mode not in ("off", "propose", "auto"):
+        raise HTTPException(400, "mode は off / propose / auto のどれかです")
+    if not (1 <= body.default_bid <= 500) or not (100 <= body.daily_budget <= 100000):
+        raise HTTPException(400, "入札は1〜500円、予算は100円以上にしてください")
+    from app.services.ads_auto_launch import get_conn
+    db = SessionLocal()
+    try:
+        conn = get_conn(db)
+        conn.mode, conn.daily_budget, conn.default_bid = (
+            body.mode, body.daily_budget, body.default_bid)
+        db.commit()
+        return _ads_auto_status(db)
+    finally:
+        db.close()
+
+
+@router.get("/connect-url")
+def ads_connect_url():
+    """「広告をつなぐ」ボタン。Amazonの許可画面のURLを返す。"""
+    import secrets
+    from app.services import amazon_ads
+    from app.services.ads_auto_launch import get_conn
+    if not amazon_ads.has_client():
+        raise HTTPException(400, "RenderにADS_API_CLIENT_ID と ADS_API_CLIENT_SECRET を入れてください")
+    db = SessionLocal()
+    try:
+        conn = get_conn(db)
+        conn.oauth_state = secrets.token_urlsafe(24)
+        db.commit()
+        return {"url": amazon_ads.auth_url(conn.oauth_state)}
+    finally:
+        db.close()
+
+
+@router.get("/callback")
+def ads_callback(code: str = "", state: str = "", error: str = "",
+                 error_description: str = ""):
+    """Amazonの許可画面から戻ってくるところ（ログイン不要で開く）。"""
+    from fastapi.responses import HTMLResponse
+    from app.services import amazon_ads
+    from app.services.ads_auto_launch import get_conn, _now
+
+    def page(title, msg, ok):
+        color = "#15803d" if ok else "#b91c1c"
+        return HTMLResponse(
+            "<!doctype html><meta charset=utf-8>"
+            "<meta name=viewport content='width=device-width,initial-scale=1'>"
+            f"<body style='font-family:sans-serif;padding:24px'>"
+            f"<h2 style='color:{color}'>{title}</h2><p>{msg}</p>"
+            "<p><a href='https://misa-sep13.github.io/china-import-tool/#/ads'>広告の画面へ戻る</a></p>")
+
+    if error:
+        return page("つなげませんでした", f"{error} {error_description}", False)
+    db = SessionLocal()
+    try:
+        conn = get_conn(db)
+        if not code or not state or state != (conn.oauth_state or ""):
+            return page("つなげませんでした",
+                        "合言葉が合いません。画面の「広告をつなぐ」からやり直してください。", False)
+        try:
+            rt = amazon_ads.exchange_code(code)
+            prof = amazon_ads.jp_profile(rt)
+        except Exception as e:
+            return page("つなげませんでした", str(e)[:300], False)
+        conn.refresh_token = rt
+        conn.profile_id = prof["profile_id"]
+        conn.profile_name = prof["name"]
+        conn.connected_at = _now()
+        conn.oauth_state = None
+        db.commit()
+        return page("広告APIとつながりました",
+                    f"広告アカウント：{prof['name'] or prof['profile_id']}。この画面は閉じて大丈夫です。", True)
+    finally:
+        db.close()
+
+
+@router.post("/auto/check")
+def ads_auto_check():
+    """今すぐ見回る（Vineの商品を集める・レビューを見る・設定どおりに進める）。"""
+    from app.services.ads_auto_launch import daily_tick
+    db = SessionLocal()
+    try:
+        out = daily_tick(db, force=True)
+        return {"result": out, **_ads_auto_status(db)}
+    except Exception as e:
+        raise HTTPException(500, f"見回りに失敗しました: {e}")
+    finally:
+        db.close()
+
+
+@router.post("/auto/{asin}/launch")
+def ads_auto_launch(asin: str, body: AdsLaunchIn):
+    """1商品の広告を始める。dry_run=true なら送らずに中身だけ返す。"""
+    from app.models.ads_auto import AdsLaunch
+    from app.services.ads_auto_launch import launch
+    db = SessionLocal()
+    try:
+        row = db.query(AdsLaunch).filter(AdsLaunch.asin == asin).first()
+        if not row:
+            raise HTTPException(404, "その商品はVineのあとの広告の一覧にありません")
+        try:
+            return launch(db, row, dry_run=body.dry_run)
+        except HTTPException:
+            raise
+        except Exception as e:
+            raise HTTPException(400, str(e)[:500])
+    finally:
+        db.close()
+
+
+@router.post("/auto/{asin}/status")
+def ads_auto_set_status(asin: str, status: str = Query(...)):
+    """手で状態を変える（レビューが付いた・広告を出さない・待ちに戻す）。"""
+    from app.models.ads_auto import AdsLaunch
+    from app.services.ads_auto_launch import _now
+    if status not in ("waiting", "ready", "skipped"):
+        raise HTTPException(400, "waiting / ready / skipped のどれかです")
+    db = SessionLocal()
+    try:
+        row = db.query(AdsLaunch).filter(AdsLaunch.asin == asin).first()
+        if not row:
+            raise HTTPException(404, "見つかりません")
+        if row.status in ("launched",):
+            raise HTTPException(400, "もう広告を始めた商品です")
+        row.status = status
+        if status == "ready" and not row.review_seen_at:
+            row.review_seen_at = _now()
+        db.commit()
+        return _ads_auto_status(db)
+    finally:
+        db.close()

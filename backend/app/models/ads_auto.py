@@ -1,0 +1,59 @@
+"""Amazon広告（スポンサープロダクト）の自動開始まわり。
+
+Vineでレビューが付いた新商品に、オートのキャンペーンを1つ作る。
+レビュー0のうちに広告を回すと、クリックされても買われずに広告費だけ出ていく。
+"""
+from sqlalchemy import Column, Integer, String, Float, Text, DateTime
+from sqlalchemy.sql import func
+
+from app.core.database import Base
+
+
+class AdsConnection(Base):
+    """広告APIのつなぎ込み（1行だけ）と、自動開始の設定。
+
+    リフレッシュトークンは環境変数ではなくここに持つ。
+    「広告をつなぐ」ボタンでAmazonの許可画面から戻ってきたときに入る。
+    """
+    __tablename__ = "ads_connection"
+
+    id = Column(Integer, primary_key=True, default=1)
+    refresh_token = Column(Text)
+    profile_id = Column(String)
+    profile_name = Column(String)
+    connected_at = Column(DateTime)
+    # 許可画面へ送り出したときの合言葉。戻ってきた値と照らし合わせる
+    oauth_state = Column(String)
+    # off … 何もしない / propose … レビューが付いたら知らせるだけ（送らない試し）
+    # auto … レビューが付いたら自動で広告を始める
+    mode = Column(String, default="propose")
+    daily_budget = Column(Integer, default=200)   # 1日の予算（円）
+    default_bid = Column(Integer, default=16)     # オートの入札（円）
+    last_check_at = Column(DateTime)
+
+
+class AdsLaunch(Base):
+    """商品ごとの「広告を始めたか」。
+
+    waiting  … Vineは始まったがレビュー待ち
+    ready    … レビューが付いた（propose のときは押されるのを待つ）
+    launched … こちらで広告を始めた
+    existing … もう広告がある（手で作ったものなど）ので作らない
+    skipped  … 広告を出さないことにした
+    error    … 作ろうとして失敗した
+    """
+    __tablename__ = "ads_launch"
+
+    asin = Column(String, primary_key=True)
+    sku = Column(String, index=True)
+    name = Column(String)
+    status = Column(String, default="waiting", index=True)
+    rating = Column(Float)
+    vine_since = Column(DateTime)
+    review_seen_at = Column(DateTime)
+    notified_at = Column(DateTime)
+    campaign_id = Column(String)
+    ad_group_id = Column(String)
+    launched_at = Column(DateTime)
+    note = Column(Text)
+    updated_at = Column(DateTime, server_default=func.now(), onupdate=func.now())

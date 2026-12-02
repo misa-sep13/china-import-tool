@@ -57,6 +57,7 @@ from app.models import rakuten_sales as rakuten_sales_models
 from app.models import processed_order as processed_order_models
 from app.models import welfare as welfare_models
 from app.models import ads as ads_models
+from app.models import ads_auto as ads_auto_models
 from app.models import review as review_models
 from app.models import keyword_analysis as keyword_analysis_models
 from app.models import seo as seo_models
@@ -1844,6 +1845,30 @@ async def _bank_from_mf():
                   f"卸への出金を取り込めませんでした：{e}", status="error")
 
 
+async def _ads_after_vine():
+    """Vineでレビューが付いた新商品に、オートの広告を始める（または知らせる）。"""
+    def _run():
+        from app.core.database import SessionLocal
+        from app.services.ads_auto_launch import daily_tick
+        db = SessionLocal()
+        try:
+            return daily_tick(db)
+        finally:
+            db.close()
+    try:
+        out = await asyncio.to_thread(_run)
+        if out and not out.get("skipped"):
+            logger.info(f"[scheduler] Vineのあとの広告: {out}")
+            if out.get("launched") or out.get("proposed") or out.get("errors"):
+                _log_auto("ads_after_vine", "amazon",
+                          f"レビュー付き{out.get('reviewed', 0)}件・広告開始{out.get('launched', 0)}件"
+                          f"・知らせ{out.get('proposed', 0)}件",
+                          status="error" if out.get("errors") else "ok")
+    except Exception as e:
+        logger.warning(f"[scheduler] Vineのあとの広告でエラー: {e}")
+        _log_auto("ads_after_vine", "amazon", f"見回れませんでした：{e}", status="error")
+
+
 async def _card_from_mf():
     """UPSIDERの利用明細を、マネーフォワードが集めた明細から取り込む。1日1回。
 
@@ -2061,6 +2086,10 @@ async def _scheduler_loop():
         # 銀行の取込と重ならないよう、5分ずらして呼ぶ
         if tick % 60 == 45:
             await _job("MFからカード取込", _card_from_mf())
+        # 1時間ごとに見に行き、前回から20時間経っていたら走る（9時以降）。
+        # Vineでレビューが付いた新商品に、オートの広告を始める
+        if tick % 60 == 50:
+            await _job("Vineのあとの広告", _ads_after_vine())
 
 
 @asynccontextmanager
@@ -2119,6 +2148,8 @@ _AUTH_PUBLIC_GET_PATHS = {
     # 中身が変わったかどうかだけを返す軽い問い合わせ。公開ページはまずこれを見て、
     # 変わっていなければ一覧を取り直さない（通信量が桁で変わる）
     "/api/welfare/version",
+    # Amazon広告の許可画面から戻ってくるところ。合言葉(state)で照合する
+    "/api/ads/callback",
 }
 # 外注さんには見せない（APIキー等が見える設定画面）。変更だけ止める
 _AUTH_OWNER_ONLY_PREFIXES = ("/api/settings", "/api/rakuten/settings",

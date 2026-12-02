@@ -1,0 +1,204 @@
+"""Vineでレビューが付いた新商品に、オートの広告を始める。
+
+流れ（1日1回）
+  1. Vineで出荷された商品（daily_sales.vine_units > 0）を「レビュー待ち」に入れる
+  2. tool4seller の評価欄を見る。評価が付いていれば（＝レビュー1件以上）「レビュー付き」
+  3. 設定が auto なら、オート・1日200円・入札16円・ダウンのみ で作ってLINE
+     propose（最初はこちら）なら、作らずにLINEで知らせるだけ。画面の「開始」で作る
+
+同じ商品の広告がもうあれば（手で作ったものも）作らない。
+レビュー0で広告を回すと、クリックされても買われず広告費だけ出ていくため、
+最初のレビューを待つ。
+"""
+import logging
+from datetime import datetime, timedelta, timezone
+
+from sqlalchemy import func
+
+from app.models.ads_auto import AdsConnection, AdsLaunch
+
+logger = logging.getLogger(__name__)
+JST = timezone(timedelta(hours=9))
+
+
+def _now():
+    return datetime.now(JST).replace(tzinfo=None)
+
+
+def get_conn(db) -> AdsConnection:
+    row = db.query(AdsConnection).first()
+    if row is None:
+        row = AdsConnection(id=1)
+        db.add(row)
+        db.commit()
+        db.refresh(row)
+    return row
+
+
+def collect_vine(db) -> int:
+    """Vineで出荷された商品をレビュー待ちに入れる。戻り値は新しく入れた数。"""
+    from app.models.daily_sales import DailySales
+    from app.models.product import Product
+
+    rows = (db.query(DailySales.sku, DailySales.asin, func.min(DailySales.day))
+            .filter(DailySales.vine_units > 0)
+            .group_by(DailySales.sku, DailySales.asin).all())
+    have = {r.asin for r in db.query(AdsLaunch.asin).all()}
+    added = 0
+    for sku, asin, first in rows:
+        if not asin or asin in have:
+            continue
+        p = db.query(Product).filter(Product.sku == sku).first()
+        db.add(AdsLaunch(asin=asin, sku=sku, name=(p.name if p else "") or "",
+                         status="waiting",
+                         vine_since=datetime.combine(first, datetime.min.time())
+                         if first else None))
+        have.add(asin)
+        added += 1
+    db.commit()
+    return added
+
+
+def check_reviews(db) -> list:
+    """レビュー待ちの商品に評価が付いたか見る。付いた商品の行を返す。"""
+    waiting = db.query(AdsLaunch).filter(AdsLaunch.status == "waiting").all()
+    if not waiting:
+        return []
+    from app.services import tool4seller
+    data = tool4seller.fetch_product_data([w.asin for w in waiting], days=60)
+    found = []
+    for w in waiting:
+        v = data.get(w.asin) or {}
+        try:
+            rating = float(v.get("rating") or 0)
+        except (TypeError, ValueError):
+            rating = 0
+        if rating > 0:
+            w.rating = rating
+            w.status = "ready"
+            w.review_seen_at = _now()
+            found.append(w)
+    db.commit()
+    return found
+
+
+def plan_for(conn: AdsConnection, row: AdsLaunch) -> dict:
+    from app.services.amazon_ads import plan_auto_campaign
+    return plan_auto_campaign(row.sku, row.asin,
+                              int(conn.daily_budget or 200),
+                              int(conn.default_bid or 16))
+
+
+def launch(db, row: AdsLaunch, dry_run: bool = True) -> dict:
+    """1商品ぶんの広告を作る。dry_run なら送らずに中身だけ返す。"""
+    from app.services import amazon_ads
+    conn = get_conn(db)
+    plan = plan_for(conn, row)
+    if dry_run:
+        return {"dry_run": True, "plan": plan}
+    if not (conn.refresh_token and conn.profile_id and amazon_ads.has_client()):
+        raise amazon_ads.AdsError("広告APIがまだつながっていません")
+    if row.status in ("launched", "existing"):
+        raise amazon_ads.AdsError("この商品はもう広告があります")
+
+    ex = amazon_ads.existing_ads(conn.refresh_token, conn.profile_id,
+                                 row.sku, row.asin)
+    if ex:
+        row.status = "existing"
+        row.campaign_id = str(ex[0].get("campaignId") or "")
+        row.note = "広告がもうあるので作りませんでした"
+        db.commit()
+        return {"existing": True, "campaign_id": row.campaign_id}
+
+    try:
+        got = amazon_ads.create_auto_campaign(conn.refresh_token,
+                                              conn.profile_id, plan)
+    except Exception as e:
+        row.status = "error"
+        row.note = str(e)[:500]
+        db.commit()
+        raise
+    row.status = "launched"
+    row.campaign_id = got["campaign_id"]
+    row.ad_group_id = got["ad_group_id"]
+    row.launched_at = _now()
+    row.note = (f"オート・1日{plan['campaign']['budget']['budget']}円・"
+                f"入札{plan['ad_group']['defaultBid']}円・ダウンのみ")
+    db.commit()
+    return {"launched": True, **got, "plan": plan}
+
+
+def _already_has_ads(conn, row) -> bool:
+    from app.services import amazon_ads
+    if not (conn.refresh_token and conn.profile_id and amazon_ads.has_client()):
+        return False
+    try:
+        ex = amazon_ads.existing_ads(conn.refresh_token, conn.profile_id,
+                                     row.sku, row.asin)
+    except Exception as e:
+        logger.warning(f"[ads-auto] 既存の広告を確かめられません {row.sku}: {e}")
+        return False
+    if ex:
+        row.campaign_id = str(ex[0].get("campaignId") or "")
+    return bool(ex)
+
+
+def _line(text: str):
+    from app.services import secretary_line
+    if not secretary_line.is_configured():
+        return
+    try:
+        secretary_line.push(text)
+    except Exception as e:
+        logger.warning(f"[ads-auto] LINEに送れません: {e}")
+
+
+def daily_tick(db, force: bool = False) -> dict:
+    """1日1回。前回から20時間たっていなければ何もしない。"""
+    conn = get_conn(db)
+    if (conn.mode or "propose") == "off" and not force:
+        return {"skipped": "止めてあります"}
+    now = _now()
+    if (not force and conn.last_check_at
+            and now - conn.last_check_at < timedelta(hours=20)):
+        return {"skipped": "今日はもう見ました"}
+    if not force and now.hour < 9:
+        return {"skipped": "9時より前"}
+
+    conn.last_check_at = now
+    db.commit()
+    added = collect_vine(db)
+    found = check_reviews(db)
+
+    launched, proposed, errors = [], [], []
+    for row in db.query(AdsLaunch).filter(AdsLaunch.status == "ready").all():
+        if (conn.mode or "propose") == "auto":
+            try:
+                out = launch(db, row, dry_run=False)
+                if out.get("launched"):
+                    launched.append(row)
+            except Exception as e:
+                errors.append(f"{row.sku}: {e}")
+        elif not row.notified_at:
+            # つながっていれば、手で広告を始めた商品は知らせない
+            if _already_has_ads(conn, row):
+                row.status = "existing"
+                row.note = "広告がもうあるので作りません"
+                continue
+            proposed.append(row)
+            row.notified_at = now
+    db.commit()
+
+    if launched:
+        _line("📣 Amazon広告を始めました（レビューが付いたため）\n"
+              + "\n".join(f"・{r.sku} {r.name[:20]}（★{r.rating}）" for r in launched)
+              + f"\n\nオート・1日{conn.daily_budget}円・入札{conn.default_bid}円・ダウンのみ")
+    if proposed:
+        _line("⭐ レビューが付きました。広告を始められます\n"
+              + "\n".join(f"・{r.sku} {r.name[:20]}（★{r.rating}）" for r in proposed)
+              + "\n\n広告の画面の「Vineのあとの広告」で「開始」を押すと、"
+                f"オート・1日{conn.daily_budget}円・入札{conn.default_bid}円で始まります。")
+    if errors:
+        _line("⚠️ Amazon広告を始められませんでした\n" + "\n".join(errors))
+    return {"added": added, "reviewed": len(found), "launched": len(launched),
+            "proposed": len(proposed), "errors": errors}

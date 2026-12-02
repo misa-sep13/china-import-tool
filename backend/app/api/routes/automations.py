@@ -113,6 +113,14 @@ _JOBS = [
         "switch": "auto_card_from_mf",
     },
     {
+        "id": "ads_after_vine", "area": "amazon", "every": "1日1回",
+        "name": "Vineでレビューが付いたら広告を始める",
+        "what": "Vineで出荷された商品のレビューを見て、付いたらオートの広告"
+                "（1日200円・入札16円・ダウンのみ）を始めます。"
+                "最初は「知らせるだけ」で、広告の画面の「開始」を押したときだけ作ります。"
+                "同じ商品の広告がもうあれば作りません。",
+    },
+    {
         "id": "rakuten_sales_sync", "area": "rakuten", "every": "毎日 3:00",
         "name": "楽天の売上を集計する",
         "what": "GitHub Actions が60日ぶんの受注を集計し、結果だけツールへ入れます"
