@@ -282,11 +282,17 @@ def _prev_ss_units(db, w) -> dict:
     return {s: int(q or 0) for s, q in rows}
 
 
+# 楽天のクーポンは、使われるたびに1回55円（税込）かかる。
+# 安い商品ほど効いてくるので、割引ぶんと合わせて利益から引く
+COUPON_FEE = 55
+
+
 def _profit_rate(price, cost, ship, comm, disc):
     p = price * (1 - disc / 100)
     if p <= 0:
         return -1
-    return (p - cost - p * comm - ship) / p
+    fee = COUPON_FEE if disc else 0
+    return (p - cost - p * comm - ship - fee) / p
 
 
 @router.get("/ss-plan")
@@ -379,7 +385,7 @@ def ss_plan(min_margin: float = 15.0, db: Session = Depends(get_db)):
     return {
         "ss": {"key": w["key"], "start": w["start"].isoformat(), "end": w["end"].isoformat(),
                "prev_key": w["prev_key"]},
-        "commission": comm, "min_margin": min_margin,
+        "commission": comm, "min_margin": min_margin, "coupon_fee": COUPON_FEE,
         "has_analysis": bool(ps),
         "items": out,
     }
