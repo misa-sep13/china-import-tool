@@ -1870,6 +1870,30 @@ async def _ads_after_vine():
         _log_auto("ads_after_vine", "amazon", f"見回れませんでした：{e}", status="error")
 
 
+async def _rakuten_growth_hourly():
+    """楽天：SSクーポンの自動作成と、RPPの見張り（在庫0は止める・暴走はLINE）。"""
+    def _run():
+        from app.core.database import SessionLocal
+        from app.services.rakuten_growth_auto import hourly_tick
+        db = SessionLocal()
+        try:
+            return hourly_tick(db)
+        finally:
+            db.close()
+    try:
+        out = await asyncio.to_thread(_run)
+        rpp = (out or {}).get("rpp") or {}
+        made = ((out or {}).get("coupon") or {}).get("made") or []
+        if rpp.get("stop") or rpp.get("resume") or made or out.get("coupon_error"):
+            _log_auto("rakuten_growth", "rakuten",
+                      f"クーポン作成{len(made)}枚・広告を止める{rpp.get('stop', 0)}件"
+                      f"・再開{rpp.get('resume', 0)}件",
+                      status="error" if out.get("coupon_error") else "ok")
+    except Exception as e:
+        logger.warning(f"[scheduler] 楽天RPPの見張りでエラー: {e}")
+        _log_auto("rakuten_growth", "rakuten", f"見回れませんでした：{e}", status="error")
+
+
 async def _card_from_mf():
     """UPSIDERの利用明細を、マネーフォワードが集めた明細から取り込む。1日1回。
 
@@ -2091,6 +2115,10 @@ async def _scheduler_loop():
         # Vineでレビューが付いた新商品に、オートの広告を始める
         if tick % 60 == 50:
             await _job("Vineのあとの広告", _ads_after_vine())
+        # 1時間ごと: 楽天のSSクーポン自動作成と、RPPの見張り。
+        # RPPは日予算が無いので、在庫0の商品に広告が当たり続けないようにする
+        if tick % 60 == 55:
+            await _job("楽天RPPの見張り", _rakuten_growth_hourly())
 
 
 @asynccontextmanager

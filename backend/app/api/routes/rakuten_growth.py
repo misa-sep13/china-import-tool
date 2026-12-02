@@ -488,3 +488,96 @@ def delete_action(aid: int, db: Session = Depends(get_db)):
         db.delete(a)
         db.commit()
     return {"ok": True}
+
+
+# ===================== クーポンを楽天に作る・自動の設定 =====================
+
+class CouponIssueIn(BaseModel):
+    groups: dict[int, list[str]]
+
+
+class GrowthSettingsIn(BaseModel):
+    coupon_auto: Optional[bool] = None
+    coupon_days: Optional[int] = None
+    coupon_min_margin: Optional[float] = None
+    rpp_mode: Optional[str] = None
+
+
+def _coupon_out(c):
+    return {"id": c.id, "ss_key": c.ss_key, "rate": c.rate, "name": c.name,
+            "coupon_code": c.coupon_code, "get_url": c.get_url,
+            "start_at": c.start_at.isoformat() if c.start_at else None,
+            "end_at": c.end_at.isoformat() if c.end_at else None,
+            "items": [x for x in (c.items or "").split(",") if x],
+            "status": c.status, "error": c.error, "source": c.source,
+            "created_at": c.created_at.isoformat() if c.created_at else None}
+
+
+def _settings_out(st):
+    import json as _json
+    state = _json.loads(st.rpp_state or "{}")
+    return {"coupon_auto": bool(st.coupon_auto), "coupon_days": st.coupon_days or 3,
+            "coupon_min_margin": st.coupon_min_margin or 15,
+            "rpp_mode": st.rpp_mode or "auto",
+            "rpp_auto_excluded": state.get("auto_excluded") or [],
+            "last_rpp_check": st.last_rpp_check.isoformat() if st.last_rpp_check else None}
+
+
+@router.get("/coupons")
+def list_coupons(db: Session = Depends(get_db)):
+    from app.models.rakuten_item_analysis import RakutenCoupon
+    from app.services.rakuten_growth_auto import get_settings
+    rows = db.query(RakutenCoupon).order_by(RakutenCoupon.id.desc()).limit(50).all()
+    return {"coupons": [_coupon_out(c) for c in rows],
+            "settings": _settings_out(get_settings(db))}
+
+
+@router.post("/coupons/check")
+def check_coupon_api(db: Session = Depends(get_db)):
+    from app.services import rakuten_coupon as rc
+    from app.services.rakuten_growth_auto import _keys
+    keys = _keys(db)
+    if not keys:
+        raise HTTPException(400, "RMSの鍵が設定されていません")
+    return rc.check(*keys)
+
+
+@router.post("/coupons/issue")
+def issue_coupons(body: CouponIssueIn, db: Session = Depends(get_db)):
+    from app.services import rakuten_coupon as rc
+    from app.services.rakuten_growth_auto import issue_ss_coupons
+    w = _ss_window(date.today())
+    ss = {"key": w["key"], "start": w["start"].isoformat(), "end": w["end"].isoformat()}
+    try:
+        return issue_ss_coupons(db, body.groups, ss, source="manual")
+    except rc.CouponError as e:
+        raise HTTPException(400, str(e))
+
+
+@router.delete("/coupons/{cid}")
+def remove_coupon(cid: int, db: Session = Depends(get_db)):
+    from app.services import rakuten_coupon as rc
+    from app.services.rakuten_growth_auto import delete_coupon
+    try:
+        return delete_coupon(db, cid)
+    except rc.CouponError as e:
+        raise HTTPException(400, str(e))
+
+
+@router.patch("/settings")
+def update_settings(body: GrowthSettingsIn, db: Session = Depends(get_db)):
+    from app.services.rakuten_growth_auto import get_settings
+    st = get_settings(db)
+    for k, v in body.model_dump(exclude_none=True).items():
+        if k == "rpp_mode" and v not in ("auto", "notify", "off"):
+            raise HTTPException(400, "rpp_mode は auto / notify / off")
+        setattr(st, k, v)
+    db.commit()
+    return _settings_out(st)
+
+
+@router.post("/rpp-check")
+def rpp_check_now(db: Session = Depends(get_db)):
+    """RPPの見張りを今すぐ1回まわす（ふだんは1時間ごと）。"""
+    from app.services.rakuten_growth_auto import get_settings, rpp_tick
+    return rpp_tick(db, get_settings(db))

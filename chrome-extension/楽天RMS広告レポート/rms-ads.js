@@ -407,10 +407,20 @@
     panel.appendChild(row);
   }
 
+  // 終わったら知らせる。拡張が裏で開いた画面なら、それで閉じてもらう
+  const finished = () => {
+    try { chrome.runtime.sendMessage({ type: "finished" }); } catch (e) { /* 閉じられなくても困らない */ }
+  };
+
   function start() {
     render();
-    run(false);
+    run(false).finally(finished);
   }
+
+  // 1時間ごとの見回り（画面を開いたままのとき）
+  chrome.runtime.onMessage.addListener((msg) => {
+    if (msg && msg.type === "run") run(false);
+  });
 
   if (document.readyState === "loading") {
     document.addEventListener("DOMContentLoaded", start);

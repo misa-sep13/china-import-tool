@@ -1,10 +1,11 @@
 {
   "manifest_version": 3,
   "name": "楽天RMS広告レポート取り込み",
-  "version": "1.0",
+  "version": "1.1",
   "description": "楽天RMSの広告（RPP）の実績を、画面を触らずに輸入管理ツールへ取り込む",
   "permissions": [
-    "storage"
+    "storage",
+    "alarms"
   ],
   "host_permissions": [
     "https://ad.rms.rakuten.co.jp/*",

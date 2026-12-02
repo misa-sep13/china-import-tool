@@ -81,3 +81,59 @@ chrome.runtime.onMessage.addListener((msg, _sender, reply) => {
   })();
   return true;   // 非同期で返す
 });
+
+// ---- 1時間ごとに、広告の画面を裏で開いて取り込む ----
+// 楽天のRPPは日予算が無い。在庫0の商品を止める・戻ったら再開する予約は
+// この拡張がRPPの画面にいるときにしか実行できないので、開くのを待たずに
+// 自分で開きに行く。開いた画面は取り込みが終わったら閉じる。
+const RPP_URL = "https://ad.rms.rakuten.co.jp/rpp/reports";
+const EVERY_MIN = 60;
+const CLOSE_AFTER_MIN = 15;   // ログインが切れて止まった画面を閉じる
+
+function ensureAlarm() {
+  chrome.alarms.get("rpp-run", (a) => {
+    if (!a) chrome.alarms.create("rpp-run", { delayInMinutes: 2, periodInMinutes: EVERY_MIN });
+  });
+}
+chrome.runtime.onInstalled.addListener(ensureAlarm);
+chrome.runtime.onStartup.addListener(ensureAlarm);
+ensureAlarm();
+
+chrome.alarms.onAlarm.addListener(async (alarm) => {
+  if (alarm.name === "rpp-close") {
+    const { opened_tab } = await chrome.storage.local.get(["opened_tab"]);
+    if (opened_tab) {
+      chrome.tabs.remove(opened_tab).catch(() => {});
+      await chrome.storage.local.remove("opened_tab");
+    }
+    return;
+  }
+  if (alarm.name !== "rpp-run") return;
+  const cfg = await chrome.storage.local.get(["token", "auto", "opened_tab"]);
+  if (!cfg.token || cfg.auto === false) return;
+  // 自分で開いた画面がまだ残っていたら、それは閉じてから開き直す
+  if (cfg.opened_tab) await chrome.tabs.remove(cfg.opened_tab).catch(() => {});
+  // もう広告の画面を開いているなら、そこで動かす（画面は触らない）
+  const tabs = await chrome.tabs.query({ url: "https://ad.rms.rakuten.co.jp/*" });
+  const mine = tabs.find((t) => t.id !== cfg.opened_tab);
+  if (mine) {
+    chrome.tabs.sendMessage(mine.id, { type: "run" }).catch(() => {});
+    await chrome.storage.local.remove("opened_tab");
+    return;
+  }
+  const tab = await chrome.tabs.create({ url: RPP_URL, active: false });
+  await chrome.storage.local.set({ opened_tab: tab.id });
+  chrome.alarms.create("rpp-close", { delayInMinutes: CLOSE_AFTER_MIN });
+});
+
+// 画面側の取り込みが終わったら、自分で開いた画面だけ閉じる
+chrome.runtime.onMessage.addListener((msg, sender) => {
+  if (!msg || msg.type !== "finished" || !sender.tab) return;
+  chrome.storage.local.get(["opened_tab"]).then(({ opened_tab }) => {
+    if (opened_tab && opened_tab === sender.tab.id) {
+      chrome.tabs.remove(opened_tab).catch(() => {});
+      chrome.storage.local.remove("opened_tab");
+      chrome.alarms.clear("rpp-close");
+    }
+  });
+});

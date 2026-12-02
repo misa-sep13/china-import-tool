@@ -13,6 +13,17 @@ export default function RakutenSsPlanTab({ onRecorded }) {
   const [pick, setPick] = useState({})      // manage_number -> coupon %
   const [msg, setMsg] = useState('')
   const [filter, setFilter] = useState('action')
+  const [cp, setCp] = useState(null)        // 作ったクーポンと自動の設定
+  const [busy, setBusy] = useState(false)
+
+  const loadCoupons = async () => {
+    try { const r = await api.get('/rakuten/growth/coupons'); setCp(r.data) } catch { /* 出なくても案は使える */ }
+  }
+  useEffect(() => { loadCoupons() }, [])
+  const saveSettings = async (patch) => {
+    const r = await api.patch('/rakuten/growth/settings', patch)
+    setCp(c => ({ ...c, settings: r.data }))
+  }
 
   const load = async (mm = minMargin) => {
     try {
@@ -35,16 +46,48 @@ export default function RakutenSsPlanTab({ onRecorded }) {
   chosen.forEach(([mn, v]) => { (byRate[v] = byRate[v] || []).push(mn) })
   const shortList = d.items.filter(x => x.ads !== 'そのまま')
 
+  const issuedNow = (cp?.coupons || []).filter(c => c.ss_key === d.ss.key && c.status === 'issued')
+  const issuedRates = new Set(issuedNow.map(c => c.rate))
+
+  const issue = async () => {
+    const groups = {}
+    Object.entries(byRate).forEach(([r, mns]) => { if (!issuedRates.has(Number(r))) groups[r] = mns })
+    const n = Object.keys(groups).length
+    if (!n) { setMsg('この率のクーポンはもう作ってあります'); return }
+    const txt = Object.entries(groups).map(([r, m]) => `${r}%OFF（${m.length}商品）`).join('、')
+    if (!window.confirm(`楽天にクーポンを${n}枚作ります：${txt}\n期間 ${d.ss.start} 20:00〜${d.ss.end} 01:59・1人1回。よいですか？`)) return
+    setBusy(true); setMsg('楽天にクーポンを作っています…')
+    try {
+      const r = await api.post('/rakuten/growth/coupons/issue', { groups })
+      const ok = r.data.made.map(m => `${m.rate}%OFF（${m.items}商品）`).join('、')
+      const ng = r.data.errors.map(e => `${e.rate}%OFF：${e.error}`).join(' ／ ')
+      setMsg([ok && `作りました：${ok}。「やったこと」にも記録しました`, ng && `作れなかったもの：${ng}`].filter(Boolean).join('　'))
+      loadCoupons(); onRecorded && onRecorded()
+    } catch (e) { setMsg(e.response?.data?.detail || e.message) }
+    setBusy(false)
+  }
+  const removeCoupon = async (c) => {
+    if (!window.confirm(`${c.rate}%OFFクーポン（${c.coupon_code}）を楽天から消します。よいですか？`)) return
+    try { await api.delete(`/rakuten/growth/coupons/${c.id}`); loadCoupons(); onRecorded && onRecorded() }
+    catch (e) { setMsg(e.response?.data?.detail || e.message) }
+  }
+  const checkApi = async () => {
+    try {
+      const r = await api.post('/rakuten/growth/coupons/check')
+      setMsg(r.data.ok ? `クーポンAPIは使えます（HTTP ${r.data.status}）` : `クーポンAPIが使えません（HTTP ${r.data.status}）：${r.data.body}`)
+    } catch (e) { setMsg(e.response?.data?.detail || e.message) }
+  }
+
   const record = async () => {
     const start = d.ss.start, end = d.ss.end
     const body = [
-      ...chosen.map(([mn, v]) => ({ manage_number: mn, kind: 'coupon', detail: `${v}%OFFクーポン（SS ${d.ss.key}）`,
+      ...chosen.filter(() => !issuedNow.length).map(([mn, v]) => ({ manage_number: mn, kind: 'coupon', detail: `${v}%OFFクーポン（SS ${d.ss.key}）`,
         start_date: start, end_date: end, status: 'done', source: 'proposal' })),
       ...shortList.map(x => ({ manage_number: x.manage_number, kind: 'rpp', detail: x.ads,
         start_date: start, end_date: end, status: 'done', source: 'proposal' })),
     ]
     if (!body.length) return
-    if (!window.confirm(`RMSに入れ終わった前提で、${body.length}件を「やったこと」に記録します。よいですか？`)) return
+    if (!window.confirm(`RMSで変え終わった前提で、${body.length}件を「やったこと」に記録します。よいですか？`)) return
     try {
       await api.post('/rakuten/growth/actions', body)
       setMsg(`${body.length}件を記録しました。「やったこと」で効き目を見られます`)
@@ -79,19 +122,67 @@ export default function RakutenSsPlanTab({ onRecorded }) {
 
       {chosen.length > 0 && (
         <div style={{ ...card, borderLeft: '4px solid #db2777' }}>
-          <div style={{ fontWeight: 700, marginBottom: 6 }}>RMSに入れるクーポン（率ごとに1枚ずつ作ると楽です）</div>
+          <div style={{ fontWeight: 700, marginBottom: 6 }}>🎟 クーポン（率ごとに1枚ずつ作ります）</div>
           {Object.entries(byRate).sort((a, b) => b[0] - a[0]).map(([rate, mns]) => (
             <div key={rate} style={{ fontSize: 13, marginBottom: 8 }}>
               <b>{rate}%OFF</b>・期間 {d.ss.start} 20:00 〜 {d.ss.end} 01:59・対象 {mns.length}商品：
               <code style={{ background: '#f8fafc', padding: '2px 6px', userSelect: 'all' }}>{mns.join(',')}</code>
             </div>
           ))}
-          <div style={{ fontSize: 12, color: '#64748b' }}>
-            RMS →「店舗設定」→「クーポン」→ 新規作成 → 対象商品に上の商品管理番号を入れる。利用条件は1人1回・枚数は無制限がおすすめ。
+          <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', alignItems: 'center', marginTop: 8 }}>
+            <button disabled={busy} style={{ background: busy ? '#94a3b8' : '#db2777', color: '#fff', border: 'none', borderRadius: 6, padding: '6px 12px', fontWeight: 700 }}
+              onClick={issue}>{busy ? '作っています…' : '楽天にクーポンを作る'}</button>
+            <button onClick={checkApi} style={{ fontSize: 12 }}>クーポンAPIが使えるか確かめる</button>
+            <button onClick={record} style={{ fontSize: 12 }}>RPPを変えたので「やったこと」に記録する</button>
           </div>
-          <button style={{ marginTop: 8, background: '#db2777', color: '#fff', border: 'none', borderRadius: 6, padding: '6px 12px' }}
-            onClick={record}>RMSに入れたので「やったこと」に記録する</button>
-          {msg && <span style={{ marginLeft: 10, fontSize: 13, color: '#1d4ed8' }}>{msg}</span>}
+          <div style={{ fontSize: 12, color: '#64748b', marginTop: 4 }}>
+            「楽天にクーポンを作る」で、RMSのクーポンAPIから直接作ります（1人1回・商品ページに表示）。作ったものは商品ごとに「やったこと」へ自動で記録します。
+          </div>
+          {msg && <div style={{ marginTop: 6, fontSize: 13, color: '#1d4ed8' }}>{msg}</div>}
+        </div>
+      )}
+
+      {cp && (
+        <div style={card}>
+          {issuedNow.length > 0 && (
+            <div style={{ marginBottom: 10 }}>
+              <div style={{ fontWeight: 700, marginBottom: 4 }}>このSSで作ったクーポン</div>
+              {issuedNow.map(c => (
+                <div key={c.id} style={{ fontSize: 13, marginBottom: 4 }}>
+                  <b>{c.rate}%OFF</b>・{c.items.length}商品・コード {c.coupon_code}{c.source === 'auto' ? '（自動）' : ''}
+                  {c.get_url && <a href={c.get_url} target="_blank" rel="noreferrer" style={{ marginLeft: 6 }}>取得ページ</a>}
+                  <button onClick={() => removeCoupon(c)} style={{ marginLeft: 8, fontSize: 12 }}>楽天から消す</button>
+                </div>
+              ))}
+            </div>
+          )}
+          {(cp.coupons || []).filter(c => c.ss_key === d.ss.key && c.status === 'error').slice(0, 3).map(c => (
+            <div key={c.id} style={{ fontSize: 12, color: '#b91c1c' }}>⚠ {c.rate}%OFF は作れませんでした：{c.error}</div>
+          ))}
+          <div style={{ fontWeight: 700, margin: '6px 0 4px' }}>⚙ 自動</div>
+          <div style={{ fontSize: 13, display: 'flex', gap: 14, flexWrap: 'wrap', alignItems: 'center' }}>
+            <label>
+              <input type="checkbox" checked={cp.settings.coupon_auto} onChange={e => saveSettings({ coupon_auto: e.target.checked })} />
+              {' '}SSクーポンを自動で作る：SS開始の
+              <input type="number" value={cp.settings.coupon_days} min={1} max={14} style={{ width: 44, margin: '0 4px' }}
+                onChange={e => saveSettings({ coupon_days: Number(e.target.value) })} />日前に、案のとおり（利益率の下限
+              <input type="number" value={cp.settings.coupon_min_margin} style={{ width: 44, margin: '0 4px' }}
+                onChange={e => saveSettings({ coupon_min_margin: Number(e.target.value) })} />%）
+            </label>
+            <label>RPPの見張り（1時間ごと）：
+              <select value={cp.settings.rpp_mode} onChange={e => saveSettings({ rpp_mode: e.target.value })}>
+                <option value="auto">在庫0は広告を止め、戻ったら再開＋LINE</option>
+                <option value="notify">LINEで知らせるだけ</option>
+                <option value="off">見張らない</option>
+              </select>
+            </label>
+          </div>
+          <div style={{ fontSize: 12, color: '#64748b', marginTop: 4, lineHeight: 1.7 }}>
+            ・自動のクーポンは、そのSSでまだ1枚も作っていないときだけ作ります。手で先に作れば、自動では作りません。<br />
+            ・広告を止める・再開するのは、Chromeの拡張機能「楽天RMS広告レポート取り込み」が楽天の広告画面を1時間ごとに裏で開いて行います。Chromeを開いて楽天RMSにログインしたままにしてください。<br />
+            {cp.settings.rpp_auto_excluded.length > 0 && <>・在庫0で自動で止めている商品：{cp.settings.rpp_auto_excluded.join(', ')}<br /></>}
+            {cp.settings.last_rpp_check && <>・最後に見張った時刻：{cp.settings.last_rpp_check.slice(5, 16).replace('T', ' ')}</>}
+          </div>
         </div>
       )}
 

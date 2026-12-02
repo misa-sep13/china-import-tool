@@ -1,4 +1,5 @@
-from sqlalchemy import Column, Integer, String, Float, Date, DateTime, UniqueConstraint
+from sqlalchemy import (Boolean, Column, Integer, String, Float, Date, DateTime, Text,
+                        UniqueConstraint)
 from sqlalchemy.sql import func
 
 from app.core.database import Base
@@ -61,3 +62,40 @@ class RakutenAction(Base):
     source = Column(String, default="manual")  # manual / proposal（Claudeの案から）
     note = Column(String)
     created_at = Column(DateTime, server_default=func.now())
+
+
+class RakutenCoupon(Base):
+    """ツールから楽天に作ったクーポン（RMSのクーポンAPI）。
+
+    同じSSで同じ率を二重に作らないため、消すときにコードが要るために控える。
+    """
+    __tablename__ = "rakuten_coupons"
+
+    id = Column(Integer, primary_key=True)
+    ss_key = Column(String, index=True)          # 2026-12 など。SS以外なら空
+    rate = Column(Integer)                       # 何%OFF
+    name = Column(String)
+    coupon_code = Column(String, index=True)
+    get_url = Column(String)
+    start_at = Column(DateTime)
+    end_at = Column(DateTime)
+    items = Column(Text)                         # 商品管理番号をカンマで
+    status = Column(String, default="issued")    # issued / deleted / error
+    error = Column(Text)
+    source = Column(String, default="manual")    # manual / auto
+    created_at = Column(DateTime, server_default=func.now())
+
+
+class RakutenGrowthSettings(Base):
+    """売上を伸ばす（楽天）の自動の設定と、知らせ済みの控え。1行だけ。"""
+    __tablename__ = "rakuten_growth_settings"
+
+    id = Column(Integer, primary_key=True)
+    # SSクーポンを自動で作る。SS開始の coupon_days 日前に、案のとおり作る
+    coupon_auto = Column(Boolean, default=False)
+    coupon_days = Column(Integer, default=3)
+    coupon_min_margin = Column(Float, default=15)
+    # RPPの見張り：auto（在庫0は広告を止め、戻ったら再開）/ notify（知らせるだけ）/ off
+    rpp_mode = Column(String, default="auto")
+    rpp_state = Column(Text)                     # JSON：知らせ済み・自動で止めたもの
+    last_rpp_check = Column(DateTime)
