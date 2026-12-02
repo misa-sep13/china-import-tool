@@ -18,6 +18,7 @@ import RakutenShippingPage from './pages/RakutenShippingPage'
 import RakutenShippingDailyPage from './pages/RakutenShippingDailyPage'
 import AmazonSalesPage from './pages/AmazonSalesPage'
 import RakutenAdsPage from './pages/RakutenAdsPage'
+import RakutenGrowthPage from './pages/RakutenGrowthPage'
 import MercariConvertPage from './pages/MercariConvertPage'
 import ImportPermitPage from './pages/ImportPermitPage'
 import WholesalePage from './pages/WholesalePage'
@@ -265,6 +266,9 @@ function App() {
         <NavLink to="/rakuten/materials" className={({ isActive }) => isActive ? 'nav-item active' : 'nav-item'}>
           📦 資材・プレゼント
         </NavLink>
+        <NavLink to="/rakuten/growth" className={({ isActive }) => isActive ? 'nav-item active' : 'nav-item'}>
+          🚀 売上を伸ばす
+        </NavLink>
         <NavLink to="/rakuten/ads" className={({ isActive }) => isActive ? 'nav-item active' : 'nav-item'}>
           📣 広告管理
         </NavLink>
@@ -367,6 +371,7 @@ function App() {
           <Route path="/accounting-design" element={<Navigate to="/accounting?tab=design" replace />} />
           <Route path="/rakuten/inventory-reflections" element={<InventoryReflectionLogsPage />} />
           <Route path="/rakuten/ads" element={<RakutenAdsPage />} />
+          <Route path="/rakuten/growth" element={<RakutenGrowthPage />} />
           <Route path="/rakuten/review" element={<RakutenReviewPage />} />
           <Route path="/rakuten/keyword-analysis" element={<KeywordAnalysisPage />} />
           <Route path="/rakuten/seo" element={<SeoPage />} />
