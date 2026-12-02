@@ -16,8 +16,10 @@ export default function RakutenSsPlanTab({ onRecorded }) {
   const [cp, setCp] = useState(null)        // 作ったクーポンと自動の設定
   const [busy, setBusy] = useState(false)
 
+  const [titles, setTitles] = useState([])
   const loadCoupons = async () => {
     try { const r = await api.get('/rakuten/growth/coupons'); setCp(r.data) } catch { /* 出なくても案は使える */ }
+    try { const r = await api.get('/rakuten/growth/titles'); setTitles(r.data) } catch { /* 同上 */ }
   }
   useEffect(() => { loadCoupons() }, [])
   const saveSettings = async (patch) => {
@@ -156,6 +158,18 @@ export default function RakutenSsPlanTab({ onRecorded }) {
               ))}
             </div>
           )}
+          {(() => {
+            const js = titles.filter(t => t.status !== 'canceled')
+            if (!js.length) return null
+            const cnt = k => js.filter(t => t.status === k).length
+            const errs = js.filter(t => t.error)
+            return (
+              <div style={{ fontSize: 13, marginBottom: 10 }}>
+                <b>商品名の付け外し</b>：付ける前 {cnt('waiting')}・付けた {cnt('applied')}・戻した {cnt('reverted')}
+                {errs.slice(0, 5).map(t => <div key={t.id} style={{ color: '#b91c1c', fontSize: 12 }}>⚠ {t.manage_number}：{t.error}</div>)}
+              </div>
+            )
+          })()}
           {(cp.coupons || []).filter(c => c.ss_key === d.ss.key && c.status === 'error').slice(0, 3).map(c => (
             <div key={c.id} style={{ fontSize: 12, color: '#b91c1c' }}>⚠ {c.rate}%OFF は作れませんでした：{c.error}</div>
           ))}
@@ -169,6 +183,10 @@ export default function RakutenSsPlanTab({ onRecorded }) {
               <input type="number" value={cp.settings.coupon_min_margin} style={{ width: 44, margin: '0 4px' }}
                 onChange={e => saveSettings({ coupon_min_margin: Number(e.target.value) })} />%）
             </label>
+            <label>
+              <input type="checkbox" checked={cp.settings.title_link} onChange={e => saveSettings({ title_link: e.target.checked })} />
+              {' '}クーポンを作ったら、商品名の頭に【SS限定○%OFFクーポン】を付け、SSが終わったら戻す
+            </label>
             <label>RPPの見張り（1時間ごと）：
               <select value={cp.settings.rpp_mode} onChange={e => saveSettings({ rpp_mode: e.target.value })}>
                 <option value="auto">在庫0は広告を止め、戻ったら再開＋LINE</option>
@@ -179,7 +197,8 @@ export default function RakutenSsPlanTab({ onRecorded }) {
           </div>
           <div style={{ fontSize: 12, color: '#64748b', marginTop: 4, lineHeight: 1.7 }}>
             ・自動のクーポンは、そのSSでまだ1枚も作っていないときだけ作ります。手で先に作れば、自動では作りません。<br />
-            ・広告を止める・再開するのは、Chromeの拡張機能「楽天RMS広告レポート取り込み」が楽天の広告画面を1時間ごとに裏で開いて行います。Chromeを開いて楽天RMSにログインしたままにしてください。<br />
+            ・商品名は、SSが始まる1時間前から付けます。長すぎるときは、商品名の後ろの言葉を削って楽天の上限（全角127文字）に収めます。戻すときは元の商品名にそのまま戻します（途中で手で直した商品は、頭の印だけ外します）。<br />
+            ・広告を止める・再開する、商品名を付け外しするのは、Chromeの拡張機能「楽天RMS広告レポート取り込み」が楽天の画面を1時間ごとに裏で開いて行います。Chromeを開いて楽天RMSにログインしたままにしてください。<br />
             {cp.settings.rpp_auto_excluded.length > 0 && <>・在庫0で自動で止めている商品：{cp.settings.rpp_auto_excluded.join(', ')}<br /></>}
             {cp.settings.last_rpp_check && <>・最後に見張った時刻：{cp.settings.last_rpp_check.slice(5, 16).replace('T', ' ')}</>}
           </div>

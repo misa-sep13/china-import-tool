@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "楽天RMS広告レポート取り込み",
-  "version": "1.1",
+  "version": "1.2",
   "description": "楽天RMSの広告（RPP）の実績を、画面を触らずに輸入管理ツールへ取り込む",
   "permissions": [
     "storage",
@@ -9,6 +9,7 @@
   ],
   "host_permissions": [
     "https://ad.rms.rakuten.co.jp/*",
+    "https://item.rms.rakuten.co.jp/*",
     "https://china-import-tool.onrender.com/*"
   ],
   "background": {
@@ -21,6 +22,15 @@
       ],
       "js": [
         "rms-ads.js"
+      ],
+      "run_at": "document_idle"
+    },
+    {
+      "matches": [
+        "https://item.rms.rakuten.co.jp/rms-sku/*"
+      ],
+      "js": [
+        "rms-item.js"
       ],
       "run_at": "document_idle"
     }

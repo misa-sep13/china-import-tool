@@ -514,6 +514,7 @@ class GrowthSettingsIn(BaseModel):
     coupon_days: Optional[int] = None
     coupon_min_margin: Optional[float] = None
     rpp_mode: Optional[str] = None
+    title_link: Optional[bool] = None
 
 
 def _coupon_out(c):
@@ -532,6 +533,7 @@ def _settings_out(st):
     return {"coupon_auto": bool(st.coupon_auto), "coupon_days": st.coupon_days or 3,
             "coupon_min_margin": st.coupon_min_margin or 15,
             "rpp_mode": st.rpp_mode or "auto",
+            "title_link": st.title_link is not False,
             "rpp_auto_excluded": state.get("auto_excluded") or [],
             "last_rpp_check": st.last_rpp_check.isoformat() if st.last_rpp_check else None}
 
@@ -594,3 +596,37 @@ def rpp_check_now(db: Session = Depends(get_db)):
     """RPPの見張りを今すぐ1回まわす（ふだんは1時間ごと）。"""
     from app.services.rakuten_growth_auto import get_settings, rpp_tick
     return rpp_tick(db, get_settings(db))
+
+
+
+# ===================== 商品名の付け外し（拡張機能が実行） =====================
+
+def _shop_id(db) -> str:
+    from app.services.rakuten_growth_auto import _keys
+    k = _keys(db)
+    m = re.search(r"(\d{5,})", (k or ("", ""))[0] or "")
+    return m.group(1) if m else ""
+
+
+@router.get("/title-queue")
+def get_title_queue(db: Session = Depends(get_db)):
+    from app.services.rakuten_growth_auto import title_queue
+    return {"shop_id": _shop_id(db), "items": title_queue(db)}
+
+
+@router.post("/title-done")
+def post_title_done(payload: dict, db: Session = Depends(get_db)):
+    from app.services.rakuten_growth_auto import title_done
+    return title_done(db, payload.get("results") or [])
+
+
+@router.get("/titles")
+def list_titles(db: Session = Depends(get_db)):
+    from app.models.rakuten_item_analysis import RakutenTitleJob
+    rows = (db.query(RakutenTitleJob).order_by(RakutenTitleJob.id.desc()).limit(300).all())
+    return [{"id": j.id, "manage_number": j.manage_number, "prefix": j.prefix,
+             "status": j.status, "error": j.error,
+             "apply_at": j.apply_at.isoformat() if j.apply_at else None,
+             "revert_at": j.revert_at.isoformat() if j.revert_at else None,
+             "original_title": j.original_title, "applied_title": j.applied_title}
+            for j in rows]

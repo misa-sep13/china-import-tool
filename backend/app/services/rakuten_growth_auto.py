@@ -110,6 +110,9 @@ def issue_ss_coupons(db, groups: dict, ss: dict, source: str = "manual") -> dict
                     source="proposal", note=f"クーポン {res['coupon_code']}"))
             made.append({"rate": rate, "items": len(mns), "code": res["coupon_code"],
                          "url": res["get_url"]})
+            db.add(row)
+            db.flush()
+            _queue_titles(db, row, mns)
         except rc.CouponError as e:
             row.status = "error"
             row.error = str(e)[:1000]
@@ -117,6 +120,80 @@ def issue_ss_coupons(db, groups: dict, ss: dict, source: str = "manual") -> dict
         db.add(row)
         db.commit()
     return {"made": made, "skipped": skipped, "errors": errors}
+
+
+def title_prefix(rate: int) -> str:
+    return f"【SS限定{int(rate)}%OFFクーポン】"
+
+
+def _queue_titles(db, coupon, mns):
+    """クーポンの対象商品の商品名に、期間中だけ頭に付ける予約を入れる。"""
+    from app.models.rakuten_item_analysis import RakutenTitleJob
+    if not getattr(get_settings(db), "title_link", True):
+        return
+    for mn in mns:
+        db.add(RakutenTitleJob(manage_number=mn, coupon_id=coupon.id,
+                               prefix=title_prefix(coupon.rate),
+                               # 拡張は1時間ごとに動くので、始まる1時間前から付けてよい
+                               apply_at=coupon.start_at - timedelta(hours=1),
+                               revert_at=coupon.end_at, status="waiting"))
+
+
+def cancel_titles(db, coupon_id: int):
+    """クーポンを消したら、まだ付けていない予約は取り消し、付けたものは今すぐ戻す。"""
+    from app.models.rakuten_item_analysis import RakutenTitleJob
+    now = _now()
+    for j in db.query(RakutenTitleJob).filter(RakutenTitleJob.coupon_id == coupon_id).all():
+        if j.status == "waiting":
+            j.status = "canceled"
+        elif j.status == "applied":
+            j.revert_at = now
+
+
+def title_queue(db) -> list:
+    """拡張機能が今やるべき、付ける・戻すの一覧。"""
+    from app.models.rakuten_item_analysis import RakutenTitleJob
+    now = _now()
+    out = []
+    for j in (db.query(RakutenTitleJob)
+              .filter(RakutenTitleJob.status.in_(["waiting", "applied"])).all()):
+        if j.status == "waiting" and j.revert_at and j.revert_at <= now:
+            j.status = "canceled"          # 付ける前に終わってしまった
+            continue
+        if j.status == "waiting" and j.apply_at and j.apply_at <= now:
+            out.append({"id": j.id, "action": "apply", "manage_number": j.manage_number,
+                        "prefix": j.prefix})
+        elif j.status == "applied" and j.revert_at and j.revert_at <= now:
+            out.append({"id": j.id, "action": "revert", "manage_number": j.manage_number,
+                        "prefix": j.prefix, "original": j.original_title or "",
+                        "applied": j.applied_title or ""})
+    db.commit()
+    return out
+
+
+def title_done(db, results: list) -> dict:
+    from app.models.rakuten_item_analysis import RakutenTitleJob
+    ok = ng = 0
+    for r in results or []:
+        j = db.get(RakutenTitleJob, int(r.get("id") or 0))
+        if not j:
+            continue
+        if not r.get("ok"):
+            j.error = str(r.get("error") or "理由不明")[:500]
+            ng += 1
+            continue
+        j.error = ""
+        if r.get("action") == "apply":
+            j.status = "applied"
+            j.original_title = r.get("original") or ""
+            j.applied_title = r.get("applied") or ""
+        else:
+            j.status = "reverted"
+        ok += 1
+    db.commit()
+    if ng:
+        _line(f"⚠ 商品名の付け外しが{ng}件できませんでした。「売上を伸ばす → SS準備」で理由を見られます")
+    return {"ok": ok, "ng": ng}
 
 
 def delete_coupon(db, cid: int) -> dict:
@@ -130,6 +207,7 @@ def delete_coupon(db, cid: int) -> dict:
         if not keys:
             raise rc.CouponError("RMSの鍵が設定されていません")
         rc.delete(keys[0], keys[1], row.coupon_code)
+        cancel_titles(db, row.id)
         (db.query(RakutenAction)
          .filter(RakutenAction.note == f"クーポン {row.coupon_code}")
          .delete(synchronize_session=False))

@@ -97,5 +97,30 @@ class RakutenGrowthSettings(Base):
     coupon_min_margin = Column(Float, default=15)
     # RPPの見張り：auto（在庫0は広告を止め、戻ったら再開）/ notify（知らせるだけ）/ off
     rpp_mode = Column(String, default="auto")
+    # クーポンを作ったら、対象商品の商品名の頭に【SS限定○%OFFクーポン】を付け、
+    # SSが終わったら元に戻す（拡張機能がRMSの商品編集で行う）
+    title_link = Column(Boolean, default=True)
     rpp_state = Column(Text)                     # JSON：知らせ済み・自動で止めたもの
     last_rpp_check = Column(DateTime)
+
+
+class RakutenTitleJob(Base):
+    """商品名の付け外しの予約。RMSの商品APIがまだ使えないので、拡張機能が実行する。
+
+    apply_at を過ぎたら頭に prefix を付け、revert_at を過ぎたら元に戻す。
+    元の商品名は付けるときに拡張が控える（original_title）。
+    """
+    __tablename__ = "rakuten_title_jobs"
+
+    id = Column(Integer, primary_key=True)
+    manage_number = Column(String, index=True)
+    coupon_id = Column(Integer, index=True)
+    prefix = Column(String)
+    apply_at = Column(DateTime)
+    revert_at = Column(DateTime)
+    # waiting（付ける前）/ applied（付けた）/ reverted（戻した）/ canceled / error
+    status = Column(String, default="waiting", index=True)
+    original_title = Column(Text)
+    applied_title = Column(Text)
+    error = Column(Text)
+    updated_at = Column(DateTime, server_default=func.now(), onupdate=func.now())

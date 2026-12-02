@@ -82,10 +82,11 @@ chrome.runtime.onMessage.addListener((msg, _sender, reply) => {
   return true;   // 非同期で返す
 });
 
-// ---- 1時間ごとに、広告の画面を裏で開いて取り込む ----
-// 楽天のRPPは日予算が無い。在庫0の商品を止める・戻ったら再開する予約は
-// この拡張がRPPの画面にいるときにしか実行できないので、開くのを待たずに
-// 自分で開きに行く。開いた画面は取り込みが終わったら閉じる。
+// ---- 1時間ごとに、RMSの画面を裏で開いて動かす ----
+// 楽天のRPPは日予算が無い。在庫0の商品を止める・戻ったら再開する予約や、
+// SSクーポンに合わせた商品名の付け外しは、この拡張がRMSの画面にいるときにしか
+// 実行できないので、開くのを待たずに自分で開きに行く。開いた画面は終わったら閉じる。
+const DEFAULT_BACKEND_BG = "https://china-import-tool.onrender.com";
 const RPP_URL = "https://ad.rms.rakuten.co.jp/rpp/reports";
 const EVERY_MIN = 60;
 const CLOSE_AFTER_MIN = 15;   // ログインが切れて止まった画面を閉じる
@@ -99,41 +100,62 @@ chrome.runtime.onInstalled.addListener(ensureAlarm);
 chrome.runtime.onStartup.addListener(ensureAlarm);
 ensureAlarm();
 
+async function openedTabs() {
+  const { opened_tabs } = await chrome.storage.local.get(["opened_tabs"]);
+  return opened_tabs || [];
+}
+async function closeTab(id) {
+  await chrome.tabs.remove(id).catch(() => {});
+  const list = (await openedTabs()).filter((x) => x !== id);
+  await chrome.storage.local.set({ opened_tabs: list });
+}
+async function openInBack(url) {
+  const tab = await chrome.tabs.create({ url, active: false });
+  await chrome.storage.local.set({ opened_tabs: [...(await openedTabs()), tab.id] });
+  chrome.alarms.create("rms-close", { delayInMinutes: CLOSE_AFTER_MIN });
+}
+
+// 自分で開いた画面がまだ残っていれば使い、無ければ裏で開く
+async function runOn(pattern, url, mine) {
+  const tabs = await chrome.tabs.query({ url: pattern });
+  const open = tabs.find((t) => !mine.includes(t.id));
+  if (open) {
+    chrome.tabs.sendMessage(open.id, { type: "run" }).catch(() => {});
+    return;
+  }
+  await openInBack(url);
+}
+
 chrome.alarms.onAlarm.addListener(async (alarm) => {
-  if (alarm.name === "rpp-close") {
-    const { opened_tab } = await chrome.storage.local.get(["opened_tab"]);
-    if (opened_tab) {
-      chrome.tabs.remove(opened_tab).catch(() => {});
-      await chrome.storage.local.remove("opened_tab");
-    }
+  if (alarm.name === "rms-close") {
+    for (const id of await openedTabs()) await closeTab(id);
     return;
   }
   if (alarm.name !== "rpp-run") return;
-  const cfg = await chrome.storage.local.get(["token", "auto", "opened_tab"]);
+  const cfg = await chrome.storage.local.get(["token", "auto", "backend"]);
   if (!cfg.token || cfg.auto === false) return;
-  // 自分で開いた画面がまだ残っていたら、それは閉じてから開き直す
-  if (cfg.opened_tab) await chrome.tabs.remove(cfg.opened_tab).catch(() => {});
-  // もう広告の画面を開いているなら、そこで動かす（画面は触らない）
-  const tabs = await chrome.tabs.query({ url: "https://ad.rms.rakuten.co.jp/*" });
-  const mine = tabs.find((t) => t.id !== cfg.opened_tab);
-  if (mine) {
-    chrome.tabs.sendMessage(mine.id, { type: "run" }).catch(() => {});
-    await chrome.storage.local.remove("opened_tab");
-    return;
-  }
-  const tab = await chrome.tabs.create({ url: RPP_URL, active: false });
-  await chrome.storage.local.set({ opened_tab: tab.id });
-  chrome.alarms.create("rpp-close", { delayInMinutes: CLOSE_AFTER_MIN });
+  // 前回開いたまま残った画面は閉じてからやり直す
+  for (const id of await openedTabs()) await closeTab(id);
+  const mine = [];
+
+  await runOn("https://ad.rms.rakuten.co.jp/*", RPP_URL, mine);
+
+  // 商品名の付け外しがあるときだけ、商品の画面も開く
+  try {
+    const res = await fetch(`${cfg.backend || DEFAULT_BACKEND_BG}/api/rakuten/growth/title-queue`,
+      { headers: { Authorization: `Bearer ${cfg.token}` } });
+    const q = res.ok ? await res.json() : null;
+    if (q && q.shop_id && (q.items || []).length) {
+      await runOn("https://item.rms.rakuten.co.jp/rms-sku/*",
+        `https://item.rms.rakuten.co.jp/rms-sku/shops/${q.shop_id}/items`, mine);
+    }
+  } catch (e) { /* ツールに届かなければ次の回にやる */ }
 });
 
-// 画面側の取り込みが終わったら、自分で開いた画面だけ閉じる
+// 画面側が終わったら、自分で開いた画面だけ閉じる
 chrome.runtime.onMessage.addListener((msg, sender) => {
   if (!msg || msg.type !== "finished" || !sender.tab) return;
-  chrome.storage.local.get(["opened_tab"]).then(({ opened_tab }) => {
-    if (opened_tab && opened_tab === sender.tab.id) {
-      chrome.tabs.remove(opened_tab).catch(() => {});
-      chrome.storage.local.remove("opened_tab");
-      chrome.alarms.clear("rpp-close");
-    }
+  openedTabs().then((list) => {
+    if (list.includes(sender.tab.id)) closeTab(sender.tab.id);
   });
 });

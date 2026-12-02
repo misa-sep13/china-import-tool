@@ -390,6 +390,10 @@ def _migrate():
         ("work_statuses","step_followup",
          "ALTER TABLE work_statuses ADD COLUMN step_followup BOOLEAN DEFAULT FALSE"),
 
+        # 楽天：クーポンと商品名を連動させるか
+        ("rakuten_growth_settings","title_link",
+         "ALTER TABLE rakuten_growth_settings ADD COLUMN title_link BOOLEAN DEFAULT TRUE"),
+
         # 卸発注の入荷。create_all は既にある表に列を足さないので、ここで足す
         ("wholesale_orders","received_at",
          "ALTER TABLE wholesale_orders ADD COLUMN received_at TIMESTAMP"),
