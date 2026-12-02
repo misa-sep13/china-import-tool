@@ -391,6 +391,8 @@ def _migrate():
          "ALTER TABLE work_statuses ADD COLUMN step_followup BOOLEAN DEFAULT FALSE"),
 
         # 楽天：クーポンと商品名を連動させるか
+        ("rakuten_growth_settings","coupon_caps",
+         "ALTER TABLE rakuten_growth_settings ADD COLUMN coupon_caps TEXT"),
         ("rakuten_growth_settings","title_link",
          "ALTER TABLE rakuten_growth_settings ADD COLUMN title_link BOOLEAN DEFAULT TRUE"),
 

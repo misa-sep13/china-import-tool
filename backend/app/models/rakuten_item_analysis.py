@@ -100,6 +100,8 @@ class RakutenGrowthSettings(Base):
     # クーポンを作ったら、対象商品の商品名の頭に【SS限定○%OFFクーポン】を付け、
     # SSが終わったら元に戻す（拡張機能がRMSの商品編集で行う）
     title_link = Column(Boolean, default=True)
+    # 商品ごとのクーポンの上限 {"y131": 10}（季節品で値引きを抑えたいもの等）
+    coupon_caps = Column(Text)
     rpp_state = Column(Text)                     # JSON：知らせ済み・自動で止めたもの
     last_rpp_check = Column(DateTime)
 

@@ -288,6 +288,11 @@ COUPON_FEE = 55
 # これより安い商品にはクーポンを付けない。55円が割引額と同じくらいになり、
 # 1,000円の10%OFFでも実際の負担は16%になる。安い商品はポイントの方が割安
 COUPON_MIN_PRICE = 800
+# クーポンでSSに前回の何倍売れると見るか。SSのあと、ふだんのペースで
+# 何日ぶん残れば付けてよいか（発注から入荷までのおおよその日数）
+COUPON_SS_LIFT = 1.3
+COUPON_KEEP_DAYS = 30
+COUPON_MIN_STOCK = 20
 
 
 def _profit_rate(price, cost, ship, comm, disc):
@@ -306,6 +311,9 @@ def ss_plan(min_margin: float = 15.0, db: Session = Depends(get_db)):
     comm = float(getattr(st_row, "commission_rate", 0.12) or 0.12)
     w = _ss_window(date.today())
     prev_units = _prev_ss_units(db, w)
+    import json as _json
+    from app.services.rakuten_growth_auto import get_settings
+    caps = _json.loads(get_settings(db).coupon_caps or "{}")
 
     # 最新の商品分析（あれば）の診断を借りる
     diag = {}
@@ -329,6 +337,7 @@ def ss_plan(min_margin: float = 15.0, db: Session = Depends(get_db)):
     for mn, vs in groups.items():
         stock = sum(int(v.stock or 0) for v in vs)
         inbound = sum(int(v.inbound or 0) for v in vs)
+        daily = sum(int(v.sales_30_recent or 0) for v in vs) / 30
         prev = sum(prev_units.get(v.sku, 0) for v in vs)
         priced = [v for v in vs if (v.selling_price or 0) > 0 and (v.cost_jpy or 0) > 0]
         price = statistics.median([v.selling_price for v in priced]) if priced else 0
@@ -351,14 +360,20 @@ def ss_plan(min_margin: float = 15.0, db: Session = Depends(get_db)):
         elif price and margin0 is not None:
             best = next((d for d in COUPON_STEPS
                          if _profit_rate(price, cost, ship, comm, d) * 100 >= min_margin), 0)
-            enough = (cover is None and stock >= 30) or (cover is not None and cover >= 1.2)
+            # クーポンで前回SSの1.3倍売れても、SSのあと30日ぶん（発注済も数える）残るか
+            after = stock + inbound - prev * COUPON_SS_LIFT
+            keep_days = (after / daily) if daily else (999 if after > 0 else 0)
+            enough = stock >= COUPON_MIN_STOCK and keep_days >= COUPON_KEEP_DAYS
             if price < COUPON_MIN_PRICE:
                 reason.append(f"売価{price:.0f}円。{COUPON_MIN_PRICE}円未満はクーポン利用料"
                               f"{COUPON_FEE}円が重いので付けない")
             elif not best:
                 reason.append(f"利益率{margin0:.0f}%で、割り引くと{min_margin:.0f}%を切る")
             elif not enough:
-                reason.append("在庫がぎりぎりなのでクーポンは付けない")
+                reason.append(
+                    f"在庫が少ないのでクーポンは付けない（在庫{stock}個"
+                    + (f"・前回SSの{COUPON_SS_LIFT}倍売れるとSS後{max(0, keep_days):.0f}日ぶんしか残らない"
+                       if stock >= COUPON_MIN_STOCK else f"・{COUPON_MIN_STOCK}個未満") + "）")
             else:
                 kind = dx.get("kind")
                 if kind == "low_cvr":
@@ -374,6 +389,10 @@ def ss_plan(min_margin: float = 15.0, db: Session = Depends(get_db)):
         if not price:
             reason.append("売価か原価がマスタに無いので、利益が計算できない")
 
+        cap = caps.get(mn)
+        if cap is not None and coupon > int(cap):
+            coupon = int(cap)
+            reason.append(f"この商品は{int(cap)}%までと決めてある" if cap else "この商品はクーポンを付けないと決めてある")
         out.append({
             "manage_number": mn, "name": (vs[0].name or "")[:40], "variants": len(vs),
             "stock": stock, "inbound": inbound, "prev_ss_units": prev,
@@ -515,6 +534,7 @@ class GrowthSettingsIn(BaseModel):
     coupon_min_margin: Optional[float] = None
     rpp_mode: Optional[str] = None
     title_link: Optional[bool] = None
+    coupon_caps: Optional[dict] = None
 
 
 def _coupon_out(c):
@@ -534,6 +554,7 @@ def _settings_out(st):
             "coupon_min_margin": st.coupon_min_margin or 15,
             "rpp_mode": st.rpp_mode or "auto",
             "title_link": st.title_link is not False,
+            "coupon_caps": _json.loads(st.coupon_caps or "{}"),
             "rpp_auto_excluded": state.get("auto_excluded") or [],
             "last_rpp_check": st.last_rpp_check.isoformat() if st.last_rpp_check else None}
 
@@ -586,6 +607,9 @@ def update_settings(body: GrowthSettingsIn, db: Session = Depends(get_db)):
     for k, v in body.model_dump(exclude_none=True).items():
         if k == "rpp_mode" and v not in ("auto", "notify", "off"):
             raise HTTPException(400, "rpp_mode は auto / notify / off")
+        if k == "coupon_caps":
+            import json as _json
+            v = _json.dumps({str(a): int(b) for a, b in v.items()}, ensure_ascii=False)
         setattr(st, k, v)
     db.commit()
     return _settings_out(st)
