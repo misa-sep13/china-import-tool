@@ -285,6 +285,9 @@ def _prev_ss_units(db, w) -> dict:
 # 楽天のクーポンは、使われるたびに1回55円（税込）かかる。
 # 安い商品ほど効いてくるので、割引ぶんと合わせて利益から引く
 COUPON_FEE = 55
+# これより安い商品にはクーポンを付けない。55円が割引額と同じくらいになり、
+# 1,000円の10%OFFでも実際の負担は16%になる。安い商品はポイントの方が割安
+COUPON_MIN_PRICE = 800
 
 
 def _profit_rate(price, cost, ship, comm, disc):
@@ -349,7 +352,10 @@ def ss_plan(min_margin: float = 15.0, db: Session = Depends(get_db)):
             best = next((d for d in COUPON_STEPS
                          if _profit_rate(price, cost, ship, comm, d) * 100 >= min_margin), 0)
             enough = (cover is None and stock >= 30) or (cover is not None and cover >= 1.2)
-            if not best:
+            if price < COUPON_MIN_PRICE:
+                reason.append(f"売価{price:.0f}円。{COUPON_MIN_PRICE}円未満はクーポン利用料"
+                              f"{COUPON_FEE}円が重いので付けない")
+            elif not best:
                 reason.append(f"利益率{margin0:.0f}%で、割り引くと{min_margin:.0f}%を切る")
             elif not enough:
                 reason.append("在庫がぎりぎりなのでクーポンは付けない")
@@ -386,6 +392,7 @@ def ss_plan(min_margin: float = 15.0, db: Session = Depends(get_db)):
         "ss": {"key": w["key"], "start": w["start"].isoformat(), "end": w["end"].isoformat(),
                "prev_key": w["prev_key"]},
         "commission": comm, "min_margin": min_margin, "coupon_fee": COUPON_FEE,
+        "coupon_min_price": COUPON_MIN_PRICE,
         "has_analysis": bool(ps),
         "items": out,
     }

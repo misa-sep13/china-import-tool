@@ -104,7 +104,7 @@ export default function RakutenSsPlanTab({ onRecorded }) {
         <div style={{ fontSize: 13, color: '#475569', lineHeight: 1.7 }}>
           ・在庫が前回SSの販売数の7割に届かない商品は、<b>クーポンを付けず、RPPを控える</b>（楽天のRPPは日予算が無いので、在庫切れの商品に広告が当たり続けるのを避ける）<br />
           ・在庫に余裕があり、割り引いても利益率が下限以上残る商品だけクーポン（5〜20%）。「来るのに買われない」商品は大きめ、それ以外は10%まで<br />
-          ・利益率 ＝（売価 − 原価 − 楽天手数料{Math.round(d.commission * 100)}% − 送料）÷ 売価。割引後は、割引した売価で計算し、クーポン利用料{d.coupon_fee ?? 55}円（1回ごと）も引いています。これはClaudeの案なので、RMSに入れる前に必ず確かめてください
+          ・利益率 ＝（売価 − 原価 − 楽天手数料{Math.round(d.commission * 100)}% − 送料）÷ 売価。割引後は、割引した売価で計算し、クーポン利用料{d.coupon_fee ?? 55}円（1回ごと）も引いています。売価{d.coupon_min_price ?? 800}円未満の商品には付けません。これはClaudeの案なので、RMSに入れる前に必ず確かめてください
         </div>
         <div style={{ marginTop: 8, fontSize: 13, display: 'flex', gap: 10, alignItems: 'center', flexWrap: 'wrap' }}>
           割引後に残す利益率の下限
