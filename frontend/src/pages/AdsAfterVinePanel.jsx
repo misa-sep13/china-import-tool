@@ -78,10 +78,31 @@ export default function AdsAfterVinePanel() {
       setPlan(null); load()
     } catch (e) { err(e); load() } finally { setBusy('') }
   }
-  const setStatus = async (asin, status) => {
-    try { const r = await api.post(`/ads/auto/${asin}/status`, null, { params: { status } }); setS(r.data) }
-    catch (e) { err(e) }
+  const setStatus = async (asins, status) => {
+    try {
+      let r = null
+      for (const asin of asins) r = await api.post(`/ads/auto/${asin}/status`, null, { params: { status } })
+      if (r) setS(r.data)
+    } catch (e) { err(e) }
   }
+
+  // 色・サイズ違い（同じVine登録）は1商品として1行にまとめる。広告も1本にまとめて作る
+  const STATUS_ORDER = ['ready', 'error', 'waiting', 'launched', 'existing', 'skipped']
+  const groups = []
+  for (const r of (s ? s.rows : [])) {
+    const key = r.vine_enrollment || r.asin
+    let g = groups.find(x => x.key === key)
+    if (!g) { g = { key, rows: [] }; groups.push(g) }
+    g.rows.push(r)
+  }
+  for (const g of groups) {
+    g.rows.sort((a, b) => (a.sku || '').localeCompare(b.sku || ''))
+    // いちばん手を付けるべき状態を、その商品の状態にする
+    g.status = STATUS_ORDER.find(st => g.rows.some(r => r.status === st)) || g.rows[0].status
+    g.first = g.rows.find(r => r.status === g.status) || g.rows[0]
+    g.asins = g.rows.map(r => r.asin)
+  }
+  groups.sort((a, b) => STATUS_ORDER.indexOf(a.status) - STATUS_ORDER.indexOf(b.status))
 
   if (!s) return <div style={box}>Vineのあとの広告：{msg || '読み込み中…'}</div>
 
@@ -157,27 +178,33 @@ export default function AdsAfterVinePanel() {
               <th style={{ padding: 6 }}>状態</th><th>SKU</th><th>商品</th><th>レビュー</th>
               <th>Vine開始</th><th>メモ</th><th></th></tr></thead>
             <tbody>
-              {s.rows.map(r => {
-                const [label, color, bg] = STATUS[r.status] || [r.status, '#475569', '#fff']
+              {groups.map(g => {
+                const r = g.first
+                const [label, color, bg] = STATUS[g.status] || [g.status, '#475569', '#fff']
                 return (
-                  <tr key={r.asin} style={{ borderTop: '1px solid #f1f5f9' }}>
+                  <tr key={g.key} style={{ borderTop: '1px solid #f1f5f9', verticalAlign: 'top' }}>
                     <td style={{ padding: 6 }}><span style={{ color, background: bg, padding: '2px 8px',
                       borderRadius: 10, fontWeight: 600, whiteSpace: 'nowrap' }}>{label}</span></td>
-                    <td>{r.sku}</td>
-                    <td style={{ maxWidth: 260 }}>{(r.name || '').slice(0, 30)}<div style={{ color: '#94a3b8' }}>{r.asin}</div></td>
+                    <td style={{ padding: 6 }}>{g.rows.map(x => (
+                      <div key={x.asin} style={{ whiteSpace: 'nowrap' }}>{x.sku}
+                        {g.rows.length > 1 && x.status !== g.status &&
+                          <span style={{ color: '#94a3b8', marginLeft: 4 }}>（{(STATUS[x.status] || [x.status])[0]}）</span>}
+                      </div>))}</td>
+                    <td style={{ maxWidth: 260, padding: 6 }}>{(r.name || '').slice(0, 30)}
+                      {g.rows.length > 1 && <div style={{ color: '#94a3b8' }}>{g.rows.length}SKUを1本の広告にまとめます</div>}</td>
                     <td>{r.vine_reviews != null ? `${r.vine_reviews}件` : (r.rating ? `★${r.rating}` : '—')}</td>
                     <td>{r.vine_since ? r.vine_since.slice(5, 10).replace('-', '/') : ''}</td>
                     <td style={{ color: '#64748b', maxWidth: 240 }}>{r.note}</td>
                     <td style={{ whiteSpace: 'nowrap' }}>
-                      {['ready', 'error'].includes(r.status) && (
+                      {['ready', 'error'].includes(g.status) && (
                         <button style={btn()} disabled={busy === r.asin} onClick={() => preview(r.asin)}>開始…</button>)}
-                      {r.status === 'waiting' && (
-                        <button style={btn('#b45309')} onClick={() => setStatus(r.asin, 'ready')}>レビューが付いた</button>)}
-                      {['waiting', 'ready', 'error'].includes(r.status) && (
+                      {g.status === 'waiting' && (
+                        <button style={btn('#b45309')} onClick={() => setStatus(g.asins, 'ready')}>レビューが付いた</button>)}
+                      {['waiting', 'ready', 'error'].includes(g.status) && (
                         <button style={{ ...btn('#94a3b8'), marginLeft: 4 }}
-                          onClick={() => setStatus(r.asin, 'skipped')}>出さない</button>)}
-                      {r.status === 'skipped' && (
-                        <button style={btn('#94a3b8')} onClick={() => setStatus(r.asin, 'waiting')}>待ちに戻す</button>)}
+                          onClick={() => setStatus(g.rows.filter(x => ['waiting', 'ready', 'error'].includes(x.status)).map(x => x.asin), 'skipped')}>出さない</button>)}
+                      {g.status === 'skipped' && (
+                        <button style={btn('#94a3b8')} onClick={() => setStatus(g.asins, 'waiting')}>待ちに戻す</button>)}
                     </td>
                   </tr>
                 )

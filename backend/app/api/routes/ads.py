@@ -1223,6 +1223,7 @@ def _ads_auto_status(db):
             "rating": r.rating, "vine_since": iso(r.vine_since),
             "review_seen_at": iso(r.review_seen_at),
             "vine_reviews": r.vine_reviews,
+            "vine_enrollment": r.vine_enrollment,
             "vine_reviews_at": iso(r.vine_reviews_at),
             "campaign_id": r.campaign_id, "launched_at": iso(r.launched_at),
             "note": r.note,
