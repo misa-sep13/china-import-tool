@@ -9,11 +9,13 @@
 体裁かどうかで判断する。請求書などを誤って取り込まない代わりに、
 どの業者から来ても拾える。
 """
+import base64
 import email
 import email.utils
 import imaplib
 import io
 import os
+import quopri
 import re
 import ssl
 from datetime import datetime, timedelta
@@ -626,6 +628,76 @@ def _attachments(msg, exts):
             yield name, data
 
 
+def _part_attachments(im, num, exts, max_part_bytes: int = 25 * 1024 * 1024):
+    """添付を1つずつ取り出す。メールを丸ごと読まないので、大きくても開ける。
+
+    タオタロウの動画は1通に3本入ることがあり、メール全体で30MBを超える。
+    丸ごと読むと、生のバイト列・解析したメール・取り出した添付で
+    100MB近く使い、512MBのRenderでは落ちる。
+
+    IMAPは部分ごとに取り出せる。まず見出し（1.MIME・2.MIME…）だけを
+    読んで、ほしい添付の中身（BODY[2] など）だけを取りに行く。
+    見出しは数百バイトなので、何個あっても負担にならない。
+
+    BODYSTRUCTURE を解析しないのは、添付名に日本語が入ると、サーバーが
+    文字列とリテラルに分けて返してきて読み違えるため（過去に許可書で
+    同じ問題が起きている）。番号を順に当たるほうが確かめやすい。
+    """
+    want = tuple(e.lower().lstrip(".") for e in (exts or ()))
+
+    def _fetch_one(section):
+        try:
+            typ, d = im.fetch(num, f"(BODY.PEEK[{section}])")
+        except Exception:
+            return None
+        if typ != "OK":
+            return None
+        return next((x[1] for x in (d or []) if isinstance(x, tuple)), None)
+
+    def walk(prefix: str, depth: int = 0):
+        if depth > 4:          # 入れ子のmultipartは深くても数段
+            return
+        for i in range(1, 51):  # 添付50個で打ち切り
+            sec = f"{prefix}.{i}" if prefix else str(i)
+            head = _fetch_one(f"{sec}.MIME")
+            if not head:
+                return          # その階層にもう部分は無い
+            ph = email.message_from_bytes(head)
+            ctype = (ph.get_content_type() or "").lower()
+            if ctype.startswith("multipart/"):
+                yield from walk(sec, depth + 1)
+                continue
+            name = _decode(ph.get_filename())
+            if not name:
+                continue
+            ext = name.rsplit(".", 1)[-1].lower() if "." in name else ""
+            if want and ext not in want:
+                continue
+            raw = _fetch_one(sec)
+            if not raw:
+                continue
+            enc = (ph.get("Content-Transfer-Encoding") or "").strip().lower()
+            try:
+                if enc == "base64":
+                    data = base64.b64decode(raw)
+                elif enc in ("quoted-printable", "quoted_printable"):
+                    data = quopri.decodestring(raw)
+                else:
+                    data = raw
+            except Exception:
+                continue
+            del raw
+            if not data:
+                continue
+            if len(data) > max_part_bytes:
+                # 1本で大きすぎるもの。ここで持ち続けると落ちる
+                del data
+                continue
+            yield name, data
+
+    yield from walk("")
+
+
 def _search_from(im, days: int, senders, cap: int):
     """差出人と日付で、サーバー側に探してもらう。
 
@@ -732,7 +804,16 @@ def scan_new_from(addresses, known_ids, exts, days: int = 14,
                     yield {**base, "files": []}
                     continue
                 if mail_bytes and mail_bytes > max_bytes:
-                    # 大きすぎるメール。丸ごと読むとサーバーが落ちる
+                    # 丸ごと読むとサーバーが落ちる大きさ。添付だけ
+                    # 1つずつ取りに行く（動画3本で30MB超になることがある）
+                    files = [{"filename": n, "size_bytes": len(b), "content": b}
+                             for n, b in _part_attachments(im, num, exts)]
+                    if files:
+                        stats["fetched"] += 1
+                        yield {**base, "files": files}
+                        del files
+                        continue
+                    # 取り出せなかったときは、これまでどおり知らせるだけ
                     yield {**base, "files": [], "oversize": mail_bytes}
                     continue
 
