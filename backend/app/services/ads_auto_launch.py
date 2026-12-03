@@ -143,7 +143,11 @@ def _label(rows: list) -> str:
     skus = [r.sku or "" for r in rows]
     if len(skus) == 1:
         return skus[0]
-    head = os.path.commonprefix(skus).rstrip("_")
+    head = os.path.commonprefix(skus)
+    # 「_」の切れ目で切る（a019_230235 と a019_240245 が a019_2 にならないように）
+    if any(s != head and not s[len(head):].startswith("_") for s in skus):
+        head = head[:head.rfind("_")] if "_" in head else head
+    head = head.rstrip("_")
     return head or skus[0]
 
 
