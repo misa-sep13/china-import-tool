@@ -22,8 +22,10 @@ KIND = "taotaro_video"
 # 届いたことだけ知らせる（動画の実体はDBに入るので、際限なく
 # 太らせない）。タオタロウの動画は10MB前後なので十分に余裕がある
 MAX_STORE_BYTES = 25 * 1024 * 1024
-# 預かった動画を残しておく日数。過ぎたら中身だけ消す（記録は残す）
-KEEP_DAYS = 180
+# 預かった動画を残しておく日数。過ぎたら中身だけ消す（記録は残す）。
+# 預かりっぱなしにしたくないので短くしている。確認は届いた日のうちに
+# 済むので3日あれば足りる。変えたいときは環境変数 VIDEO_KEEP_DAYS
+KEEP_DAYS = int(__import__("os").environ.get("VIDEO_KEEP_DAYS") or 3)
 # 動画が届く差出人。変えたいときは環境変数 TAOTARO_VIDEO_FROM
 DEFAULT_FROM = "service@yiwutaro.com"
 
@@ -95,7 +97,10 @@ def _via_link(db: Session, row, item: dict, f: dict, room,
             f"タオタロウから動画が届きました。\n"
             f"{item.get('mail_subject') or ''}\n"
             f"{f['filename']}（{mb:.1f}MB）\n"
-            f"大きいのでリンクでお送りします。\n{url}"))
+            f"大きいのでリンクでお送りします。\n{url}\n"
+            # 預かりっぱなしにしないので、いつまで開けるかを添える。
+            # 書いていないと、あとで開けなくなった理由が分からない
+            f"※このリンクは{KEEP_DAYS}日で見られなくなります"))
     except chatwork.ChatworkError as e:
         # 預かったことは残す。送り直せるように失敗として数える
         db.delete(video)
@@ -258,8 +263,9 @@ def fetch_and_forward(db: Session, days: int = 14, in_folder: str = None,
 def drop_old_videos(db: Session, days: int = KEEP_DAYS) -> int:
     """古い動画の中身を消す。記録とURLは残すが、開くと空になる。
 
-    動画の実体をDBに持つので、置きっぱなしだと際限なく太る。
-    半年も経てば確認は済んでいる。
+    動画の実体をDBに持つので、預かったままにしたくない。中身を見る
+    のは届いたその日なので、3日あれば足りる（KEEP_DAYS）。
+    記録とURLは残すので、あとから「いつ何が届いたか」はたどれる。
     """
     from datetime import timedelta
     limit = svc.now_jst() - timedelta(days=max(1, days))
