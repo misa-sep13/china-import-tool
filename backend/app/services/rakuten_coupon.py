@@ -79,10 +79,17 @@ DEFAULT_STYLE = {
     "wrap": True,          # <request> で包むか
     "decl": "plain",       # plain / nl / none
     "ct": "application/xml; charset=utf-8",
+    "discount_type": 2,    # 1=定額 2=定率 4=送料無料
+    "member_max": True,
+    "rank_cond": 0,        # None なら multiRankCond を入れない
 }
 
 
 def _dt_as(d: datetime, how: str) -> str:
+    if how == "dateonly":
+        return d.strftime("%Y-%m-%d")
+    if how == "minute":
+        return d.strftime("%Y-%m-%d %H:%M")
     if how == "space":
         return d.strftime("%Y-%m-%d %H:%M:%S")
     if how == "iso":
@@ -119,13 +126,16 @@ def build_issue_xml(name: str, caption: str, start: datetime, end: datetime,
         parts.append(f"<issueCount>{ISSUE_COUNT}</issueCount>")
     parts += [
         f"<itemType>{int(st['item_type'])}</itemType>",   # 1=単一 3=複数
-        "<discountType>2</discountType>",    # 定率値引き
+        f"<discountType>{int(st['discount_type'])}</discountType>",
         f"<discountFactor>{int(rate)}</discountFactor>",
-        "<memberAvailMaxCount>1</memberAvailMaxCount>",   # 1人1回
     ]
+    if st["member_max"]:
+        parts.append("<memberAvailMaxCount>1</memberAvailMaxCount>")  # 1人1回
     if st["purchase_cond"]:
         parts.append("<purchaseHistoryCond><type>0</type></purchaseHistoryCond>")
-    parts.append("<multiRankCond><rankCond>0</rankCond></multiRankCond>")
+    if st["rank_cond"] is not None:
+        parts.append("<multiRankCond><rankCond>"
+                     f"{int(st['rank_cond'])}</rankCond></multiRankCond>")
     if st["gender"]:
         parts.append("<genderCond></genderCond>")
     if st["birthmonth"]:
@@ -207,19 +217,19 @@ def check(secret: str, key: str) -> dict:
 
 
 # 試す順。上から当てて、通ったものを DEFAULT_STYLE にする。
-# 検索APIは通るのに発行だけ弾かれ、返事に受け取ったパラメータの控えが
-# 付いてこない。本文が読まれていないと見て、送り方そのものを変えて試す
+# 送り方（Content-Type・宣言・ラッパー）を変えても全部同じエラーだった
+# ので、こんどは中身の値を変えて試す
 PROBE_STYLES = [
-    ("Content-Type を application/xml だけに", {"ct": "application/xml"}),
-    ("text/xml", {"ct": "text/xml; charset=UTF-8"}),
-    ("宣言のあとに改行", {"decl": "nl", "ct": "application/xml"}),
-    ("<request> で包まない", {"wrap": False, "ct": "application/xml"}),
-    ("<request> なし＋宣言なし", {"wrap": False, "decl": "none",
-                                  "ct": "application/xml"}),
-    ("宣言なし", {"decl": "none", "ct": "application/xml"}),
-    ("単一商品＋application/xml", {"item_type": 1, "other_cond": None,
-                                   "ct": "application/xml"}),
-    ("Content-Type を付けない", {"ct": None}),
+    ("日付を日付だけ", {"date": "dateonly"}),
+    ("日付を分まで", {"date": "minute"}),
+    ("定額100円引き", {"discount_type": 1}),
+    ("会員ランク条件を外す", {"rank_cond": None}),
+    ("会員ランクをレギュラー", {"rank_cond": 1}),
+    ("1人1回の指定を外す", {"member_max": False}),
+    ("単一商品＋日付だけ", {"item_type": 1, "other_cond": None,
+                            "date": "dateonly"}),
+    ("単一商品＋定額100円", {"item_type": 1, "other_cond": None,
+                             "discount_type": 1}),
 ]
 
 
