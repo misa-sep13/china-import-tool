@@ -234,6 +234,27 @@ def _first_success(res: dict, key: str, id_key: str) -> str:
     raise AdsError(f"{_WHAT.get(key, key)}を作れません：{explain(part.get('error'))}")
 
 
+def add_product_ads(rt: str, pid: str, campaign_id: str, ad_group_id: str,
+                    skus: list) -> dict:
+    """もうある広告グループに、色・サイズ違いのSKUを足す。
+
+    同じ商品で、あとから出せるようになったSKU（検索対象外が直った等）を
+    別のキャンペーンにせず、同じ1本に入れるため。
+    """
+    ads = [{"sku": s, "state": "ENABLED", "campaignId": campaign_id,
+            "adGroupId": ad_group_id} for s in skus]
+    res = _call(rt, "POST", "/sp/productAds", {"productAds": ads}, pid, M_PRODUCTAD)
+    part = res.get("productAds") or {}
+    done = [ads[x["index"]]["sku"] for x in part.get("success") or []
+            if isinstance(x.get("index"), int)]
+    skipped = []
+    for err in part.get("error") or []:
+        i = err.get("index")
+        if isinstance(i, int) and 0 <= i < len(ads):
+            skipped.append({"sku": ads[i]["sku"], "why": explain(err)})
+    return {"added": done, "skipped": skipped}
+
+
 def _archive_campaign(rt, pid, campaign_id):
     try:
         _call(rt, "POST", "/sp/campaigns/delete",

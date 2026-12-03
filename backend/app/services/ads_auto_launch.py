@@ -127,6 +127,34 @@ def check_reviews(db) -> list:
 DONE = ("launched", "existing", "skipped")
 
 
+def listing_reason(sku: str) -> str:
+    """広告に入れられなかったSKUの、本当の理由をAmazonの出品情報から探す。
+
+    広告APIは「AD_INELIGIBLE（出せない）」としか言わない。検索対象外
+    （メイン画像の文字など）や在庫切れは、出品の状態を見ないと分からない。
+    """
+    try:
+        from app.services.amazon_api import fetch_listing
+        d = fetch_listing(sku)
+    except Exception as e:
+        return f"出品の状態を確かめられませんでした（{type(e).__name__}）"
+    if not d.get("found", True) and d.get("error"):
+        return d["error"]
+    st = d.get("status") or []
+    errs = [i.get("message") or "" for i in d.get("issues") or []
+            if i.get("severity") == "ERROR"]
+    parts = []
+    if "DISCOVERABLE" not in st:
+        parts.append("検索対象外")
+    if "BUYABLE" not in st:
+        parts.append("購入できない状態（在庫切れ・出品停止など）")
+    head = "・".join(parts)
+    if errs:
+        msg = errs[0].split("。")[0][:70]
+        return (head + "：" if head else "") + msg
+    return head or "出品の状態に問題は見当たりません（広告側の制限かもしれません）"
+
+
 def group_of(db, row: AdsLaunch) -> list:
     """同じ商品の色・サイズ違い（同じVine登録）で、まだ広告の無いものを並べる。"""
     if not row.vine_enrollment:
@@ -188,16 +216,53 @@ def launch(db, row: AdsLaunch, dry_run: bool = True) -> dict:
     if not left:
         return {"existing": True, "campaign_id": group[0].campaign_id}
 
+    # 同じ商品（同じVine登録）の広告をもう始めていれば、新しく作らずにそこへ足す
+    live = None
+    if row.vine_enrollment:
+        live = (db.query(AdsLaunch)
+                .filter(AdsLaunch.vine_enrollment == row.vine_enrollment,
+                        AdsLaunch.status == "launched",
+                        AdsLaunch.ad_group_id.isnot(None)).first())
+    if live:
+        got = amazon_ads.add_product_ads(conn.refresh_token, conn.profile_id,
+                                         live.campaign_id, live.ad_group_id,
+                                         [r.sku for r in left])
+        for x in got["skipped"]:
+            x["why"] = f"{x['why']}／{listing_reason(x['sku'])}"
+        bad = {x["sku"]: x["why"] for x in got["skipped"]}
+        for r in left:
+            if r.sku in bad:
+                r.status = "error"
+                r.note = f"広告に入れられませんでした：{bad[r.sku]}"
+                continue
+            r.status = "launched"
+            r.campaign_id = live.campaign_id
+            r.ad_group_id = live.ad_group_id
+            r.launched_at = _now()
+            r.note = f"同じ商品の広告（{live.sku}）に足しました"
+        db.commit()
+        if not got["added"]:
+            raise amazon_ads.AdsError("広告に入れられませんでした："
+                                      + "、".join(f"{k}：{v}" for k, v in bad.items()))
+        return {"launched": True, "added_to": live.campaign_id,
+                "campaign_id": live.campaign_id, "skus": got["added"],
+                "skipped": got["skipped"]}
+
     plan = plan_for(conn, left[0], left)
     try:
         got = amazon_ads.create_auto_campaign(conn.refresh_token,
                                               conn.profile_id, plan)
     except Exception as e:
+        why = str(e)
+        if "出せない" in why or "作れません" in why:
+            why += "／" + "、".join(f"{r.sku}：{listing_reason(r.sku)}" for r in left[:4])
         for r in left:
             r.status = "error"
-            r.note = str(e)[:500]
+            r.note = why[:500]
         db.commit()
-        raise
+        raise amazon_ads.AdsError(why)
+    for x in got.get("skipped") or []:
+        x["why"] = f"{x['why']}／{listing_reason(x['sku'])}"
     bad = {x["sku"]: x["why"] for x in got.get("skipped") or []}
     for r in left:
         if r.sku in bad:
