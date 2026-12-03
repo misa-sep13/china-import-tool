@@ -72,6 +72,10 @@ DEFAULT_STYLE = {
     "purchase_cond": True,
     "gender": True,
     "birthmonth": True,
+    # 1=単一商品 / 3=複数商品。複数商品は「利用個数」条件が要る
+    "item_type": 3,
+    # その他条件。("RS004", "1") で「1個以上の購入で使える」
+    "other_cond": ("RS004", "1"),
 }
 
 
@@ -106,7 +110,7 @@ def build_issue_xml(name: str, caption: str, start: datetime, end: datetime,
     if st["issue_count"]:
         parts.append(f"<issueCount>{ISSUE_COUNT}</issueCount>")
     parts += [
-        "<itemType>3</itemType>",            # 複数商品
+        f"<itemType>{int(st['item_type'])}</itemType>",   # 1=単一 3=複数
         "<discountType>2</discountType>",    # 定率値引き
         f"<discountFactor>{int(rate)}</discountFactor>",
         "<memberAvailMaxCount>1</memberAvailMaxCount>",   # 1人1回
@@ -122,8 +126,17 @@ def build_issue_xml(name: str, caption: str, start: datetime, end: datetime,
         "<combineFlag>0</combineFlag>",
         "<displayFlag>1</displayFlag>",      # 商品ページに出す
         f"<items>{its}</items>",
-        "</coupon></couponIssueRequest></request>",
     ]
+    if st.get("other_cond"):
+        # 複数商品（itemType=3）は、39ショップで「利用個数」条件を
+        # 付けたときだけ使える。付けないと形が違うと言われて弾かれる
+        code, val = st["other_cond"]
+        parts.append(
+            "<otherConditions><otherCondition>"
+            f"<conditionTypeCode>{escape(str(code))}</conditionTypeCode>"
+            f"<startValue>{escape(str(val))}</startValue>"
+            "</otherCondition></otherConditions>")
+    parts.append("</coupon></couponIssueRequest></request>")
     return "".join(parts)
 
 
@@ -143,7 +156,10 @@ def issue(secret: str, key: str, name: str, caption: str, start: datetime,
     errs = _errors(text)
     code = re.search(r"<couponCode>([^<]+)</couponCode>", text)
     if r.status_code >= 400 or (errs and not code):
-        raise CouponError(f"HTTP {r.status_code}：{'／'.join(errs) or text[:300]}")
+        e = CouponError(f"HTTP {r.status_code}：{'／'.join(errs) or text[:300]}")
+        e.raw = text[:600]          # 原因を探すとき、返事をそのまま見たい
+        e.sent = body[:900]
+        raise e
     if not code:
         raise CouponError(f"コードが返ってきませんでした：{text[:300]}")
     url = re.search(r"<pcGetUrl>([^<]+)</pcGetUrl>", text)
@@ -177,21 +193,16 @@ def check(secret: str, key: str) -> dict:
 
 # 試す順。上から当てて、通ったものを DEFAULT_STYLE にする
 PROBE_STYLES = [
-    ("いまの形", {}),
-    ("日付を半角スペース区切り", {"date": "space"}),
-    ("日付にタイムゾーンなし", {"date": "iso"}),
-    ("性別タグを外す", {"gender": False}),
-    ("性別タグを外す＋日付スペース", {"gender": False, "date": "space"}),
-    ("発行枚数を外す", {"issue_count": False}),
-    ("購入履歴条件を外す", {"purchase_cond": False}),
-    ("誕生月を外す", {"birthmonth": False}),
-    ("条件タグを全部外す", {"gender": False, "purchase_cond": False,
-                            "birthmonth": False}),
-    ("条件タグ全部外す＋日付スペース", {"gender": False, "purchase_cond": False,
-                                        "birthmonth": False, "date": "space"}),
-    ("発行枚数も条件も外す", {"issue_count": False, "gender": False,
-                              "purchase_cond": False, "birthmonth": False}),
-    ("日付を slash", {"date": "slash"}),
+    ("複数商品＋利用個数1", {}),
+    ("複数商品＋利用個数0", {"other_cond": ("RS004", "0")}),
+    ("複数商品＋利用個数1＋日付スペース", {"date": "space"}),
+    ("単一商品・その他条件なし", {"item_type": 1, "other_cond": None}),
+    ("単一商品・日付スペース", {"item_type": 1, "other_cond": None,
+                                "date": "space"}),
+    ("単一商品・性別タグなし", {"item_type": 1, "other_cond": None,
+                                "gender": False}),
+    ("複数商品・その他条件なし（前回と同じ）", {"other_cond": None}),
+    ("単一商品＋利用個数1", {"item_type": 1}),
 ]
 
 
@@ -211,8 +222,10 @@ def probe(secret: str, key: str, item: str, start: datetime, end: datetime) -> d
         except CouponError as e:
             msg = str(e)
             m = re.search(r"<message>([^<]+)</message>", msg)
-            tried.append({"label": label, "style": style,
-                          "error": (m.group(1) if m else msg)[:160]})
+            tried.append({"label": label, "style": str(style),
+                          "error": (m.group(1) if m else msg)[:160],
+                          "raw": getattr(e, "raw", "")[:300],
+                          "sent": getattr(e, "sent", "")[:900]})
             continue
         code = res["coupon_code"]
         removed, err = True, None
@@ -220,7 +233,7 @@ def probe(secret: str, key: str, item: str, start: datetime, end: datetime) -> d
             delete(secret, key, code)
         except CouponError as e:
             removed, err = False, str(e)[:200]
-        return {"ok": True, "label": label, "style": style,
+        return {"ok": True, "label": label, "style": str(style),
                 "coupon_code": code, "removed": removed, "delete_error": err,
                 "tried": tried}
     return {"ok": False, "tried": tried}
