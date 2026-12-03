@@ -123,8 +123,13 @@ def issue_ss_coupons(db, groups: dict, ss: dict, source: str = "manual",
     return {"made": made, "skipped": skipped, "errors": errors}
 
 
-def title_prefix(rate: int) -> str:
-    return f"【SS限定{int(rate)}%OFFクーポン】"
+def title_prefix(rate: int, start) -> str:
+    """商品名の頭に付ける印。
+
+    「SS限定」だけだと、いつ使えるのかが買う人に伝わらない。
+    クーポンが始まる日と時刻を入れる（例：【4日20時〜20%OFFクーポン】）。
+    """
+    return f"【{start.day}日{start.hour}時〜{int(rate)}%OFFクーポン】"
 
 
 def _queue_titles(db, coupon, mns, title_now: bool = False):
@@ -143,7 +148,7 @@ def _queue_titles(db, coupon, mns, title_now: bool = False):
         at = min(at, _now())
     for mn in mns:
         db.add(RakutenTitleJob(manage_number=mn, coupon_id=coupon.id,
-                               prefix=title_prefix(coupon.rate),
+                               prefix=title_prefix(coupon.rate, coupon.start_at),
                                apply_at=at,
                                revert_at=coupon.end_at, status="waiting"))
 
