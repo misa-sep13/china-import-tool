@@ -183,12 +183,54 @@ def plan_auto_campaign(sku: str, asin: str, budget: int, bid: int,
     }
 
 
+# Amazonの断りの理由を日本語にする（LINEや画面にそのまま英語を出さない）
+_REASONS = {
+    "START_DATE_EARLIER_THAN_TODAY": "開始日が過去の日付になっています",
+    "DUPLICATE_VALUE": "同じ名前のキャンペーンがもうあります",
+    "NAME_NOT_UNIQUE": "同じ名前のキャンペーンがもうあります",
+    "BUDGET_TOO_LOW": "1日の予算が少なすぎます",
+    "BUDGET_TOO_HIGH": "1日の予算が多すぎます",
+    "BID_TOO_LOW": "入札が低すぎます",
+    "BID_TOO_HIGH": "入札が高すぎます",
+    "INELIGIBLE_PRODUCT": "広告を出せない商品です（在庫切れ・出品停止など）",
+    "PRODUCT_INELIGIBLE": "広告を出せない商品です（在庫切れ・出品停止など）",
+    "SKU_NOT_FOUND": "SKUがAmazonに見つかりません",
+    "ENTITY_NOT_FOUND": "相手が見つかりません",
+    "UNAUTHORIZED": "広告APIの許可が切れています（つなぎ直しが要ります）",
+    "THROTTLED": "Amazonが混んでいます（あとでやり直します）",
+}
+_WHAT = {"campaigns": "キャンペーン", "adGroups": "広告グループ", "productAds": "商品広告"}
+
+
+def explain(errors) -> str:
+    """Amazonのエラーの中身から、理由を日本語で1行にする。"""
+    found = []
+
+    def walk(x):
+        if isinstance(x, dict):
+            r = x.get("reason") or x.get("code")
+            if isinstance(r, str) and r:
+                found.append((r, x.get("message") or ""))
+            for v in x.values():
+                walk(v)
+        elif isinstance(x, list):
+            for v in x:
+                walk(v)
+    walk(errors)
+    out = []
+    for r, m in found:
+        t = _REASONS.get(r.upper(), f"Amazonに断られました（{r}）")
+        if t not in out:
+            out.append(t)
+    return "・".join(out) or "Amazonに断られました（理由が返ってきません）"
+
+
 def _first_success(res: dict, key: str, id_key: str) -> str:
     part = res.get(key) or {}
     ok = part.get("success") or []
     if ok and ok[0].get(id_key):
         return str(ok[0][id_key])
-    raise AdsError(f"{key} を作れません: {json.dumps(part.get('error'), ensure_ascii=False)[:400]}")
+    raise AdsError(f"{_WHAT.get(key, key)}を作れません：{explain(part.get('error'))}")
 
 
 def _archive_campaign(rt, pid, campaign_id):
@@ -217,9 +259,8 @@ def create_auto_campaign(rt: str, pid: str, plan: dict) -> dict:
         _first_success(res, "productAds", "adId")
         ok = (res.get("productAds") or {}).get("success") or []
         if len(ok) != len(ads):
-            raise AdsError(f"商品広告が{len(ads)}件中{len(ok)}件しか作れません: "
-                           + json.dumps((res.get("productAds") or {}).get("error"),
-                                        ensure_ascii=False)[:400])
+            raise AdsError(f"商品広告が{len(ads)}件中{len(ok)}件しか作れません："
+                           + explain((res.get("productAds") or {}).get("error")))
 
         # 読み直して、予算・入札戦略が思ったとおりか確かめてから配信する
         got = _call(rt, "POST", "/sp/campaigns/list",

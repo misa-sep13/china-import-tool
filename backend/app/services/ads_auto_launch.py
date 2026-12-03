@@ -280,7 +280,11 @@ def daily_tick(db, force: bool = False) -> dict:
                 if out.get("launched"):
                     launched.append(row)
             except Exception as e:
-                errors.append(f"{row.sku}: {e}")
+                g = [x.sku for x in db.query(AdsLaunch).filter(
+                    AdsLaunch.vine_enrollment == row.vine_enrollment).all()] \
+                    if row.vine_enrollment else [row.sku]
+                errors.append(f"・{_label([type('r', (), {'sku': s}) for s in g])}"
+                              f"（{(row.name or '')[:15]}）：{e}")
         elif not row.notified_at:
             # つながっていれば、手で広告を始めた商品は知らせない
             if _already_has_ads(conn, row):
@@ -301,6 +305,7 @@ def daily_tick(db, force: bool = False) -> dict:
               + "\n\n広告の画面の「Vineのあとの広告」で「開始」を押すと、"
                 f"オート・1日{conn.daily_budget}円・入札{conn.default_bid}円で始まります。")
     if errors:
-        _line("⚠️ Amazon広告を始められませんでした\n" + "\n".join(errors))
+        _line("⚠️ Amazon広告を始められませんでした\n" + "\n".join(errors)
+              + "\n\n広告の画面の「Vineのあとの広告」で「開始…」から、もう一度できます。")
     return {"added": added, "reviewed": len(found), "launched": len(launched),
             "proposed": len(proposed), "errors": errors}
