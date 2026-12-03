@@ -597,6 +597,19 @@ class CouponIssueIn(BaseModel):
     groups: dict[int, list[str]]
     # 商品名の印を今から付ける。既定はSS開始の1時間前から
     title_now: bool = False
+    # 期間をSS全体ではなく自分で決める（初日の4時間だけ・5日だけ など）
+    start: Optional[str] = None     # "2026-12-04T20:00:00"
+    end: Optional[str] = None
+    label: Optional[str] = None     # 同じSSで何枚も作るときの呼び分け
+    # 印は別に入れる（期間を割るときは1つの文言でまとめたい）
+    skip_titles: bool = False
+
+
+class TitleJobIn(BaseModel):
+    manage_numbers: list[str]
+    prefix: str
+    start: str
+    end: str
 
 
 class GrowthSettingsIn(BaseModel):
@@ -659,9 +672,14 @@ def issue_coupons(body: CouponIssueIn, db: Session = Depends(get_db)):
     from app.services.rakuten_growth_auto import issue_ss_coupons
     w = _ss_window(date.today())
     ss = {"key": w["key"], "start": w["start"].isoformat(), "end": w["end"].isoformat()}
+    if body.start and body.end:
+        # 期間を指定されたら、同じ率を何枚も作れるように呼び名を分ける
+        ss = {"key": f"{w['key']}{body.label or ''}",
+              "start": body.start, "end": body.end}
     try:
         return issue_ss_coupons(db, body.groups, ss, source="manual",
-                                title_now=body.title_now)
+                                title_now=body.title_now,
+                                skip_titles=body.skip_titles)
     except rc.CouponError as e:
         raise HTTPException(400, str(e))
 
@@ -806,6 +824,25 @@ def get_title_queue(db: Session = Depends(get_db)):
 def post_title_done(payload: dict, db: Session = Depends(get_db)):
     from app.services.rakuten_growth_auto import title_done
     return title_done(db, payload.get("results") or [])
+
+
+@router.post("/titles")
+def create_titles(body: TitleJobIn, db: Session = Depends(get_db)):
+    """商品名の印を、文言と期間を決めて入れる。"""
+    from datetime import datetime as _dt
+    from app.services.rakuten_growth_auto import queue_title
+    try:
+        start = _dt.fromisoformat(body.start)
+        end = _dt.fromisoformat(body.end)
+    except ValueError:
+        raise HTTPException(400, "日時の形が違います（2026-12-04T19:00:00）")
+    if end <= start:
+        raise HTTPException(400, "終わりが始まりより前です")
+    if not body.prefix.strip():
+        raise HTTPException(400, "印の文言が空です")
+    ids = [queue_title(db, mn.strip(), body.prefix.strip(), start, end)
+           for mn in body.manage_numbers if mn.strip()]
+    return {"ok": True, "ids": ids}
 
 
 @router.get("/titles")

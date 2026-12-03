@@ -54,6 +54,16 @@ def _keys(db):
 # ===================== クーポン =====================
 
 def ss_times(ss: dict) -> tuple:
+    """SSの開始と終わり。
+
+    ふだんは「開始日の20時」から「終了日の1時59分」まで。
+    時刻まで渡されたとき（2026-12-04T20:00:00）はそれをそのまま使う。
+    クーポンをSS全期間ではなく、初日の4時間だけ・5日だけ・10日だけ、と
+    細かく割って出したいことがあるため。
+    """
+    if "T" in str(ss["start"]):
+        return (datetime.fromisoformat(ss["start"]),
+                datetime.fromisoformat(ss["end"]))
     start = datetime.combine(date.fromisoformat(ss["start"]), time(20, 0))
     end = datetime.combine(date.fromisoformat(ss["end"]), time(1, 59))
     return start, end
@@ -67,7 +77,7 @@ def issued_for(db, ss_key: str) -> list:
 
 
 def issue_ss_coupons(db, groups: dict, ss: dict, source: str = "manual",
-                     title_now: bool = False) -> dict:
+                     title_now: bool = False, skip_titles: bool = False) -> dict:
     """{率: [商品管理番号]} を、率ごとに1枚ずつ作る。同じSSで作り済みの率は飛ばす。"""
     from app.models.rakuten_item_analysis import RakutenAction, RakutenCoupon
     from app.services import rakuten_coupon as rc
@@ -113,7 +123,8 @@ def issue_ss_coupons(db, groups: dict, ss: dict, source: str = "manual",
                          "url": res["get_url"]})
             db.add(row)
             db.flush()
-            _queue_titles(db, row, mns, title_now=title_now)
+            if not skip_titles:
+                _queue_titles(db, row, mns, title_now=title_now)
         except rc.CouponError as e:
             row.status = "error"
             row.error = str(e)[:1000]
@@ -151,6 +162,24 @@ def _queue_titles(db, coupon, mns, title_now: bool = False):
                                prefix=title_prefix(coupon.rate, coupon.start_at),
                                apply_at=at,
                                revert_at=coupon.end_at, status="waiting"))
+
+
+def queue_title(db, mn: str, prefix: str, apply_at: datetime,
+                revert_at: datetime) -> int:
+    """商品名の印を、文言と期間を決めて自分で入れる。
+
+    クーポンを初日・5日・10日に割ると、クーポン1枚ごとに印を付け替えると
+    拡張機能（1時間ごと）の間に合わず、終わった印が残ってしまう。
+    そこで「【4日20時・5日・10日20%OFFクーポン】」のように3日まとめて
+    書いた印を1つだけ、最初から最後まで付けておく。
+    """
+    from app.models.rakuten_item_analysis import RakutenTitleJob
+    row = RakutenTitleJob(manage_number=mn, prefix=prefix, apply_at=apply_at,
+                          revert_at=revert_at, status="waiting")
+    db.add(row)
+    db.commit()
+    db.refresh(row)
+    return row.id
 
 
 def cancel_titles(db, coupon_id: int):
