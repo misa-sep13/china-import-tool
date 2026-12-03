@@ -66,7 +66,8 @@ def issued_for(db, ss_key: str) -> list:
             .order_by(RakutenCoupon.rate.desc()).all())
 
 
-def issue_ss_coupons(db, groups: dict, ss: dict, source: str = "manual") -> dict:
+def issue_ss_coupons(db, groups: dict, ss: dict, source: str = "manual",
+                     title_now: bool = False) -> dict:
     """{率: [商品管理番号]} を、率ごとに1枚ずつ作る。同じSSで作り済みの率は飛ばす。"""
     from app.models.rakuten_item_analysis import RakutenAction, RakutenCoupon
     from app.services import rakuten_coupon as rc
@@ -112,7 +113,7 @@ def issue_ss_coupons(db, groups: dict, ss: dict, source: str = "manual") -> dict
                          "url": res["get_url"]})
             db.add(row)
             db.flush()
-            _queue_titles(db, row, mns)
+            _queue_titles(db, row, mns, title_now=title_now)
         except rc.CouponError as e:
             row.status = "error"
             row.error = str(e)[:1000]
@@ -126,16 +127,24 @@ def title_prefix(rate: int) -> str:
     return f"【SS限定{int(rate)}%OFFクーポン】"
 
 
-def _queue_titles(db, coupon, mns):
-    """クーポンの対象商品の商品名に、期間中だけ頭に付ける予約を入れる。"""
+def _queue_titles(db, coupon, mns, title_now: bool = False):
+    """クーポンの対象商品の商品名に、期間中だけ頭に付ける予約を入れる。
+
+    title_now を立てると、SSを待たずに今から付ける。先に知らせておきたい
+    ときのため。クーポンが使えるのはSSが始まってからなので、早く付けすぎると
+    「印はあるのにクーポンが取れない」時間ができる。
+    """
     from app.models.rakuten_item_analysis import RakutenTitleJob
     if not getattr(get_settings(db), "title_link", True):
         return
+    # 拡張は1時間ごとに動くので、始まる1時間前から付けてよい
+    at = coupon.start_at - timedelta(hours=1)
+    if title_now:
+        at = min(at, _now())
     for mn in mns:
         db.add(RakutenTitleJob(manage_number=mn, coupon_id=coupon.id,
                                prefix=title_prefix(coupon.rate),
-                               # 拡張は1時間ごとに動くので、始まる1時間前から付けてよい
-                               apply_at=coupon.start_at - timedelta(hours=1),
+                               apply_at=at,
                                revert_at=coupon.end_at, status="waiting"))
 
 

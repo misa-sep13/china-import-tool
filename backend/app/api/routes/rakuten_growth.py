@@ -595,6 +595,8 @@ def delete_action(aid: int, db: Session = Depends(get_db)):
 
 class CouponIssueIn(BaseModel):
     groups: dict[int, list[str]]
+    # 商品名の印を今から付ける。既定はSS開始の1時間前から
+    title_now: bool = False
 
 
 class GrowthSettingsIn(BaseModel):
@@ -658,7 +660,8 @@ def issue_coupons(body: CouponIssueIn, db: Session = Depends(get_db)):
     w = _ss_window(date.today())
     ss = {"key": w["key"], "start": w["start"].isoformat(), "end": w["end"].isoformat()}
     try:
-        return issue_ss_coupons(db, body.groups, ss, source="manual")
+        return issue_ss_coupons(db, body.groups, ss, source="manual",
+                                title_now=body.title_now)
     except rc.CouponError as e:
         raise HTTPException(400, str(e))
 
