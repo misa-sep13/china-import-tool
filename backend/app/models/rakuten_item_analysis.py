@@ -102,6 +102,9 @@ class RakutenGrowthSettings(Base):
     title_link = Column(Boolean, default=True)
     # 商品ごとのクーポンの上限 {"y131": 10}（季節品で値引きを抑えたいもの等）
     coupon_caps = Column(Text)
+    # クーポンを付けない卸の取引先 ["マレフィオーレ"]。歯科系は値引きをしない
+    # 方針なので、商品が増えるたびに上限を足さずに、取引先ごと外す
+    coupon_exclude_suppliers = Column(Text)
     rpp_state = Column(Text)                     # JSON：知らせ済み・自動で止めたもの
     last_rpp_check = Column(DateTime)
 

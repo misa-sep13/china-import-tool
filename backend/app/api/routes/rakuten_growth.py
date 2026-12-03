@@ -251,6 +251,48 @@ def diagnosis(period_from: Optional[date] = None, period_to: Optional[date] = No
 
 COUPON_STEPS = (20, 15, 10, 5)
 
+# クーポンを付けない卸の取引先の既定。歯科系（歯磨き粉・歯ブラシ）は
+# 値引きをしない方針。設定 coupon_exclude_suppliers で変えられる
+DEFAULT_COUPON_EXCLUDE_SUPPLIERS = ["マレフィオーレ"]
+
+
+def _excluded_manage_numbers(db, supplier_names) -> dict:
+    """クーポンを付けない商品管理番号 → 取引先名。
+
+    卸の取引先でまとめて外す。商品が増えても、そのつど設定を
+    足さずに済む（歯科系は新商品もクーポンなしのため）。
+    名前は前方一致で見る（「株式会社マレフィオーレ」のような登録ゆれ対策）。
+    """
+    if not supplier_names:
+        return {}
+    from app.models.wholesale import WholesaleSupplier, WholesaleItem
+    from app.models.rakuten_product import RakutenProduct
+
+    want = [str(n).strip() for n in supplier_names if str(n).strip()]
+    hit = {}
+    for sup in db.query(WholesaleSupplier).all():
+        nm = (sup.name or "").strip()
+        if any(w in nm or nm in w for w in want):
+            hit[sup.id] = nm
+    if not hit:
+        return {}
+
+    pid_to_sup = {}
+    for wi in (db.query(WholesaleItem)
+               .filter(WholesaleItem.supplier_id.in_(list(hit.keys())),
+                       WholesaleItem.rakuten_product_id.isnot(None)).all()):
+        pid_to_sup[wi.rakuten_product_id] = hit[wi.supplier_id]
+    if not pid_to_sup:
+        return {}
+
+    out = {}
+    for pr in (db.query(RakutenProduct)
+               .filter(RakutenProduct.id.in_(list(pid_to_sup.keys()))).all()):
+        mn = (pr.rakuten_item_url or "").strip()
+        if mn:
+            out[mn] = pid_to_sup[pr.id]
+    return out
+
 
 def _ss_window(today: date):
     """今回のSS（開催中ならそれ、まだなら次）と前回SSの日付。"""
@@ -313,7 +355,12 @@ def ss_plan(min_margin: float = 15.0, db: Session = Depends(get_db)):
     prev_units = _prev_ss_units(db, w)
     import json as _json
     from app.services.rakuten_growth_auto import get_settings
-    caps = _json.loads(get_settings(db).coupon_caps or "{}")
+    g_st = get_settings(db)
+    caps = _json.loads(g_st.coupon_caps or "{}")
+    # 歯科系などクーポンを付けない取引先の商品を外す
+    excl_names = _json.loads(g_st.coupon_exclude_suppliers
+                             or _json.dumps(DEFAULT_COUPON_EXCLUDE_SUPPLIERS))
+    excluded = _excluded_manage_numbers(db, excl_names)
 
     # 最新の商品分析（あれば）の診断を借りる
     diag = {}
@@ -389,6 +436,11 @@ def ss_plan(min_margin: float = 15.0, db: Session = Depends(get_db)):
         if not price:
             reason.append("売価か原価がマスタに無いので、利益が計算できない")
 
+        # 取引先ごとの除外。利益が残っていてもクーポンは付けない
+        if mn in excluded:
+            coupon = 0
+            reason.append(f"{excluded[mn]}の商品はクーポンを付けない")
+
         cap = caps.get(mn)
         if cap is not None and coupon > int(cap):
             coupon = int(cap)
@@ -402,6 +454,7 @@ def ss_plan(min_margin: float = 15.0, db: Session = Depends(get_db)):
             "margin_after": (round(_profit_rate(price, cost, ship, comm, coupon) * 100, 1)
                              if coupon else None),
             "coupon": coupon, "ads": ads, "reason": reason,
+            "excluded_by": excluded.get(mn),
             "kind": dx.get("kind"), "access": dx.get("access"), "cvr": dx.get("cvr"),
         })
 
@@ -412,6 +465,7 @@ def ss_plan(min_margin: float = 15.0, db: Session = Depends(get_db)):
                "prev_key": w["prev_key"]},
         "commission": comm, "min_margin": min_margin, "coupon_fee": COUPON_FEE,
         "coupon_min_price": COUPON_MIN_PRICE,
+        "coupon_exclude_suppliers": excl_names,
         "has_analysis": bool(ps),
         "items": out,
     }
@@ -535,6 +589,7 @@ class GrowthSettingsIn(BaseModel):
     rpp_mode: Optional[str] = None
     title_link: Optional[bool] = None
     coupon_caps: Optional[dict] = None
+    coupon_exclude_suppliers: Optional[list] = None
 
 
 def _coupon_out(c):
@@ -555,6 +610,9 @@ def _settings_out(st):
             "rpp_mode": st.rpp_mode or "auto",
             "title_link": st.title_link is not False,
             "coupon_caps": _json.loads(st.coupon_caps or "{}"),
+            "coupon_exclude_suppliers": _json.loads(
+                st.coupon_exclude_suppliers
+                or _json.dumps(DEFAULT_COUPON_EXCLUDE_SUPPLIERS)),
             "rpp_auto_excluded": state.get("auto_excluded") or [],
             "last_rpp_check": st.last_rpp_check.isoformat() if st.last_rpp_check else None}
 
@@ -607,6 +665,9 @@ def update_settings(body: GrowthSettingsIn, db: Session = Depends(get_db)):
     for k, v in body.model_dump(exclude_none=True).items():
         if k == "rpp_mode" and v not in ("auto", "notify", "off"):
             raise HTTPException(400, "rpp_mode は auto / notify / off")
+        if k == "coupon_exclude_suppliers":
+            setattr(st, k, _json.dumps(v, ensure_ascii=False))
+            continue
         if k == "coupon_caps":
             import json as _json
             v = _json.dumps({str(a): int(b) for a, b in v.items()}, ensure_ascii=False)
