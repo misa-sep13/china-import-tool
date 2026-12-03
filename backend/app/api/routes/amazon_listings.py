@@ -3664,3 +3664,18 @@ def to_master(listing_id: int, body: ToMasterIn, db: Session = Depends(get_db)):
     db.commit()
     return {"created": created, "updated": updated,
             "components": len(comps), "parts": parts}
+
+
+@router.get("/health")
+def listings_health_check():
+    """Amazonの全出品の状態と問題（検索対象外・出品停止など）。"""
+    from app.services.amazon_api import listings_health
+    try:
+        items = listings_health()
+    except Exception as e:
+        raise HTTPException(502, f"Amazonから読めませんでした：{str(e)[:200]}")
+    bad = [x for x in items
+           if any(i["severity"] == "ERROR" for i in x["issues"])
+           or "DISCOVERABLE" not in x["status"]]
+    return {"count": len(items), "problems": len(bad), "items": items}
+

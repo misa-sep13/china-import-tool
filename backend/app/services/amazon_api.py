@@ -3165,3 +3165,47 @@ def ai_product_type_candidates(title: str, extra: list) -> dict:
     out = {"picks": picks, "labels": labels}
     _PT_AI_CACHE[ck] = out
     return out
+
+
+def listings_health() -> list:
+    """出品中の全SKUの状態と、Amazonが見つけた問題を返す。
+
+    検索対象外（メイン画像の文字など）や出品停止は、セラーセントラルを
+    開かないと気づけない。検索対象外の商品は広告も出せない。
+    戻り: [{sku, asin, name, status:[BUYABLE,DISCOVERABLE], issues:[{severity, message, code, categories}]}]
+    """
+    import time as _time
+    out = []
+    token_page = None
+    for _ in range(50):
+        params = {
+            "marketplaceIds": _RESEARCH_MP,
+            "includedData": "summaries,issues",
+            "issueLocale": "ja_JP",
+            "pageSize": 20,
+        }
+        if token_page:
+            params["pageToken"] = token_page
+        url = (f"https://sellingpartnerapi-fe.amazon.com/listings/2021-08-01/items/"
+               f"{_seller_id()}?{urllib.parse.urlencode(params)}")
+        req = urllib.request.Request(url, headers={"x-amz-access-token": _get_access_token()})
+        with urllib.request.urlopen(req, timeout=60) as res:
+            d = json.loads(res.read())
+        for it in d.get("items") or []:
+            sm = (it.get("summaries") or [{}])[0]
+            out.append({
+                "sku": it.get("sku"),
+                "asin": sm.get("asin"),
+                "name": (sm.get("itemName") or "")[:40],
+                "status": sm.get("status") or [],
+                "issues": [{"severity": x.get("severity"), "code": x.get("code"),
+                            "message": (x.get("message") or "")[:300],
+                            "categories": x.get("categories") or []}
+                           for x in it.get("issues") or []],
+            })
+        token_page = (d.get("pagination") or {}).get("nextToken")
+        if not token_page:
+            break
+        _time.sleep(0.6)
+    return out
+
