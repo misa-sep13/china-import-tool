@@ -291,11 +291,11 @@ def compare(p: PreviewIn, db: Session = Depends(get_db)):
 
 @router.get("/debug/report")
 def debug_report(kind: str = Query("orders", pattern="^(orders|ledger)$"),
-                 start: str = Query(...), end: str = Query(...)):
-    """レポートが空で戻るときの中身を見る。"""
+                 start: str = Query(...), end: str = Query(...), sku: str = ""):
+    """レポートが空で戻るときの中身を見る。sku を渡すとその商品の行も返す。"""
     try:
         return amazon_reports.probe(kind, date.fromisoformat(start),
-                                    date.fromisoformat(end))
+                                    date.fromisoformat(end), sku)
     except amazon_reports.ReportError as e:
         raise HTTPException(status_code=502, detail=str(e))
 

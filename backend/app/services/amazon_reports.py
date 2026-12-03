@@ -154,7 +154,7 @@ def _num(s) -> float:
         return 0.0
 
 
-def probe(kind: str, start: date, end: date) -> dict:
+def probe(kind: str, start: date, end: date, sku: str = "") -> dict:
     """レポートが空で戻るとき、何が起きているかを見る。
 
     「0行」だけでは、データが無いのか、権限が無いのか、
@@ -187,6 +187,11 @@ def probe(kind: str, start: date, end: date) -> dict:
         out["head"] = text[:600]
         out["row_count"] = len(rows)
         out["columns"] = list(rows[0].keys()) if rows else []
+        if sku:
+            # 1商品の行だけ。住所・注文番号は返さない
+            out["rows"] = [{k: v for k, v in r.items()
+                            if not k.startswith("ship-") and "order-id" not in k}
+                           for r in rows if r.get("sku") == sku][:50]
     return out
 
 
