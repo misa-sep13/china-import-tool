@@ -1355,7 +1355,7 @@ export default function RakutenOrderPage() {
             <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: 13 }}>
               <thead>
                 <tr style={{ background: '#f0f2f8', borderBottom: '2px solid #e2e8f0' }}>
-                  {['商品名 / SKU', '実在庫', '発注済1', '発注済2', '全在庫', '7日', '30日', '在庫日数', '成長率', '提案発注数'].map(h => (
+                  {['商品名 / SKU', '実在庫', '発注済1', '発注済2', '全在庫', '7日', '30日', '在庫日数', '成長率', '提案発注数', '内訳'].map(h => (
                     <th key={h} style={{ padding: '10px 12px', textAlign: 'center', whiteSpace: 'nowrap' }}>{h}</th>
                   ))}
                   <th style={{ padding: '10px 12px', textAlign: 'center', whiteSpace: 'nowrap' }}>
@@ -1380,7 +1380,7 @@ export default function RakutenOrderPage() {
               </thead>
               <tbody>
                 {displayItems.length === 0 && (
-                  <tr><td colSpan={11} style={{ textAlign: 'center', padding: 32, color: '#999' }}>
+                  <tr><td colSpan={12} style={{ textAlign: 'center', padding: 32, color: '#999' }}>
                     {onlyRecommended ? '発注が必要な商品はありません' : '商品がありません'}
                   </td></tr>
                 )}
@@ -1392,7 +1392,7 @@ export default function RakutenOrderPage() {
                   const comps = item.set_components || []
                   return (
                     <tr key={item.sku} style={{ borderBottom: '1px solid #f0f2f8', background: rowBg }}>
-                      <td style={{ padding: '10px 12px', minWidth: 160 }}>
+                      <td style={{ padding: '10px 12px', minWidth: 140, maxWidth: 260 }}>
                         <div style={{ fontWeight: 400, color: '#1a1a2e' }}>{item.name || '—'}</div>
                         <div style={{ color: '#999', fontSize: 11 }}>{item.sku}</div>
                         {item.buy_url && (
@@ -1458,6 +1458,25 @@ export default function RakutenOrderPage() {
                             {item.order_lot_group ? `（${item.order_lot_group} で合算）` : ''}
                           </div>
                         )}
+                      </td>
+                      {/* 何でいくつ増えているか。帯には合計しか出ていないので、
+                          1商品ごとの内訳をここに出す。固定ロットの商品は
+                          計算どおりの数にならないので出さない */}
+                      <td style={{ padding: '10px 12px', textAlign: 'center', fontSize: 11,
+                        color: '#64748b', whiteSpace: 'nowrap', lineHeight: 1.5 }}>
+                        {(item.order_lot > 0 || (!(item.add_ss > 0) && !(item.add_cny > 0)))
+                          ? '—'
+                          : (<>
+                              <div>通常 {item.qty_normal}</div>
+                              {item.add_ss > 0 && (
+                                <div style={{ color: '#be185d', fontWeight: 600 }}>SS +{item.add_ss}</div>
+                              )}
+                              {item.add_cny > 0 && (
+                                <div style={{ color: '#c2410c', fontWeight: 600 }}>
+                                  {holiday?.next_name || '長期休暇'} +{item.add_cny}
+                                </div>
+                              )}
+                            </>)}
                       </td>
                       <td style={{ padding: '10px 12px', textAlign: 'center', whiteSpace: 'nowrap' }}>
                         <div style={{ display: 'flex', gap: 4, alignItems: 'center', justifyContent: 'center' }}>

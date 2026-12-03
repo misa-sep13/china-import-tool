@@ -1628,6 +1628,28 @@ def _calc_settings_for(p, base: RakutenCalcSettings, holiday) -> RakutenCalcSett
     return replace(base, lead_days=int(override) + holiday.extra_days)
 
 
+def _order_extras(kw: dict, s_item: RakutenCalcSettings, holiday) -> dict:
+    """提案発注数のうち、何がいくつ増やしているかを出す。
+
+    画面の帯には「合計で何個増やしている」としか出ておらず、1商品ごとに
+    いくつ増えているかが分からなかった。式をもう一度書くとズレるので、
+    条件だけ外して同じ計算をやり直し、その差を見る。
+      通常 … セールの上乗せも休暇の延長もしない数
+      休暇 … 納期を伸ばしたぶんで増えた数
+      SS   … 前回スーパーセールの実績を足して増えた数
+    3つを足すと提案発注数になる。
+    """
+    plain_s = replace(s_item,
+                      lead_days=max(1, s_item.lead_days - (holiday.extra_days or 0)))
+    no_ss = {**kw, "super_sale_qty": 0}
+    normal = calc_rakuten_order(**no_ss, s=plain_s).order_qty
+    with_cny = calc_rakuten_order(**no_ss, s=s_item).order_qty
+    full = calc_rakuten_order(**kw, s=s_item).order_qty
+    return {"qty_normal": normal,
+            "add_cny": max(0, with_cny - normal),
+            "add_ss": max(0, full - with_cny)}
+
+
 def _apply_order_lots(items: list, sku_to_product: dict) -> None:
     """固定ロットの商品を、ロットの数ちょうどに直す（items を書き換える）。
 
@@ -1803,7 +1825,7 @@ def get_recommendations(db: Session = Depends(get_db)):
         sales_recent = agg.get("recent", 0)
         sales_prev   = agg.get("prev",   0)
         da = sku_daily_avgs.get(p.sku, {})
-        calc = calc_rakuten_order(
+        kw = dict(
             stock=p.stock or 0,
             inbound=0,
             ordered=ordered,
@@ -1815,9 +1837,11 @@ def get_recommendations(db: Session = Depends(get_db)):
             daily_avg_7=da.get("avg_7", 0),
             daily_avg_30=da.get("avg_30", 0),
             daily_avg_prev_30=da.get("avg_prev_30", 0),
-            # 納期をこの商品だけ変えている場合はそちらで計算する
-            s=_calc_settings_for(p, s, holiday),
         )
+        # 納期をこの商品だけ変えている場合はそちらで計算する
+        s_item = _calc_settings_for(p, s, holiday)
+        calc = calc_rakuten_order(**kw, s=s_item)
+        extras = _order_extras(kw, s_item, holiday)
         try:
             sc_parsed = json.loads(p.set_components) if p.set_components else []
         except Exception:
@@ -1851,6 +1875,10 @@ def get_recommendations(db: Session = Depends(get_db)):
             "safety_stock":    calc.safety_stock,
             "order_qty":       calc.order_qty,
             "needs_order":     calc.needs_order,
+            # 提案発注数の内訳。何でいくつ増えているかを行ごとに出す
+            "qty_normal":      extras["qty_normal"],
+            "add_cny":         extras["add_cny"],
+            "add_ss":          extras["add_ss"],
             "sales_30_recent": sales_recent,
             "sales_30_prev":   sales_prev,
             # 固定ロットの商品だけ、下で数と印が入る
@@ -1942,7 +1970,7 @@ def get_all_products_order(db: Session = Depends(get_db)):
         sales_recent = agg.get("recent", 0) or (p.sales_30_recent or 0)
         sales_prev   = agg.get("prev",   0) or (p.sales_30_prev   or 0)
         da = sku_daily_avgs.get(p.sku, {})
-        calc = calc_rakuten_order(
+        kw = dict(
             stock=p.stock or 0,
             inbound=0,
             ordered=ordered,
@@ -1954,9 +1982,14 @@ def get_all_products_order(db: Session = Depends(get_db)):
             daily_avg_7=da.get("avg_7", 0),
             daily_avg_30=da.get("avg_30", 0),
             daily_avg_prev_30=da.get("avg_prev_30", 0),
-            # 納期をこの商品だけ変えている場合はそちらで計算する
-            s=_calc_settings_for(p, s, holiday),
         )
+        # 納期をこの商品だけ変えている場合はそちらで計算する
+        s_item = _calc_settings_for(p, s, holiday)
+        calc = calc_rakuten_order(**kw, s=s_item)
+        # 終売は発注数を出さないので、内訳も出さない
+        extras = ({"qty_normal": 0, "add_cny": 0, "add_ss": 0}
+                  if getattr(p, "discontinued", False)
+                  else _order_extras(kw, s_item, holiday))
         sc_parsed = []
         if p.set_components:
             try:
@@ -1987,6 +2020,10 @@ def get_all_products_order(db: Session = Depends(get_db)):
             "order_qty":       0 if getattr(p, "discontinued", False) else calc.order_qty,
             "needs_order":     False if getattr(p, "discontinued", False) else calc.needs_order,
             "discontinued":    bool(getattr(p, "discontinued", False)),
+            # 提案発注数の内訳。何でいくつ増えているかを行ごとに出す
+            "qty_normal":      extras["qty_normal"],
+            "add_cny":         extras["add_cny"],
+            "add_ss":          extras["add_ss"],
             "sales_30_recent": sales_recent,
             "sales_30_prev":   sales_prev,
             "order_lot":       None,
