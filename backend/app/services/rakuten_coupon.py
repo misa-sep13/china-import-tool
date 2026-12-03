@@ -84,7 +84,9 @@ def build_issue_xml(name: str, caption: str, start: datetime, end: datetime,
         f"<couponStartDate>{_dt(start)}</couponStartDate>"
         f"<couponEndDate>{_dt(end)}</couponEndDate>"
         f"<issueCount>{ISSUE_COUNT}</issueCount>"
-        "<itemType>3</itemType>"            # 複数商品
+        # 1商品だけのときは「単一商品」。複数商品のまま出すと
+        # 「商品数上限エラー（items.max_out_count）」で弾かれる
+        f"<itemType>{1 if len(items) == 1 else 3}</itemType>"
         "<discountType>2</discountType>"    # 定率値引き
         f"<discountFactor>{int(rate)}</discountFactor>"
         "<memberAvailMaxCount>1</memberAvailMaxCount>"   # 1人1回
