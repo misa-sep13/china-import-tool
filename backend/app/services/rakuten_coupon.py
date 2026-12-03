@@ -27,7 +27,7 @@ class CouponError(Exception):
 def _headers(secret: str, key: str) -> dict:
     tok = base64.b64encode(f"{secret}:{key}".encode()).decode()
     return {"Authorization": f"ESA {tok}",
-            "Content-Type": "text/xml; charset=utf-8"}
+            "Content-Type": "application/xml; charset=utf-8"}
 
 
 def _dt(d: datetime) -> str:
@@ -58,8 +58,19 @@ def _errors(text: str) -> list:
     return [e for e in out if not re.match(r"^N\d+", e)]
 
 
+# 1枚で出せる枚数。1人1回なので、これが実質の上限人数になる。
+# 前回SSの販売数は全商品で1000個ほどなので、10000枚あれば足りる
+ISSUE_COUNT = 10000
+
+
 def build_issue_xml(name: str, caption: str, start: datetime, end: datetime,
                     rate: int, items: list) -> str:
+    """クーポンAPIに送るXML。
+
+    タグの並びは仕様で決まっていて、入れ替えると中身が正しくても
+    「Request data is wrong format」で弾かれる。条件を使わない項目
+    （購入履歴・性別・誕生月）も省略できないので、「指定なし」を入れる。
+    """
     its = "".join(f"<item><itemUrl>{escape(str(i))}</itemUrl></item>" for i in items)
     return (
         '<?xml version="1.0" encoding="UTF-8"?>'
@@ -68,11 +79,15 @@ def build_issue_xml(name: str, caption: str, start: datetime, end: datetime,
         f"<couponCaption>{escape(caption)}</couponCaption>"
         f"<couponStartDate>{_dt(start)}</couponStartDate>"
         f"<couponEndDate>{_dt(end)}</couponEndDate>"
+        f"<issueCount>{ISSUE_COUNT}</issueCount>"
         "<itemType>3</itemType>"            # 複数商品
         "<discountType>2</discountType>"    # 定率値引き
         f"<discountFactor>{int(rate)}</discountFactor>"
         "<memberAvailMaxCount>1</memberAvailMaxCount>"   # 1人1回
+        "<purchaseHistoryCond><type>0</type></purchaseHistoryCond>"  # 購入履歴の条件なし
         "<multiRankCond><rankCond>0</rankCond></multiRankCond>"  # 会員ランク条件なし
+        "<genderCond></genderCond>"         # 性別の指定なし
+        "<birthmonthCond>0</birthmonthCond>"  # 誕生月の指定なし
         "<combineFlag>0</combineFlag>"
         "<displayFlag>1</displayFlag>"      # 商品ページに出す
         f"<items>{its}</items>"
