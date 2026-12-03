@@ -140,14 +140,21 @@ chrome.alarms.onAlarm.addListener(async (alarm) => {
 
   await runOn("https://ad.rms.rakuten.co.jp/*", RPP_URL, mine);
 
-  // 商品名の付け外しがあるときだけ、商品の画面も開く
+  // 商品名の付け外しか、期間限定の値下げがあるときだけ、商品の画面も開く
   try {
-    const res = await fetch(`${cfg.backend || DEFAULT_BACKEND_BG}/api/rakuten/growth/title-queue`,
-      { headers: { Authorization: `Bearer ${cfg.token}` } });
-    const q = res.ok ? await res.json() : null;
-    if (q && q.shop_id && (q.items || []).length) {
+    const base = cfg.backend || DEFAULT_BACKEND_BG;
+    const hd = { headers: { Authorization: `Bearer ${cfg.token}` } };
+    let shop = null, todo = 0;
+    for (const path of ["title-queue", "sale-queue"]) {
+      const res = await fetch(`${base}/api/rakuten/growth/${path}`, hd);
+      const q = res.ok ? await res.json() : null;
+      if (!q) continue;
+      shop = shop || q.shop_id;
+      todo += (q.items || []).length;
+    }
+    if (shop && todo) {
       await runOn("https://item.rms.rakuten.co.jp/rms-sku/*",
-        `https://item.rms.rakuten.co.jp/rms-sku/shops/${q.shop_id}/items`, mine);
+        `https://item.rms.rakuten.co.jp/rms-sku/shops/${shop}/items`, mine);
     }
   } catch (e) { /* ツールに届かなければ次の回にやる */ }
 });

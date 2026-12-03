@@ -783,32 +783,17 @@ def cancel_sale(sid: int, db: Session = Depends(get_db)):
     return {"ok": True, "status": row.status}
 
 
-@router.get("/sales/preview")
-def preview_sale(mn: str, only_price: int = None, db: Session = Depends(get_db)):
-    """書き換えずに、いまの売価と商品名を見るだけ。
-
-    予約を入れる前に「どのSKUが下がるか」を確かめるため。
-    値下げは本番の商品に効くので、空振りや巻き込みに先に気づきたい。
-    """
-    from app.services.rakuten_sale import _keys, fetch_item, _variants, SaleError
-    keys = _keys(db)
-    if not keys:
-        raise HTTPException(400, "RMSの鍵が設定されていません")
-    try:
-        item = fetch_item(keys[0], keys[1], mn)
-    except SaleError as e:
-        raise HTTPException(400, str(e))
-    prices = _variants(item)
-    hit = [k for k, p in prices.items() if only_price is None or p == int(only_price)]
-    return {"manage_number": mn, "title": item.get("title") or "",
-            "prices": prices, "targets": hit}
+@router.get("/sale-queue")
+def get_sale_queue(db: Session = Depends(get_db)):
+    """拡張機能が取りにくる、値下げの当て・戻しの一覧。"""
+    from app.services.rakuten_sale import sale_queue
+    return {"shop_id": _shop_id(db), "items": sale_queue(db)}
 
 
-@router.post("/sales/run")
-def run_sales(db: Session = Depends(get_db)):
-    """待たずに今すぐ見る（確かめ用）。"""
-    from app.services.rakuten_sale import run_due
-    return run_due(db)
+@router.post("/sale-done")
+def post_sale_done(payload: dict, db: Session = Depends(get_db)):
+    from app.services.rakuten_sale import sale_done
+    return sale_done(db, payload.get("results") or [])
 
 
 @router.get("/title-queue")
