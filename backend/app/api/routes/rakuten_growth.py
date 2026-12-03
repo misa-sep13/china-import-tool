@@ -256,8 +256,18 @@ COUPON_STEPS = (20, 15, 10, 5)
 DEFAULT_COUPON_EXCLUDE_SUPPLIERS = ["マレフィオーレ"]
 
 
+def _mn_base(mn: str) -> str:
+    """商品管理番号の家族名。s01-3・s01-5 → s01。
+
+    卸マスタは「Ci700 S」のように1つの型番だけを持つので、同じ商品の
+    別の管理番号（s14-10・s14-20）までは結び付いていない。家族でまとめて
+    見ないと、片方だけクーポンが付いてしまう。
+    """
+    return str(mn or "").split("-")[0]
+
+
 def _excluded_manage_numbers(db, supplier_names) -> dict:
-    """クーポンを付けない商品管理番号 → 取引先名。
+    """クーポンを付けない商品管理番号の家族 → 取引先名。
 
     卸の取引先でまとめて外す。商品が増えても、そのつど設定を
     足さずに済む（歯科系は新商品もクーポンなしのため）。
@@ -288,9 +298,10 @@ def _excluded_manage_numbers(db, supplier_names) -> dict:
     out = {}
     for pr in (db.query(RakutenProduct)
                .filter(RakutenProduct.id.in_(list(pid_to_sup.keys()))).all()):
-        mn = (pr.rakuten_item_url or "").strip()
-        if mn:
-            out[mn] = pid_to_sup[pr.id]
+        # 管理番号が空の商品もあるので、無ければSKUで代用する
+        base = _mn_base((pr.rakuten_item_url or "").strip() or (pr.sku or "").strip())
+        if base:
+            out[base] = pid_to_sup[pr.id]
     return out
 
 
@@ -437,9 +448,10 @@ def ss_plan(min_margin: float = 15.0, db: Session = Depends(get_db)):
             reason.append("売価か原価がマスタに無いので、利益が計算できない")
 
         # 取引先ごとの除外。利益が残っていてもクーポンは付けない
-        if mn in excluded:
+        excl_by = excluded.get(_mn_base(mn))
+        if excl_by:
             coupon = 0
-            reason.append(f"{excluded[mn]}の商品はクーポンを付けない")
+            reason.append(f"{excl_by}の商品はクーポンを付けない")
 
         cap = caps.get(mn)
         if cap is not None and coupon > int(cap):
@@ -454,7 +466,7 @@ def ss_plan(min_margin: float = 15.0, db: Session = Depends(get_db)):
             "margin_after": (round(_profit_rate(price, cost, ship, comm, coupon) * 100, 1)
                              if coupon else None),
             "coupon": coupon, "ads": ads, "reason": reason,
-            "excluded_by": excluded.get(mn),
+            "excluded_by": excl_by,
             "kind": dx.get("kind"), "access": dx.get("access"), "cvr": dx.get("cvr"),
         })
 
