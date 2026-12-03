@@ -157,11 +157,18 @@ def existing_ads(rt: str, pid: str, sku: str, asin: str) -> list:
             if (sku and a.get("sku") == sku) or (asin and a.get("asin") == asin)]
 
 
-def plan_auto_campaign(sku: str, asin: str, budget: int, bid: int) -> dict:
-    """送る中身。送らない試し（ドライラン）でもこのまま見せる。"""
+def plan_auto_campaign(sku: str, asin: str, budget: int, bid: int,
+                       skus: list = None, label: str = None) -> dict:
+    """送る中身。送らない試し（ドライラン）でもこのまま見せる。
+
+    skus を渡すと、色・サイズ違いを1つのキャンペーン（1つの広告グループ）にまとめる。
+    別々に作ると同じ商品どうしで入札がぶつかり、予算も本数ぶん膨らむため。
+    """
+    skus = skus or [sku]
+    label = label or sku
     return {
         "campaign": {
-            "name": f"A_オート_{sku}",
+            "name": f"A_オート_{label}",
             "targetingType": "AUTO",
             "state": "PAUSED",            # まず止めた状態で作る
             "startDate": date.today().isoformat(),
@@ -170,8 +177,8 @@ def plan_auto_campaign(sku: str, asin: str, budget: int, bid: int) -> dict:
             "dynamicBidding": {"strategy": "LEGACY_FOR_SALES",
                                "placementBidding": []},
         },
-        "ad_group": {"name": f"A_{sku}", "state": "ENABLED", "defaultBid": bid},
-        "product_ad": {"sku": sku, "state": "ENABLED"},
+        "ad_group": {"name": f"A_{label}", "state": "ENABLED", "defaultBid": bid},
+        "product_ads": [{"sku": s, "state": "ENABLED"} for s in skus],
         "asin": asin,
     }
 
@@ -202,11 +209,17 @@ def create_auto_campaign(rt: str, pid: str, plan: dict) -> dict:
                     {"adGroups": [dict(plan["ad_group"], campaignId=campaign_id)]},
                     pid, M_ADGROUP)
         ad_group_id = _first_success(res, "adGroups", "adGroupId")
+        ads = plan.get("product_ads") or [plan["product_ad"]]
         res = _call(rt, "POST", "/sp/productAds",
-                    {"productAds": [dict(plan["product_ad"], campaignId=campaign_id,
-                                         adGroupId=ad_group_id)]},
+                    {"productAds": [dict(a, campaignId=campaign_id,
+                                         adGroupId=ad_group_id) for a in ads]},
                     pid, M_PRODUCTAD)
         _first_success(res, "productAds", "adId")
+        ok = (res.get("productAds") or {}).get("success") or []
+        if len(ok) != len(ads):
+            raise AdsError(f"商品広告が{len(ads)}件中{len(ok)}件しか作れません: "
+                           + json.dumps((res.get("productAds") or {}).get("error"),
+                                        ensure_ascii=False)[:400])
 
         # 読み直して、予算・入札戦略が思ったとおりか確かめてから配信する
         got = _call(rt, "POST", "/sp/campaigns/list",

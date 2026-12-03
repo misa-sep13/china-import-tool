@@ -1,8 +1,8 @@
 {
   "manifest_version": 3,
-  "name": "楽天RMS広告レポート取り込み",
-  "version": "1.3",
-  "description": "楽天RMSの広告（RPP）の実績を、画面を触らずに輸入管理ツールへ取り込む",
+  "name": "輸入管理ツール連携（楽天RMS・Amazon）",
+  "version": "1.4",
+  "description": "楽天RMSの広告実績の取り込み・RPPの止め/再開・商品名の付け外しと、AmazonのVineレビュー数の取り込みを、画面を触らずに輸入管理ツールとやり取りする",
   "permissions": [
     "storage",
     "alarms"

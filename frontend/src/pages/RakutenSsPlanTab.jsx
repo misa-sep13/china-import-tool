@@ -198,7 +198,7 @@ export default function RakutenSsPlanTab({ onRecorded }) {
           <div style={{ fontSize: 12, color: '#64748b', marginTop: 4, lineHeight: 1.7 }}>
             ・自動のクーポンは、そのSSでまだ1枚も作っていないときだけ作ります。手で先に作れば、自動では作りません。<br />
             ・商品名は、SSが始まる1時間前から付けます。長すぎるときは、商品名の後ろの言葉を削って楽天の上限（全角127文字）に収めます。戻すときは元の商品名にそのまま戻します（途中で手で直した商品は、頭の印だけ外します）。<br />
-            ・広告を止める・再開する、商品名を付け外しするのは、Chromeの拡張機能「楽天RMS広告レポート取り込み」が楽天の画面を1時間ごとに裏で開いて行います。Chromeを開いて楽天RMSにログインしたままにしてください。<br />
+            ・広告を止める・再開する、商品名を付け外しするのは、Chromeの拡張機能「輸入管理ツール連携（楽天RMS・Amazon）」が楽天の画面を1時間ごとに裏で開いて行います。Chromeを開いて楽天RMSにログインしたままにしてください。<br />
             {cp.settings.rpp_auto_excluded.length > 0 && <>・在庫0で自動で止めている商品：{cp.settings.rpp_auto_excluded.join(', ')}<br /></>}
             {cp.settings.last_rpp_check && <>・最後に見張った時刻：{cp.settings.last_rpp_check.slice(5, 16).replace('T', ' ')}</>}
           </div>

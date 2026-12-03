@@ -124,50 +124,86 @@ def check_reviews(db) -> list:
     return found
 
 
-def plan_for(conn: AdsConnection, row: AdsLaunch) -> dict:
+DONE = ("launched", "existing", "skipped")
+
+
+def group_of(db, row: AdsLaunch) -> list:
+    """同じ商品の色・サイズ違い（同じVine登録）で、まだ広告の無いものを並べる。"""
+    if not row.vine_enrollment:
+        return [row]
+    rows = (db.query(AdsLaunch)
+            .filter(AdsLaunch.vine_enrollment == row.vine_enrollment).all())
+    rows = [r for r in rows if r.status not in DONE] or [row]
+    return sorted(rows, key=lambda r: r.sku or "")
+
+
+def _label(rows: list) -> str:
+    """キャンペーン名に使う呼び名。a019_230235 と a019_240245 なら a019。"""
+    import os.path
+    skus = [r.sku or "" for r in rows]
+    if len(skus) == 1:
+        return skus[0]
+    head = os.path.commonprefix(skus).rstrip("_")
+    return head or skus[0]
+
+
+def plan_for(conn: AdsConnection, row: AdsLaunch, group: list = None) -> dict:
     from app.services.amazon_ads import plan_auto_campaign
+    group = group or [row]
     return plan_auto_campaign(row.sku, row.asin,
                               int(conn.daily_budget or 200),
-                              int(conn.default_bid or 16))
+                              int(conn.default_bid or 16),
+                              skus=[r.sku for r in group], label=_label(group))
 
 
 def launch(db, row: AdsLaunch, dry_run: bool = True) -> dict:
-    """1商品ぶんの広告を作る。dry_run なら送らずに中身だけ返す。"""
+    """1商品ぶん（色・サイズ違いはまとめて）の広告を作る。dry_run なら送らずに中身だけ返す。"""
     from app.services import amazon_ads
     conn = get_conn(db)
-    plan = plan_for(conn, row)
+    group = group_of(db, row)
     if dry_run:
-        return {"dry_run": True, "plan": plan}
+        return {"dry_run": True, "plan": plan_for(conn, row, group),
+                "skus": [r.sku for r in group]}
     if not (conn.refresh_token and conn.profile_id and amazon_ads.has_client()):
         raise amazon_ads.AdsError("広告APIがまだつながっていません")
     if row.status in ("launched", "existing"):
         raise amazon_ads.AdsError("この商品はもう広告があります")
 
-    ex = amazon_ads.existing_ads(conn.refresh_token, conn.profile_id,
-                                 row.sku, row.asin)
-    if ex:
-        row.status = "existing"
-        row.campaign_id = str(ex[0].get("campaignId") or "")
-        row.note = "広告がもうあるので作りませんでした"
-        db.commit()
-        return {"existing": True, "campaign_id": row.campaign_id}
+    # 手で作った広告がもうあるSKUは外す
+    left = []
+    for r in group:
+        ex = amazon_ads.existing_ads(conn.refresh_token, conn.profile_id,
+                                     r.sku, r.asin)
+        if ex:
+            r.status = "existing"
+            r.campaign_id = str(ex[0].get("campaignId") or "")
+            r.note = "広告がもうあるので作りませんでした"
+        else:
+            left.append(r)
+    db.commit()
+    if not left:
+        return {"existing": True, "campaign_id": group[0].campaign_id}
 
+    plan = plan_for(conn, left[0], left)
     try:
         got = amazon_ads.create_auto_campaign(conn.refresh_token,
                                               conn.profile_id, plan)
     except Exception as e:
-        row.status = "error"
-        row.note = str(e)[:500]
+        for r in left:
+            r.status = "error"
+            r.note = str(e)[:500]
         db.commit()
         raise
-    row.status = "launched"
-    row.campaign_id = got["campaign_id"]
-    row.ad_group_id = got["ad_group_id"]
-    row.launched_at = _now()
-    row.note = (f"オート・1日{plan['campaign']['budget']['budget']}円・"
-                f"入札{plan['ad_group']['defaultBid']}円・ダウンのみ")
+    for r in left:
+        r.status = "launched"
+        r.campaign_id = got["campaign_id"]
+        r.ad_group_id = got["ad_group_id"]
+        r.launched_at = _now()
+        r.note = (f"オート・1日{plan['campaign']['budget']['budget']}円・"
+                  f"入札{plan['ad_group']['defaultBid']}円・ダウンのみ"
+                  + (f"（{len(left)}SKUまとめて）" if len(left) > 1 else ""))
     db.commit()
-    return {"launched": True, **got, "plan": plan}
+    return {"launched": True, **got, "plan": plan, "skus": [r.sku for r in left]}
 
 
 def _already_has_ads(conn, row) -> bool:
@@ -195,6 +231,24 @@ def _line(text: str):
         logger.warning(f"[ads-auto] LINEに送れません: {e}")
 
 
+def _lines(db, rows: list) -> str:
+    """LINEに並べる行。色・サイズ違いは1行にまとめる（広告も1本にまとめるので）。"""
+    seen, out = set(), []
+    for r in rows:
+        key = r.vine_enrollment or r.sku
+        if key in seen:
+            continue
+        seen.add(key)
+        g = ([x for x in db.query(AdsLaunch)
+              .filter(AdsLaunch.vine_enrollment == r.vine_enrollment).all()
+              if x.status != "skipped"]
+             if r.vine_enrollment else [r])
+        n = r.vine_reviews if r.vine_reviews is not None else r.rating
+        more = f"（{len(g)}SKU）" if len(g) > 1 else ""
+        out.append(f"・{_label(g)}{more} {(r.name or '')[:20]}（レビュー{n}件）")
+    return "\n".join(out)
+
+
 def daily_tick(db, force: bool = False) -> dict:
     """1日1回。前回から20時間たっていなければ何もしない。"""
     conn = get_conn(db)
@@ -214,6 +268,8 @@ def daily_tick(db, force: bool = False) -> dict:
 
     launched, proposed, errors = [], [], []
     for row in db.query(AdsLaunch).filter(AdsLaunch.status == "ready").all():
+        if row.status != "ready":
+            continue   # 同じ商品の色違いと一緒に、もう作った
         if (conn.mode or "propose") == "auto":
             try:
                 out = launch(db, row, dry_run=False)
@@ -233,11 +289,11 @@ def daily_tick(db, force: bool = False) -> dict:
 
     if launched:
         _line("📣 Amazon広告を始めました（レビューが付いたため）\n"
-              + "\n".join(f"・{r.sku} {r.name[:20]}（★{r.rating}）" for r in launched)
+              + _lines(db, launched)
               + f"\n\nオート・1日{conn.daily_budget}円・入札{conn.default_bid}円・ダウンのみ")
     if proposed:
         _line("⭐ レビューが付きました。広告を始められます\n"
-              + "\n".join(f"・{r.sku} {r.name[:20]}（★{r.rating}）" for r in proposed)
+              + _lines(db, proposed)
               + "\n\n広告の画面の「Vineのあとの広告」で「開始」を押すと、"
                 f"オート・1日{conn.daily_budget}円・入札{conn.default_bid}円で始まります。")
     if errors:

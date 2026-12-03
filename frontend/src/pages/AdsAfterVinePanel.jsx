@@ -133,7 +133,8 @@ export default function AdsAfterVinePanel() {
           <div style={{ fontWeight: 700, marginBottom: 6 }}>Amazonへ送る中身（まだ送っていません）</div>
           <div>キャンペーン名：{plan.plan.campaign.name}</div>
           <div>ターゲティング：オート ／ 1日の予算：{plan.plan.campaign.budget.budget}円 ／ 入札戦略：ダウンのみ</div>
-          <div>入札：{plan.plan.ad_group.defaultBid}円 ／ 商品：{plan.plan.product_ad.sku}（{plan.plan.asin}）</div>
+          <div>入札：{plan.plan.ad_group.defaultBid}円 ／ 商品：{(plan.plan.product_ads || [plan.plan.product_ad]).map(a => a.sku).join('、')}
+            {(plan.plan.product_ads || []).length > 1 && <span style={{ color: '#64748b' }}>（色・サイズ違いを1本にまとめます）</span>}</div>
           <div style={{ color: '#64748b', marginTop: 4 }}>
             止めた状態で作り、中身を読み直して合っていたら配信を始めます。違っていたら作りかけを消して戻します。
           </div>
@@ -153,7 +154,7 @@ export default function AdsAfterVinePanel() {
         <div style={{ overflowX: 'auto' }}>
           <table style={{ width: '100%', fontSize: 13, borderCollapse: 'collapse' }}>
             <thead><tr style={{ textAlign: 'left', color: '#64748b' }}>
-              <th style={{ padding: 6 }}>状態</th><th>SKU</th><th>商品</th><th>評価</th>
+              <th style={{ padding: 6 }}>状態</th><th>SKU</th><th>商品</th><th>レビュー</th>
               <th>Vine開始</th><th>メモ</th><th></th></tr></thead>
             <tbody>
               {s.rows.map(r => {
@@ -164,7 +165,7 @@ export default function AdsAfterVinePanel() {
                       borderRadius: 10, fontWeight: 600, whiteSpace: 'nowrap' }}>{label}</span></td>
                     <td>{r.sku}</td>
                     <td style={{ maxWidth: 260 }}>{(r.name || '').slice(0, 30)}<div style={{ color: '#94a3b8' }}>{r.asin}</div></td>
-                    <td>{r.rating ? `★${r.rating}` : '—'}</td>
+                    <td>{r.vine_reviews != null ? `${r.vine_reviews}件` : (r.rating ? `★${r.rating}` : '—')}</td>
                     <td>{r.vine_since ? r.vine_since.slice(5, 10).replace('-', '/') : ''}</td>
                     <td style={{ color: '#64748b', maxWidth: 240 }}>{r.note}</td>
                     <td style={{ whiteSpace: 'nowrap' }}>
