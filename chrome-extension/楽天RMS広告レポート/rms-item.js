@@ -159,9 +159,13 @@
       if (cur.startsWith(job.prefix)) {
         return { original: cur.slice(job.prefix.length), applied: cur };
       }
-      const next = fit(job.prefix, cur);
+      // 前の期間の印がまだ外れていなければ、先に外してから付ける。
+      // クーポンを初日・5日・10日に割ると、外すのと付けるのが同じ回に
+      // 来ることがあり、そのまま付けると印が二重になってしまう
+      const bare = cur.replace(/^【[^】]*クーポン】/, "");
+      const next = fit(job.prefix, bare);
       await writeTitle(job.manage_number, item, next);
-      return { original: cur, applied: next };
+      return { original: bare, applied: next };
     }
     // 戻す：付けたままなら元へ。人が書き換えていたら、頭の印だけ外す
     let next = null;
