@@ -192,6 +192,7 @@ _REASONS = {
     "BUDGET_TOO_HIGH": "1日の予算が多すぎます",
     "BID_TOO_LOW": "入札が低すぎます",
     "BID_TOO_HIGH": "入札が高すぎます",
+    "AD_INELIGIBLE": "広告を出せない商品です（在庫切れ・出品停止・セット品など）",
     "INELIGIBLE_PRODUCT": "広告を出せない商品です（在庫切れ・出品停止など）",
     "PRODUCT_INELIGIBLE": "広告を出せない商品です（在庫切れ・出品停止など）",
     "SKU_NOT_FOUND": "SKUがAmazonに見つかりません",
@@ -256,11 +257,15 @@ def create_auto_campaign(rt: str, pid: str, plan: dict) -> dict:
                     {"productAds": [dict(a, campaignId=campaign_id,
                                          adGroupId=ad_group_id) for a in ads]},
                     pid, M_PRODUCTAD)
+        # 色・サイズ違いのうち、広告を出せないSKU（在庫切れ等）があっても、
+        # 出せるSKUが1つでもあればそのまま始める。出せなかったSKUは返して知らせる
         _first_success(res, "productAds", "adId")
-        ok = (res.get("productAds") or {}).get("success") or []
-        if len(ok) != len(ads):
-            raise AdsError(f"商品広告が{len(ads)}件中{len(ok)}件しか作れません："
-                           + explain((res.get("productAds") or {}).get("error")))
+        part = res.get("productAds") or {}
+        skipped = []
+        for err in part.get("error") or []:
+            i = err.get("index")
+            if isinstance(i, int) and 0 <= i < len(ads):
+                skipped.append({"sku": ads[i]["sku"], "why": explain(err)})
 
         # 読み直して、予算・入札戦略が思ったとおりか確かめてから配信する
         got = _call(rt, "POST", "/sp/campaigns/list",
@@ -284,4 +289,5 @@ def create_auto_campaign(rt: str, pid: str, plan: dict) -> dict:
     except Exception:
         _archive_campaign(rt, pid, campaign_id)
         raise
-    return {"campaign_id": campaign_id, "ad_group_id": ad_group_id}
+    return {"campaign_id": campaign_id, "ad_group_id": ad_group_id,
+            "skipped": skipped}

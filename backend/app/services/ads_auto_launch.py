@@ -198,16 +198,22 @@ def launch(db, row: AdsLaunch, dry_run: bool = True) -> dict:
             r.note = str(e)[:500]
         db.commit()
         raise
+    bad = {x["sku"]: x["why"] for x in got.get("skipped") or []}
     for r in left:
+        if r.sku in bad:
+            r.status = "error"
+            r.note = f"このSKUだけ広告に入れられませんでした：{bad[r.sku]}"
+            continue
         r.status = "launched"
         r.campaign_id = got["campaign_id"]
         r.ad_group_id = got["ad_group_id"]
         r.launched_at = _now()
         r.note = (f"オート・1日{plan['campaign']['budget']['budget']}円・"
                   f"入札{plan['ad_group']['defaultBid']}円・ダウンのみ"
-                  + (f"（{len(left)}SKUまとめて）" if len(left) > 1 else ""))
+                  + (f"（{len(left) - len(bad)}SKUまとめて）" if len(left) - len(bad) > 1 else ""))
     db.commit()
-    return {"launched": True, **got, "plan": plan, "skus": [r.sku for r in left]}
+    return {"launched": True, **got, "plan": plan,
+            "skus": [r.sku for r in left if r.sku not in bad]}
 
 
 def _already_has_ads(conn, row) -> bool:
@@ -279,6 +285,8 @@ def daily_tick(db, force: bool = False) -> dict:
                 out = launch(db, row, dry_run=False)
                 if out.get("launched"):
                     launched.append(row)
+                for x in out.get("skipped") or []:
+                    errors.append(f"・{x['sku']}：{x['why']}（同じ商品のほかのSKUは始めました）")
             except Exception as e:
                 g = [x.sku for x in db.query(AdsLaunch).filter(
                     AdsLaunch.vine_enrollment == row.vine_enrollment).all()] \
