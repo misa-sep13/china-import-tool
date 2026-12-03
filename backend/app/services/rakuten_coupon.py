@@ -76,6 +76,9 @@ DEFAULT_STYLE = {
     "item_type": 3,
     # その他条件。("RS004", "1") で「1個以上の購入で使える」
     "other_cond": ("RS004", "1"),
+    "wrap": True,          # <request> で包むか
+    "decl": "plain",       # plain / nl / none
+    "ct": "application/xml; charset=utf-8",
 }
 
 
@@ -99,9 +102,14 @@ def build_issue_xml(name: str, caption: str, start: datetime, end: datetime,
     """
     st = {**DEFAULT_STYLE, **(style or {})}
     its = "".join(f"<item><itemUrl>{escape(str(i))}</itemUrl></item>" for i in items)
+    decl = {"none": "", "nl": '<?xml version="1.0" encoding="UTF-8"?>\n'}.get(
+        st.get("decl"), '<?xml version="1.0" encoding="UTF-8"?>')
+    head = "<couponIssueRequest><coupon>"
+    if st.get("wrap", True):
+        head = "<request>" + head
     parts = [
-        '<?xml version="1.0" encoding="UTF-8"?>',
-        "<request><couponIssueRequest><coupon>",
+        decl,
+        head,
         f"<couponName>{escape(name)}</couponName>",
         f"<couponCaption>{escape(caption)}</couponCaption>",
         f"<couponStartDate>{_dt_as(start, st['date'])}</couponStartDate>",
@@ -136,7 +144,10 @@ def build_issue_xml(name: str, caption: str, start: datetime, end: datetime,
             f"<conditionTypeCode>{escape(str(code))}</conditionTypeCode>"
             f"<startValue>{escape(str(val))}</startValue>"
             "</otherCondition></otherConditions>")
-    parts.append("</coupon></couponIssueRequest></request>")
+    tail = "</coupon></couponIssueRequest>"
+    if st.get("wrap", True):
+        tail += "</request>"
+    parts.append(tail)
     return "".join(parts)
 
 
@@ -147,7 +158,11 @@ def issue(secret: str, key: str, name: str, caption: str, start: datetime,
     if len(items) > 3000:
         raise CouponError("1枚に入れられるのは3000商品までです")
     body = build_issue_xml(name, caption, start, end, rate, items, style)
-    r = httpx.post(f"{BASE}/issue", headers=_headers(secret, key),
+    hd = _headers(secret, key)
+    ct = {**DEFAULT_STYLE, **(style or {})}.get("ct")
+    if ct:
+        hd["Content-Type"] = ct
+    r = httpx.post(f"{BASE}/issue", headers=hd,
                    content=body.encode("utf-8"), timeout=60)
     text = r.text or ""
     if r.status_code == 401:
@@ -191,18 +206,20 @@ def check(secret: str, key: str) -> dict:
     return {"ok": not denied and r.status_code < 500, "status": r.status_code, "body": text}
 
 
-# 試す順。上から当てて、通ったものを DEFAULT_STYLE にする
+# 試す順。上から当てて、通ったものを DEFAULT_STYLE にする。
+# 検索APIは通るのに発行だけ弾かれ、返事に受け取ったパラメータの控えが
+# 付いてこない。本文が読まれていないと見て、送り方そのものを変えて試す
 PROBE_STYLES = [
-    ("複数商品＋利用個数1", {}),
-    ("複数商品＋利用個数0", {"other_cond": ("RS004", "0")}),
-    ("複数商品＋利用個数1＋日付スペース", {"date": "space"}),
-    ("単一商品・その他条件なし", {"item_type": 1, "other_cond": None}),
-    ("単一商品・日付スペース", {"item_type": 1, "other_cond": None,
-                                "date": "space"}),
-    ("単一商品・性別タグなし", {"item_type": 1, "other_cond": None,
-                                "gender": False}),
-    ("複数商品・その他条件なし（前回と同じ）", {"other_cond": None}),
-    ("単一商品＋利用個数1", {"item_type": 1}),
+    ("Content-Type を application/xml だけに", {"ct": "application/xml"}),
+    ("text/xml", {"ct": "text/xml; charset=UTF-8"}),
+    ("宣言のあとに改行", {"decl": "nl", "ct": "application/xml"}),
+    ("<request> で包まない", {"wrap": False, "ct": "application/xml"}),
+    ("<request> なし＋宣言なし", {"wrap": False, "decl": "none",
+                                  "ct": "application/xml"}),
+    ("宣言なし", {"decl": "none", "ct": "application/xml"}),
+    ("単一商品＋application/xml", {"item_type": 1, "other_cond": None,
+                                   "ct": "application/xml"}),
+    ("Content-Type を付けない", {"ct": None}),
 ]
 
 
