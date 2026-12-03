@@ -14,7 +14,7 @@ import time
 import urllib.error
 import urllib.parse
 import urllib.request
-from datetime import date
+from datetime import date, datetime, timedelta, timezone
 from typing import Optional
 
 from app.core.config import settings
@@ -171,7 +171,7 @@ def plan_auto_campaign(sku: str, asin: str, budget: int, bid: int,
             "name": f"A_オート_{label}",
             "targetingType": "AUTO",
             "state": "PAUSED",            # まず止めた状態で作る
-            "startDate": date.today().isoformat(),
+            "startDate": datetime.now(timezone(timedelta(hours=9))).date().isoformat(),  # Renderは世界時なので日本の日付で,
             "budget": {"budgetType": "DAILY", "budget": budget},
             # LEGACY_FOR_SALES ＝「動的な入札 - ダウンのみ」。掲載枠の上乗せ0%
             "dynamicBidding": {"strategy": "LEGACY_FOR_SALES",
