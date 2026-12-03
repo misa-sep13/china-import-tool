@@ -1288,6 +1288,128 @@ def bulk_set_components(body: dict, db: Session = Depends(get_db)):
     db.commit()
     return {"updated": ok}
 
+# SKUを名前変えするとき、一緒に書き換える先。
+# この道具ではSKUの文字列そのものが「どの商品か」を表していて、
+# あちこちの表が文字列で覚えている。商品マスタだけ変えると、
+# 就労支援在庫や入荷の履歴が迷子になって画面から消える。
+# 「誰が何をしたか」の記録（activity_logs）だけは、起きたときの
+# 名前で残したいので触らない。
+SKU_REFS = [
+    ("welfare_inventory_items", "sku"),
+    ("welfare_inventory_movements", "sku"),
+    ("welfare_work_instructions", "sku"),
+    ("welfare_packing_tasks", "sku"),
+    ("welfare_packing_orders", "sku"),
+    ("daily_sales", "sku"),
+    ("rakuten_daily_sales", "sku"),
+    ("cost_histories", "sku"),
+    ("material_costs", "sku"),
+    ("invoice_items", "sku"),
+    ("invoice_item_aliases", "sku"),
+    ("inventory_snapshots", "sku"),
+    ("inventory_reflection_logs", "sku"),
+    ("price_adjustment_log", "sku"),
+    ("rms_push_failures", "sku"),
+    ("image_requests", "sku"),
+    ("work_statuses", "sku"),
+    ("ads_launch", "sku"),
+    ("taotaro_order_channels", "sku"),
+    ("seo_keywords", "product_sku"),
+    ("review_campaigns", "product_sku"),
+]
+
+
+class RenameSkuIn(BaseModel):
+    old: str
+    new: str
+    # 楽天の商品管理番号も一緒に変える（空なら触らない）
+    rakuten_item_url: Optional[str] = None
+
+
+@router.post("/products/rename-sku")
+def rename_sku(body: RenameSkuIn, request: Request, db: Session = Depends(get_db)):
+    """商品のSKUを、参照している表ごとまとめて名前変えする。
+
+    楽天に登録した商品管理番号と、この道具のSKUがずれると、別の商品の
+    数字を見てしまう（y141 を楽天でパキラに使ったのに、道具では石鹸置きの
+    ままだった）。直すには商品マスタだけでなく、文字列で覚えている表も
+    一緒に変えないと履歴が切れる。
+    """
+    import json as _json
+    from sqlalchemy import text as _text
+
+    old = (body.old or "").strip()
+    new = (body.new or "").strip()
+    if not old or not new or old == new:
+        raise HTTPException(400, "変える前と後のSKUを入れてください")
+
+    p = (db.query(RakutenProduct)
+         .filter(RakutenProduct.sku == old, RakutenProduct.is_active.is_(True))
+         .first())
+    if not p:
+        raise HTTPException(404, f"{old} が見つかりません")
+    if db.query(RakutenProduct).filter(RakutenProduct.sku == new).first():
+        raise HTTPException(400, f"{new} は既に使われています")
+
+    p.sku = new
+    if body.rakuten_item_url is not None:
+        p.rakuten_item_url = body.rakuten_item_url.strip()
+
+    # 名前の中でSKUを呼んでいるもの（「〜 y141_1 の付属品」など）
+    renamed_names = 0
+    for q in db.query(RakutenProduct).filter(RakutenProduct.name.contains(old)).all():
+        q.name = q.name.replace(old, new)
+        renamed_names += 1
+
+    # セット・付属品の紐付けはJSONの中にSKUで入っている
+    fixed_links = 0
+    for q in db.query(RakutenProduct).all():
+        for field in ("set_components", "purchase_components"):
+            raw = getattr(q, field, None)
+            if not raw or old not in raw:
+                continue
+            try:
+                items = _json.loads(raw)
+            except Exception:
+                continue
+            hit = False
+            for it in items if isinstance(items, list) else []:
+                if isinstance(it, dict) and it.get("sku") == old:
+                    it["sku"] = new
+                    hit = True
+            if hit:
+                setattr(q, field, _json.dumps(items, ensure_ascii=False))
+                fixed_links += 1
+        if getattr(q, "order_lot_group", None) == old:
+            q.order_lot_group = new
+            fixed_links += 1
+
+    # 文字列で覚えている表
+    moved = {}
+    for table, col in SKU_REFS:
+        # 1表ずつ区切って流す。Postgresは1回でも失敗すると、そのあとの
+        # 書き換えが全部できなくなるので、失敗した表だけ捨てて先へ進む
+        try:
+            with db.begin_nested():
+                r = db.execute(
+                    _text(f"UPDATE {table} SET {col} = :new WHERE {col} = :old"),
+                    {"new": new, "old": old})
+            if r.rowcount:
+                moved[table] = r.rowcount
+        except Exception as e:
+            # まだ無い表は飛ばす。ここで止めると途中まで変えた状態で残る
+            import logging
+            logging.getLogger("rakuten").warning(
+                f"[rename-sku] {table} は飛ばしました: {e}")
+
+    log_activity(db, request, "update", "rakuten_product", p.id,
+                 f"SKUの名前変え: {old} → {new}", sku=new)
+    db.commit()
+    return {"ok": True, "old": old, "new": new,
+            "rakuten_item_url": p.rakuten_item_url,
+            "names": renamed_names, "links": fixed_links, "moved": moved}
+
+
 @router.delete("/products/{product_id}")
 def delete_product(product_id: int, request: Request, db: Session = Depends(get_db)):
     p = db.query(RakutenProduct).filter(RakutenProduct.id == product_id).first()
