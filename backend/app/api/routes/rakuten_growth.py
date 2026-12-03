@@ -250,6 +250,9 @@ def diagnosis(period_from: Optional[date] = None, period_to: Optional[date] = No
 #  ・数字はClaudeの案。RMSに入れる前に必ず目で確かめる
 
 COUPON_STEPS = (20, 15, 10, 5)
+# 診断でとくに理由のない商品の上限。10%だとSSの中では埋もれるので15%。
+# 利益で止まる商品は無く、15%でも一番きつい商品で19.5%残る
+COUPON_DEFAULT_MAX = 15
 
 # クーポンを付けない卸の取引先の既定。歯科系（歯磨き粉・歯ブラシ）は
 # 値引きをしない方針。設定 coupon_exclude_suppliers で変えられる
@@ -438,11 +441,11 @@ def ss_plan(min_margin: float = 15.0, db: Session = Depends(get_db)):
                     coupon = best
                     reason.append("来るのに買われない商品。クーポンで背中を押す")
                 elif kind == "low_access":
-                    coupon = min(best, 10)
+                    coupon = min(best, COUPON_DEFAULT_MAX)
                     ads = "RPPの入札を少し上げる"
                     reason.append("買われるのに来ない商品。クーポンは控えめにして、アクセスを増やす")
                 else:
-                    coupon = min(best, 10)
+                    coupon = min(best, COUPON_DEFAULT_MAX)
                     reason.append("在庫に余裕があり、割り引いても利益が残る")
         if not price:
             reason.append("売価か原価がマスタに無いので、利益が計算できない")
@@ -672,6 +675,7 @@ def remove_coupon(cid: int, db: Session = Depends(get_db)):
 
 @router.patch("/settings")
 def update_settings(body: GrowthSettingsIn, db: Session = Depends(get_db)):
+    import json as _json
     from app.services.rakuten_growth_auto import get_settings
     st = get_settings(db)
     for k, v in body.model_dump(exclude_none=True).items():
@@ -681,7 +685,6 @@ def update_settings(body: GrowthSettingsIn, db: Session = Depends(get_db)):
             setattr(st, k, _json.dumps(v, ensure_ascii=False))
             continue
         if k == "coupon_caps":
-            import json as _json
             v = _json.dumps({str(a): int(b) for a, b in v.items()}, ensure_ascii=False)
         setattr(st, k, v)
     db.commit()
