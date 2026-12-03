@@ -666,6 +666,24 @@ def issue_coupons(body: CouponIssueIn, db: Session = Depends(get_db)):
         raise HTTPException(400, str(e))
 
 
+@router.post("/coupons/probe")
+def probe_coupon(db: Session = Depends(get_db)):
+    """クーポンAPIの送り方を調べる。通ったものはその場で消す。
+
+    「Request data is wrong format」と言われたときに、どのタグが
+    違うのかを1つずつ変えて確かめるためのもの。
+    """
+    from datetime import timedelta as _td
+    from app.services import rakuten_coupon as rc
+    from app.services.rakuten_growth_auto import _keys, _now
+    keys = _keys(db)
+    if not keys:
+        raise HTTPException(400, "RMSの鍵が設定されていません")
+    now = _now()
+    return rc.probe(keys[0], keys[1], "y131",
+                    now + _td(days=20), now + _td(days=21))
+
+
 @router.delete("/coupons/{cid}")
 def remove_coupon(cid: int, db: Session = Depends(get_db)):
     from app.services import rakuten_coupon as rc
