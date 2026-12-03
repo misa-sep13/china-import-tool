@@ -711,6 +711,85 @@ def _shop_id(db) -> str:
     return m.group(1) if m else ""
 
 
+class SaleJobIn(BaseModel):
+    manage_number: str
+    new_price: Optional[int] = None     # 値下げ後の売価。空なら商品名だけ
+    only_price: Optional[int] = None    # この売価のSKUだけ下げる
+    title_prefix: Optional[str] = None  # 商品名の頭に付ける印
+    start: str                          # "2026-12-04T20:00:00"
+    end: str
+    note: Optional[str] = ""
+
+
+@router.get("/sales")
+def list_sales(db: Session = Depends(get_db)):
+    """期間限定の値下げの一覧。"""
+    from app.models.rakuten_item_analysis import RakutenSaleJob
+    rows = (db.query(RakutenSaleJob)
+            .order_by(RakutenSaleJob.id.desc()).limit(200).all())
+    return [{
+        "id": r.id, "manage_number": r.manage_number,
+        "new_price": r.new_price, "only_price": r.only_price,
+        "title_prefix": r.title_prefix or "",
+        "start": r.apply_at.isoformat() if r.apply_at else None,
+        "end": r.revert_at.isoformat() if r.revert_at else None,
+        "status": r.status, "error": r.error or "",
+        "original_title": r.original_title or "",
+        "applied_title": r.applied_title or "",
+        "original_prices": r.original_prices or "",
+        "note": r.note or "",
+    } for r in rows]
+
+
+@router.post("/sales")
+def create_sale(body: SaleJobIn, db: Session = Depends(get_db)):
+    """期間限定の値下げを予約する。時刻が来たらツールの巡回が実行する。"""
+    from datetime import datetime as _dt
+    from app.models.rakuten_item_analysis import RakutenSaleJob
+    try:
+        start = _dt.fromisoformat(body.start)
+        end = _dt.fromisoformat(body.end)
+    except ValueError:
+        raise HTTPException(400, "日時の形が違います（2026-12-04T20:00:00）")
+    if end <= start:
+        raise HTTPException(400, "終わりが始まりより前です")
+    if not body.new_price and not body.title_prefix:
+        raise HTTPException(400, "値下げ後の売価か、商品名の印のどちらかは要ります")
+    row = RakutenSaleJob(
+        manage_number=body.manage_number.strip(),
+        new_price=body.new_price, only_price=body.only_price,
+        title_prefix=(body.title_prefix or "").strip() or None,
+        apply_at=start, revert_at=end, status="waiting",
+        note=(body.note or "").strip())
+    db.add(row)
+    db.commit()
+    db.refresh(row)
+    return {"ok": True, "id": row.id}
+
+
+@router.delete("/sales/{sid}")
+def cancel_sale(sid: int, db: Session = Depends(get_db)):
+    """予約を取り消す。もう当たっているものは、今すぐ元に戻す。"""
+    from app.models.rakuten_item_analysis import RakutenSaleJob
+    from app.services.rakuten_sale import _now
+    row = db.get(RakutenSaleJob, sid)
+    if not row:
+        raise HTTPException(404, "見つかりません")
+    if row.status == "applied":
+        row.revert_at = _now()      # 次の巡回（1分以内）で戻る
+    else:
+        row.status = "canceled"
+    db.commit()
+    return {"ok": True, "status": row.status}
+
+
+@router.post("/sales/run")
+def run_sales(db: Session = Depends(get_db)):
+    """待たずに今すぐ見る（確かめ用）。"""
+    from app.services.rakuten_sale import run_due
+    return run_due(db)
+
+
 @router.get("/title-queue")
 def get_title_queue(db: Session = Depends(get_db)):
     from app.services.rakuten_growth_auto import title_queue

@@ -129,3 +129,36 @@ class RakutenTitleJob(Base):
     applied_title = Column(Text)
     error = Column(Text)
     updated_at = Column(DateTime, server_default=func.now(), onupdate=func.now())
+
+
+class RakutenSaleJob(Base):
+    """期間限定の値下げの予約。ツールの巡回（1分ごと）が実行する。
+
+    クーポンは1回ごとに55円かかるので、売価が安い商品では値引きより
+    手数料のほうが重い。そういう商品は値段そのものを下げる。
+    商品名の印（拡張機能）と違って、始まる時刻ちょうどに変えられる。
+
+    original_* は当てる直前に控える。戻すときはそれを書き戻すだけ。
+    """
+    __tablename__ = "rakuten_sale_jobs"
+
+    id = Column(Integer, primary_key=True)
+    manage_number = Column(String, index=True)
+    # 値下げ後の売価。空なら値段は触らず、商品名だけ変える
+    new_price = Column(Integer)
+    # この売価のSKUだけ下げる（色違いで値段が違うときに巻き込まない）。
+    # 空なら、その商品の全SKUを下げる
+    only_price = Column(Integer)
+    # 商品名の頭に付ける印。空なら商品名は触らない
+    title_prefix = Column(String)
+    apply_at = Column(DateTime)
+    revert_at = Column(DateTime)
+    # waiting（まだ）/ applied（当てた）/ reverted（戻した）/ canceled / error
+    status = Column(String, default="waiting", index=True)
+    original_title = Column(Text)
+    applied_title = Column(Text)
+    original_prices = Column(Text)      # JSON {楽天SKU管理番号: 元の売価}
+    note = Column(Text)
+    error = Column(Text)
+    created_at = Column(DateTime(timezone=True), server_default=func.now())
+    updated_at = Column(DateTime, server_default=func.now(), onupdate=func.now())

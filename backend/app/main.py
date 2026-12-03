@@ -1932,6 +1932,32 @@ async def _card_from_mf():
                   f"カードの利用を取り込めませんでした：{e}", status="error")
 
 
+async def _rakuten_sale_jobs():
+    """期間限定の値下げを当てる・戻す。
+
+    始まる時刻ちょうどに変えたいので毎分見る。やることが無ければ
+    DBを1回引いて終わるだけなので、毎分でも重くならない。
+    """
+    def _run():
+        from app.core.database import SessionLocal
+        from app.services.rakuten_sale import run_due
+        db = SessionLocal()
+        try:
+            return run_due(db)
+        finally:
+            db.close()
+    try:
+        out = await asyncio.to_thread(_run)
+        if out and (out.get("applied") or out.get("reverted")):
+            logger.info(f"[scheduler] 期間限定の値下げ: "
+                        f"当て{out.get('applied')}件 戻し{out.get('reverted')}件")
+            _log_auto("rakuten_sale", "rakuten",
+                      f"期間限定の値下げを当て{out.get('applied')}件・"
+                      f"戻し{out.get('reverted')}件 実行しました")
+    except Exception as e:
+        logger.warning(f"[scheduler] 期間限定の値下げでエラー: {e}")
+
+
 async def _taotaro_videos():
     """タオタロウから届いた動画を、チャットワークの北田しずくさんへ流す。
 
@@ -2105,6 +2131,9 @@ async def _scheduler_loop():
         # 5分ごと: 秘書の毎朝の知らせ。送る時刻かどうかは中で見る
         if tick % 5 == 0:
             await _job("秘書の知らせ", _secretary_notify())
+        # 1分ごと: 期間限定の値下げ。「20時ちょうど」に変わってほしいので、
+        # 商品名の印（拡張が1時間ごと）とは別に、ここで毎分見る
+        await _job("期間限定の値下げ", _rakuten_sale_jobs())
         # 20分ごと: タオタロウの動画をチャットワークへ。
         # 動画は1通数MBあるので、見出しだけ見て新しいものだけ落とす
         if tick % 20 == 0:
