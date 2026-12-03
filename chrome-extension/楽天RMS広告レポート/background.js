@@ -173,6 +173,58 @@ chrome.alarms.onAlarm.addListener(async (alarm) => {
       }
     }
   } catch (e) { /* 次の回にやる */ }
+
+  // 1日1回、楽天の検索順位を取る（会社・自宅のどちらか、開いている方が取る）
+  try { await startSeo(cfg); } catch (e) { /* 次の回にやる */ }
+});
+
+// ---- 楽天の検索順位 ----
+// 取り終わるまで20分ほどかかるので、ほかの画面（15分で閉じる）とは別に扱う
+const SEO_URL = "https://search.rakuten.co.jp/search/mall/%E3%82%B9%E3%83%86%E3%83%B3%E3%83%AC%E3%82%B9/?crk_seo=1";
+const SEO_CLOSE_MIN = 120;
+
+async function pcId() {
+  let { pc_id } = await chrome.storage.local.get(["pc_id"]);
+  if (!pc_id) {
+    pc_id = "pc-" + Math.random().toString(36).slice(2, 10);
+    await chrome.storage.local.set({ pc_id });
+  }
+  return pc_id;
+}
+
+async function startSeo(cfg) {
+  if (new Date().getHours() < 5) return;
+  const { seo_tab } = await chrome.storage.local.get(["seo_tab"]);
+  if (seo_tab) {
+    const alive = await chrome.tabs.get(seo_tab).catch(() => null);
+    if (alive) return;   // まだ取っている途中
+  }
+  const base = cfg.backend || DEFAULT_BACKEND_BG;
+  const who = await pcId();
+  const res = await fetch(`${base}/api/seo/daily-claim?who=${encodeURIComponent(who)}`,
+    { method: "POST", headers: { Authorization: `Bearer ${cfg.token}` } });
+  const q = res.ok ? await res.json() : null;
+  if (!q || !q.go) return;
+  const tab = await chrome.tabs.create({ url: SEO_URL, active: false });
+  await chrome.storage.local.set({ seo_tab: tab.id });
+  chrome.alarms.create("seo-close", { delayInMinutes: SEO_CLOSE_MIN });
+}
+
+async function closeSeo() {
+  const { seo_tab } = await chrome.storage.local.get(["seo_tab"]);
+  if (seo_tab) await chrome.tabs.remove(seo_tab).catch(() => {});
+  await chrome.storage.local.remove("seo_tab");
+}
+
+chrome.alarms.onAlarm.addListener((alarm) => {
+  if (alarm.name === "seo-close") closeSeo();
+});
+chrome.runtime.onMessage.addListener((msg, sender) => {
+  if (msg && msg.type === "seo-finished" && sender.tab) {
+    chrome.storage.local.get(["seo_tab"]).then(({ seo_tab }) => {
+      if (seo_tab === sender.tab.id) closeSeo();
+    });
+  }
 });
 
 // 画面側が終わったら、自分で開いた画面だけ閉じる

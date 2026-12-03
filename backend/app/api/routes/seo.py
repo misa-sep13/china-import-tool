@@ -251,6 +251,54 @@ def get_all_latest_rankings(db: Session = Depends(get_db)):
     return {"rankings": [_rank_dict(r) for r in rows]}
 
 
+# ---------- 1日1回の順位取り（Chromeの拡張機能が呼ぶ） ----------
+# 楽天の検索はRenderやGitHubのIPからだとブロックされる。会社のPCのタスクで
+# 取っていたが、PCがついていない日は抜けていた。拡張は会社・自宅どちらの
+# Chromeでも毎時間動くので、その日まだ取れていなければ、開いている方が取る。
+# 2台が同時に始めないよう、始めるときに「取りに行く」と名乗ってもらう。
+_seo_claim = {"at": None, "who": None}
+SEO_CLAIM_HOURS = 2      # 名乗ってからこの時間は、もう1台は始めない
+SEO_DONE_RATE = 0.9      # 9割取れていれば、その日は済んだことにする
+SEO_FRESH_HOURS = 20     # この時間内に取った順位は「今日の分」とみなす
+
+
+def _seo_todo(db):
+    kws = db.query(SeoKeyword).filter(SeoKeyword.is_active == True).all()
+    since = datetime.now(JST).replace(tzinfo=None) - timedelta(hours=SEO_FRESH_HOURS)
+    done = {r[0] for r in db.query(SeoRanking.seo_keyword_id)
+            .filter(SeoRanking.checked_at >= since).distinct().all()}
+    todo = [k for k in kws if k.id not in done]
+    return kws, todo
+
+
+@router.post("/daily-claim")
+def seo_daily_claim(who: str = "", db: Session = Depends(get_db)):
+    """今日の順位を取りに行ってよいか。よければ残りのキーワードを返す。"""
+    now = datetime.now(JST)
+    if now.hour < 5:
+        return {"go": False, "reason": "朝5時より前"}
+    kws, todo = _seo_todo(db)
+    if not kws:
+        return {"go": False, "reason": "キーワードがありません"}
+    if len(todo) <= len(kws) * (1 - SEO_DONE_RATE):
+        return {"go": False, "reason": "今日はもう取れています",
+                "done": len(kws) - len(todo), "total": len(kws)}
+    at = _seo_claim["at"]
+    if at and now - at < timedelta(hours=SEO_CLAIM_HOURS) and _seo_claim["who"] != who:
+        return {"go": False, "reason": f"{_seo_claim['who'] or 'もう1台'}が取っています"}
+    _seo_claim.update(at=now, who=who)
+    return {"go": True, "checked_at": now.isoformat(), "total": len(kws),
+            "keywords": [_kw_dict(k) for k in todo]}
+
+
+@router.post("/daily-release")
+def seo_daily_release(who: str = ""):
+    """取り終わった（または途中でやめた）ので、名乗りを外す。"""
+    if _seo_claim["who"] == who:
+        _seo_claim.update(at=None, who=None)
+    return {"ok": True}
+
+
 # ---------- バルク登録（GH Actions用） ----------
 
 @router.post("/rankings/bulk")
