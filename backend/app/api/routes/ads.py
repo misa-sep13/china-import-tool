@@ -4,7 +4,7 @@ from app.core.database import SessionLocal
 from app.models.ads import (
     AdsCampaign, AdsAdGroup, AdsKeyword, AdsTarget, AdsSearchTerm, AdsSyncLog,
 )
-from datetime import datetime, timezone, timedelta
+from datetime import date, datetime, timezone, timedelta
 import threading, uuid, logging
 import re
 import csv
@@ -1327,6 +1327,46 @@ def ads_auto_check():
         raise HTTPException(500, f"見回りに失敗しました: {e}")
     finally:
         db.close()
+
+
+@router.get("/auto/debug-reviews")
+def ads_auto_debug_reviews():
+    """レビューの取り先（tool4seller・カタログ）に何が来ているかを見る。"""
+    from app.models.ads_auto import AdsLaunch
+    from app.services import tool4seller
+    from app.services.amazon_api import fetch_catalog_info
+    db = SessionLocal()
+    try:
+        asins = [r.asin for r in db.query(AdsLaunch).all()]
+    finally:
+        db.close()
+    out = {"asins": len(asins), "t4s": {}, "t4s_error": None, "catalog": {}}
+    try:
+        tool4seller._data_cache.clear()
+        resp = tool4seller._call_t4s("/profitInfo/multi/list", {
+            "pageSize": 100, "currentPage": 1, "type": "asin", "topSort": True,
+            "startDate": (date.today() - timedelta(days=60)).isoformat(),
+            "endDate": date.today().isoformat(),
+            "sortColumn": "totalQuantity", "sortType": "desc"})
+        items = (resp.get("content") or {}).get("result") or []
+        out["t4s_status"] = resp.get("status")
+        out["t4s_count"] = len(items)
+        out["t4s_keys"] = sorted(items[0].keys()) if items else []
+        for it in items:
+            if it.get("asin") in asins or it.get("parentAsin") in asins or True:
+                out["t4s"][it.get("asin") or "?"] = {
+                    k: it.get(k) for k in ("parentAsin", "sku", "rating",
+                                           "reviewCount", "reviewNum",
+                                           "ratingCount", "totalQuantity")}
+    except Exception as e:
+        out["t4s_error"] = str(e)[:300]
+    try:
+        cat = fetch_catalog_info(asins[:15])
+        out["catalog"] = {k: {"rating": v.get("rating"), "n": v.get("rating_count"),
+                              "parent": v.get("parent_asin")} for k, v in cat.items()}
+    except Exception as e:
+        out["catalog_error"] = str(e)[:300]
+    return out
 
 
 @router.post("/auto/{asin}/launch")
