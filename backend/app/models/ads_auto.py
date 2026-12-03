@@ -50,6 +50,10 @@ class AdsLaunch(Base):
     status = Column(String, default="waiting", index=True)
     rating = Column(Float)
     vine_since = Column(DateTime)
+    # Vineの登録ID と、Vineの画面に出ているレビュー数（拡張機能が毎日送ってくる）
+    vine_enrollment = Column(String, index=True)
+    vine_reviews = Column(Integer)
+    vine_reviews_at = Column(DateTime)
     review_seen_at = Column(DateTime)
     notified_at = Column(DateTime)
     campaign_id = Column(String)

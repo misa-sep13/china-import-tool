@@ -32,6 +32,8 @@ class DailySales(Base):
     units = Column(Integer, default=0)
     # そのうちVine（レビュー用の無料配布）。有償の需要ではないので後で引く
     vine_units = Column(Integer, default=0)
+    # Vineの登録ID（Vineの画面の enrollmentId）。レビュー数を商品に結び付けるのに使う
+    vine_enrollment = Column(String)
     # 売上（円）。実効単価を出してセール対象かどうかを見分けるのに使う
     revenue = Column(Float, default=0)
     # プロモーションの値引き（円）。実効単価 =(revenue - promo)/units

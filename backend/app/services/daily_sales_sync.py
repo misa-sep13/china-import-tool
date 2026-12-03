@@ -224,10 +224,13 @@ def sync_vine(db: Session, start: date, end: date) -> dict:
             _upsert(db, sku, day, asin=x.get("asin") or None,
                     units=x["units"], revenue=x["revenue"],
                     vine_units=x["vine_units"],
-                    promo_discount=x["promo_discount"])
+                    promo_discount=x["promo_discount"],
+                    vine_enrollment=x.get("vine_enrollment") or None)
         else:
             row.vine_units = min(x["vine_units"], max(row.units or 0, x["units"]))
             row.promo_discount = x["promo_discount"]
+            if x.get("vine_enrollment"):
+                row.vine_enrollment = x["vine_enrollment"]
             if x["vine_units"] and (row.units or 0) < x["units"]:
                 row.units = x["units"]
         vine_total += x["vine_units"]

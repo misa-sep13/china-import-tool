@@ -40,23 +40,65 @@ def collect_vine(db) -> int:
     from app.models.daily_sales import DailySales
     from app.models.product import Product
 
-    rows = (db.query(DailySales.sku, DailySales.asin, func.min(DailySales.day))
+    rows = (db.query(DailySales.sku, DailySales.asin, func.min(DailySales.day),
+                     func.max(DailySales.vine_enrollment))
             .filter(DailySales.vine_units > 0)
             .group_by(DailySales.sku, DailySales.asin).all())
-    have = {r.asin for r in db.query(AdsLaunch.asin).all()}
+    existing = {r.asin: r for r in db.query(AdsLaunch).all()}
+    have = set(existing)
     added = 0
-    for sku, asin, first in rows:
+    for sku, asin, first, enr in rows:
+        if asin in existing and enr and not existing[asin].vine_enrollment:
+            existing[asin].vine_enrollment = enr
         if not asin or asin in have:
             continue
         p = db.query(Product).filter(Product.sku == sku).first()
         db.add(AdsLaunch(asin=asin, sku=sku, name=(p.name if p else "") or "",
-                         status="waiting",
+                         status="waiting", vine_enrollment=enr,
                          vine_since=datetime.combine(first, datetime.min.time())
                          if first else None))
         have.add(asin)
         added += 1
     db.commit()
     return added
+
+
+def apply_vine_reviews(db, items: list) -> dict:
+    """Vineの画面（セラーセントラル）のレビュー数を受け取り、付いた商品を「レビュー付き」にする。
+
+    items: [{enrollment_id, asin(親ASINのことが多い), reviews, name}]
+    登録IDで商品（子ASIN）に結び付ける。バリエーションの無い商品は ASIN でも合わせる。
+    tool4seller から評価が取れないので、こちらが本筋。
+    """
+    now = _now()
+    rows = db.query(AdsLaunch).all()
+    by_enr, by_asin = {}, {r.asin: r for r in rows}
+    for r in rows:
+        if r.vine_enrollment:
+            by_enr.setdefault(r.vine_enrollment, []).append(r)
+    matched, ready, unknown = 0, [], []
+    for it in items or []:
+        try:
+            n = int(it.get("reviews") or 0)
+        except (TypeError, ValueError):
+            n = 0
+        targets = list(by_enr.get(str(it.get("enrollment_id") or ""), []))
+        if not targets and it.get("asin") in by_asin:
+            targets = [by_asin[it["asin"]]]
+        if not targets:
+            unknown.append({"asin": it.get("asin"), "reviews": n,
+                            "name": (it.get("name") or "")[:30]})
+            continue
+        for r in targets:
+            matched += 1
+            r.vine_reviews = n
+            r.vine_reviews_at = now
+            if n > 0 and r.status == "waiting":
+                r.status = "ready"
+                r.review_seen_at = now
+                ready.append(r.sku)
+    db.commit()
+    return {"matched": matched, "ready": ready, "unknown": unknown}
 
 
 def check_reviews(db) -> list:

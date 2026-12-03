@@ -88,6 +88,7 @@ chrome.runtime.onMessage.addListener((msg, _sender, reply) => {
 // 実行できないので、開くのを待たずに自分で開きに行く。開いた画面は終わったら閉じる。
 const DEFAULT_BACKEND_BG = "https://china-import-tool.onrender.com";
 const RPP_URL = "https://ad.rms.rakuten.co.jp/rpp/reports";
+const VINE_URL = "https://sellercentral.amazon.co.jp/vine/enrollments";
 const EVERY_MIN = 60;
 const CLOSE_AFTER_MIN = 15;   // ログインが切れて止まった画面を閉じる
 
@@ -157,6 +158,21 @@ chrome.alarms.onAlarm.addListener(async (alarm) => {
         `https://item.rms.rakuten.co.jp/rms-sku/shops/${shop}/items`, mine);
     }
   } catch (e) { /* ツールに届かなければ次の回にやる */ }
+
+  // 1日1回、Amazonの「Vine」の一覧を見て、レビュー数をツールへ送る。
+  // レビュー待ちの商品があるときだけ。送れたら sc-vine.js が今日の印を付ける
+  try {
+    const { vine_day } = await chrome.storage.local.get(["vine_day"]);
+    if (vine_day !== new Date().toDateString() && new Date().getHours() >= 8) {
+      const base = cfg.backend || DEFAULT_BACKEND_BG;
+      const res = await fetch(`${base}/api/ads/auto/vine-needed`,
+        { headers: { Authorization: `Bearer ${cfg.token}` } });
+      const q = res.ok ? await res.json() : null;
+      if (q && q.needed) {
+        await runOn("https://sellercentral.amazon.co.jp/vine/*", VINE_URL, mine);
+      }
+    }
+  } catch (e) { /* 次の回にやる */ }
 });
 
 // 画面側が終わったら、自分で開いた画面だけ閉じる

@@ -246,10 +246,16 @@ def fetch_orders(start: date, end: date) -> List[dict]:
         e = agg.setdefault(key, {
             "sku": sku, "asin": asin, "day": day,
             "units": 0, "vine_units": 0, "revenue": 0.0, "promo_discount": 0.0,
+            "vine_enrollment": "",
         })
         e["units"] += qty
         if is_vine:
             e["vine_units"] += qty
+            # 「vine.enrollment.<id>:<番号>」。Vineの画面の登録IDと同じもの
+            for pid in promo_ids.split(","):
+                pid = pid.strip()
+                if pid.lower().startswith("vine.enrollment."):
+                    e["vine_enrollment"] = pid.split(":")[0]
         e["revenue"] += price
         e["promo_discount"] += promo
         if asin and not e["asin"]:

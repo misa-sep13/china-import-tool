@@ -1222,6 +1222,8 @@ def _ads_auto_status(db):
             "asin": r.asin, "sku": r.sku, "name": r.name, "status": r.status,
             "rating": r.rating, "vine_since": iso(r.vine_since),
             "review_seen_at": iso(r.review_seen_at),
+            "vine_reviews": r.vine_reviews,
+            "vine_reviews_at": iso(r.vine_reviews_at),
             "campaign_id": r.campaign_id, "launched_at": iso(r.launched_at),
             "note": r.note,
         } for r in rows],
@@ -1325,6 +1327,34 @@ def ads_auto_check():
         return {"result": out, **_ads_auto_status(db)}
     except Exception as e:
         raise HTTPException(500, f"見回りに失敗しました: {e}")
+    finally:
+        db.close()
+
+
+@router.get("/auto/vine-needed")
+def ads_auto_vine_needed():
+    """拡張機能が聞く：Vineの画面を見に行く必要があるか（レビュー待ちがあるか）。"""
+    from app.models.ads_auto import AdsLaunch
+    db = SessionLocal()
+    try:
+        n = db.query(AdsLaunch).filter(AdsLaunch.status == "waiting").count()
+        return {"needed": n > 0, "waiting": n}
+    finally:
+        db.close()
+
+
+class VineReviewsIn(BaseModel):
+    items: list = []
+
+
+@router.post("/auto/vine-reviews")
+def ads_auto_vine_reviews(body: VineReviewsIn):
+    """拡張機能が、セラーセントラルのVineの画面のレビュー数を送ってくる。"""
+    from app.services.ads_auto_launch import apply_vine_reviews
+    db = SessionLocal()
+    try:
+        out = apply_vine_reviews(db, body.items)
+        return {**out, **_ads_auto_status(db)}
     finally:
         db.close()
 

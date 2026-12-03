@@ -391,6 +391,14 @@ def _migrate():
          "ALTER TABLE work_statuses ADD COLUMN step_followup BOOLEAN DEFAULT FALSE"),
 
         # 楽天：クーポンと商品名を連動させるか
+        ("daily_sales","vine_enrollment",
+         "ALTER TABLE daily_sales ADD COLUMN vine_enrollment VARCHAR"),
+        ("ads_launch","vine_enrollment",
+         "ALTER TABLE ads_launch ADD COLUMN vine_enrollment VARCHAR"),
+        ("ads_launch","vine_reviews",
+         "ALTER TABLE ads_launch ADD COLUMN vine_reviews INTEGER"),
+        ("ads_launch","vine_reviews_at",
+         "ALTER TABLE ads_launch ADD COLUMN vine_reviews_at TIMESTAMP"),
         ("rakuten_growth_settings","coupon_caps",
          "ALTER TABLE rakuten_growth_settings ADD COLUMN coupon_caps TEXT"),
         ("rakuten_growth_settings","coupon_exclude_suppliers",
