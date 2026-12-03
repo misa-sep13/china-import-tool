@@ -77,7 +77,7 @@ def summary(period: str, db: Session = Depends(get_db)):
         # 原価は「売れた数 × 1個あたり原価」。Vineも仕入れているので数に入れる
         cost = (v["units"]) * float(getattr(p, "cost_jpy", 0) or 0) if p else 0
         fee_rate = float(getattr(p, "amazon_fee_rate", 0.1) or 0.1) if p else 0.1
-        amazon_fee = v["revenue"] * fee_rate
+        amazon_fee = max(0.0, v["revenue"] - v["promo"]) * fee_rate
         fba_fee = (v["units"] - v["vine_units"]) * float(
             getattr(p, "fba_fee", 0) or 0) if p else 0
         profit = v["revenue"] - v["promo"] - cost - amazon_fee - fba_fee

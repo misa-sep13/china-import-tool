@@ -289,6 +289,17 @@ def compare(p: PreviewIn, db: Session = Depends(get_db)):
     }
 
 
+@router.post("/sync-vine")
+def sync_vine(start: str = Query(...), end: str = Query(...),
+              db: Session = Depends(get_db)):
+    """注文レポートから、Vineの数とプロモの値引きを書き足す（過去の分を直すとき）。"""
+    try:
+        return daily_sales_sync.sync_vine(db, date.fromisoformat(start),
+                                          date.fromisoformat(end))
+    except amazon_reports.ReportError as e:
+        raise HTTPException(status_code=502, detail=str(e))
+
+
 @router.get("/debug/report")
 def debug_report(kind: str = Query("orders", pattern="^(orders|ledger)$"),
                  start: str = Query(...), end: str = Query(...), sku: str = ""):

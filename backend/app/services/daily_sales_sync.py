@@ -202,6 +202,41 @@ def sync_order_metrics(db: Session, start: date, end: date,
             "next_offset": done if done < len(all_asins) else None}
 
 
+def sync_vine(db: Session, start: date, end: date) -> dict:
+    """注文レポートから、Vineの数とプロモの値引きだけを書き足す。
+
+    日々の販売数は売上API（orderMetrics）から取っているが、そちらには
+    Vineの区別もプロモの値引きも無い。Vineは定価で「売れた」ことになり、
+    売上・利益が多く出るうえ、Vineのあとの広告も始まらない。
+    販売数そのものは売上APIのままにして、ここでは2つの列だけ直す。
+    """
+    from app.models.daily_sales import DailySales
+    got: dict = {}
+    for s, e in _ranges(start, end):
+        for x in amazon_reports.fetch_orders(s, e):
+            got[(x["sku"], x["day"])] = x
+    vine_total, rows = 0, 0
+    for (sku, day), x in got.items():
+        row = (db.query(DailySales)
+               .filter(DailySales.sku == sku, DailySales.day == day).first())
+        if row is None:
+            # 売上APIに無い日（同じASINに複数SKUがある等）はレポートの数で入れる
+            _upsert(db, sku, day, asin=x.get("asin") or None,
+                    units=x["units"], revenue=x["revenue"],
+                    vine_units=x["vine_units"],
+                    promo_discount=x["promo_discount"])
+        else:
+            row.vine_units = min(x["vine_units"], max(row.units or 0, x["units"]))
+            row.promo_discount = x["promo_discount"]
+            if x["vine_units"] and (row.units or 0) < x["units"]:
+                row.units = x["units"]
+        vine_total += x["vine_units"]
+        rows += 1
+    db.commit()
+    return {"from": str(start), "to": str(end), "rows": rows,
+            "vine_units": vine_total}
+
+
 def daily_tick(db: Session, min_hours: int = 20,
                back_days: int = 10) -> dict:
     """1日に1回、売上APIから日別実績をつめる。
@@ -229,6 +264,13 @@ def daily_tick(db: Session, min_hours: int = 20,
         row.last_run_at = now
         db.commit()
         raise
+    # Vineの数とプロモの値引きは注文レポートにしか無い。
+    # 取れなくても日販は入っているので、止めずに記録だけする
+    try:
+        out["vine"] = sync_vine(db, start, end)
+    except Exception as ex:
+        log.warning("Vineの取り込みに失敗: %s", ex)
+        out["vine_error"] = str(ex)[:200]
     # sync_order_metrics が commit するので、取り直してから書く
     row = _sync_row(db, "order_metrics")
     row.last_day = end
