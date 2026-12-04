@@ -1355,14 +1355,35 @@ def ads_auto_vine_watch(reset: bool = False):
         db.close()
 
 
+class VineEligibleIn(BaseModel):
+    items: list = []
+
+
+@router.post("/auto/vine-eligible")
+def ads_auto_vine_eligible(body: VineEligibleIn):
+    """拡張機能が、Vineに出せる商品の一覧を送ってくる。"""
+    from app.services.vine_watch import save_eligible, daily_tick
+    db = SessionLocal()
+    try:
+        out = save_eligible(db, body.items)
+        return {**out, "watch": daily_tick(db)}
+    finally:
+        db.close()
+
+
 @router.get("/auto/vine-needed")
 def ads_auto_vine_needed():
-    """拡張機能が聞く：Vineの画面を見に行く必要があるか（レビュー待ちがあるか）。"""
+    """拡張機能が聞く：Vineの画面を見に行く必要があるか。
+
+    前は「レビュー待ちがあるときだけ」だった。いまは出し忘れの見張りが
+    「出せる商品の一覧」を毎日欲しがるので、いつでも見に行ってもらう。
+    1日1回に絞るのは拡張機能の側でやっている。
+    """
     from app.models.ads_auto import AdsLaunch
     db = SessionLocal()
     try:
         n = db.query(AdsLaunch).filter(AdsLaunch.status == "waiting").count()
-        return {"needed": n > 0, "waiting": n}
+        return {"needed": True, "waiting": n}
     finally:
         db.close()
 

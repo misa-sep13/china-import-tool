@@ -399,6 +399,9 @@ def _migrate():
          "ALTER TABLE ads_launch ADD COLUMN vine_reviews INTEGER"),
         ("ads_launch","vine_reviews_at",
          "ALTER TABLE ads_launch ADD COLUMN vine_reviews_at TIMESTAMP"),
+        # Vineに出せるかの判定は、Amazonの画面が使う口をそのまま持つ
+        ("vine_eligible","error_code",
+         "ALTER TABLE vine_eligible ADD COLUMN error_code VARCHAR"),
         # Vineに出すかどうかの判断が済んだ印（vine_watch.py）
         ("products","vine_done_at",
          "ALTER TABLE products ADD COLUMN vine_done_at TIMESTAMP"),

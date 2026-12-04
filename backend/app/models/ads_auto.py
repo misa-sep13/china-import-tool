@@ -80,3 +80,25 @@ class VineEnrollment(Base):
     reviews = Column(Integer, default=0)
     enrolled = Column(Integer, default=0)
     seen_at = Column(DateTime)
+
+
+class VineEligible(Base):
+    """Amazonが「Vineに出せる」と言っている商品。
+
+    セラーセントラルのVineの画面が使う口（get-eligible-asins）を、拡張機能
+    が毎日まるごと送ってくる。
+    バリエーションが揃っているか・そもそも対象かは、こちらで在庫から
+    推し量るよりAmazonに聞いたほうが確かだった。実際、FBA在庫から
+    見当を付けたときは対象外の商品まで拾ってしまった。
+    """
+    __tablename__ = "vine_eligible"
+
+    asin = Column(String, primary_key=True)       # だいたい親ASIN
+    name = Column(String)
+    asin_type = Column(String)
+    status = Column(String)                       # NOT_ENROLLED など
+    # 「登録したいユニット（在庫あり）」。0 のあいだは登録できない
+    num_available = Column(Integer, default=0)
+    suggested = Column(Integer, default=0)        # Amazonのすすめる数
+    error_code = Column(String)
+    seen_at = Column(DateTime)

@@ -35,6 +35,33 @@
     return out;
   }
 
+  // Vineに出せる商品。画面の「Amazon Vineで取り扱うことのできる製品」。
+  // numAvailable が「登録したいユニット（在庫あり）」で、0 のあいだは
+  // バリエーションが揃っていないので登録できない
+  async function eligible() {
+    const out = [];
+    for (let page = 1; page <= 10; page++) {
+      const res = await fetch(
+        `/vine/api/get-eligible-asins?sort=APM_RANK_ASC&page_size=50&page_index=${page}`,
+        { credentials: "same-origin", headers: { Accept: "application/json" },
+          cache: "no-cache" });
+      if (!res.ok) throw new Error(`出せる商品の一覧が読めません HTTP ${res.status}`);
+      const j = await res.json();
+      const got = j.eligibleAsins || [];
+      out.push(...got.map((e) => ({
+        asin: e.asin,
+        name: (e.productName || "").slice(0, 300),
+        asin_type: e.asinType || "",
+        status: e.status || "",
+        num_available: e.numAvailable || 0,
+        suggested: e.suggestedEnrollmentQuantity || 0,
+        error_code: e.errorCode || "",
+      })));
+      if (!got.length || out.length >= (j.totalItems || 0)) break;
+    }
+    return out;
+  }
+
   async function run() {
     const cfg = await chrome.storage.local.get(["backend", "token"]);
     if (!cfg.token) return;
@@ -42,6 +69,14 @@
     const res = await chrome.runtime.sendMessage({
       type: "rows", backend: cfg.backend || DEFAULT_BACKEND, token: cfg.token,
       path: "/api/ads/auto/vine-reviews", payload: { items } });
+
+    // 出せる商品の一覧は、読めなくてもレビュー数の取り込みは止めない
+    try {
+      await chrome.runtime.sendMessage({
+        type: "rows", backend: cfg.backend || DEFAULT_BACKEND, token: cfg.token,
+        path: "/api/ads/auto/vine-eligible", payload: { items: await eligible() } });
+    } catch (e) { /* 次の回にやる */ }
+
     if (res && res.ok) {
       // 今日はもう見た。失敗したら次の回にもう一度来る
       await chrome.storage.local.set({ vine_day: new Date().toDateString() });
