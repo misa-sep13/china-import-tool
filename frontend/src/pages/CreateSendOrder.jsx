@@ -398,13 +398,26 @@ export default function CreateSendOrder({ onCreated, channel = 'amazon' } = {}) 
   const load = useCallback(async () => {
     setErr('')
     try {
-      const [o, list] = await Promise.all([
+      // 注文は新しい順に返ってくる。1ページ（100件）だけ読んでいたため、
+      // 発注から日が経って後ろへ押し出された注文が画面に出てこなかった
+      // （a025_white・a023_orange が倉庫に着いているのに出なかった）。
+      // 確かめ（send_check）は5ページぶん見ているので、そちらに揃える
+      const fetchOrders = async () => {
+        const items = []
+        for (let page = 1; page <= 5; page++) {
+          const r = await api.get('/taotaro/orders', { params: { page, limit: 100 } })
+          items.push(...(r.data.items || []))
+          if (!r.data.has_more_pages) break
+        }
+        return items
+      }
+      const [o, items] = await Promise.all([
         api.get('/taotaro/ship-options'),
-        api.get('/taotaro/orders', { params: { page: 1, limit: 100 } }),
+        fetchOrders(),
       ])
       setOpts(o.data)
-      // 入庫済み（state 4）だけが配送依頼に入れられる
-      const arrived = (list.data.items || []).filter(x => x.state === 4)
+      // 入庫済み（state 4）で、まだどの便にも入っていないものが対象
+      const arrived = items.filter(x => x.state === 4 && !x.sid)
       // Amazon／楽天の振り分けと自社の商品名は、商品マスタだけで決まるので先に取る。
       // セット組みの確かめ（タオタロウを読むので遅い）を待たずに出す
       try {
