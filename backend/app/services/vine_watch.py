@@ -154,23 +154,32 @@ def daily_tick(db) -> dict:
         done = (any(m.enrolled for m in members)
                 or any(m.asin in vined for m in members))
 
+        ready = [m for m in members if (m.num_available or 0) > 0]
+        name = _short(members[0].name, key)
         r = runs.get(run_key)
-        if r is not None:
-            if done and r.status == "open":
+
+        if done:
+            # 出したあと。立ててあれば済みにする
+            if r is not None and r.status == "open":
                 r.status = "done"
                 r.done_at = now
                 r.done_note = "Vineに登録されたので済みにしました"
             continue
-        if done:
-            continue
 
-        ready = [m for m in members if (m.num_available or 0) > 0]
-        name = _short(members[0].name, key)
         if len(ready) < len(members):
+            # まだ色が欠けていて登録できない。立ててあれば引っ込める
+            # （出せないものを並べておいても、やることが埋まるだけ）
+            if r is not None and r.status == "open":
+                db.delete(r)
+                runs.pop(run_key, None)
             waiting.append({"name": name, "ready": len(ready),
                             "of": len(members),
                             "missing": [m.sku or m.asin for m in members
                                         if (m.num_available or 0) <= 0]})
+            continue
+
+        if r is not None:
+            # 済みにしてあるもの（出さないと決めた）は立て直さない
             continue
 
         db.add(SecretaryRun(
