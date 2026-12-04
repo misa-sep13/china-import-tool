@@ -1332,6 +1332,23 @@ def ads_auto_check():
         db.close()
 
 
+@router.post("/auto/vine-watch")
+def ads_auto_vine_watch():
+    """今すぐ見回る（新商品が届いていたら「Vineに出すか決める」を立てる）。
+
+    ふだんは1時間ごとに勝手に走る。入れたばかりのときや、納品が
+    届いた直後に確かめたいときのために、押せる口も出しておく。
+    """
+    from app.services.vine_watch import daily_tick
+    db = SessionLocal()
+    try:
+        return {"result": daily_tick(db)}
+    except Exception as e:
+        raise HTTPException(500, f"見回りに失敗しました: {e}")
+    finally:
+        db.close()
+
+
 @router.get("/auto/vine-needed")
 def ads_auto_vine_needed():
     """拡張機能が聞く：Vineの画面を見に行く必要があるか（レビュー待ちがあるか）。"""
