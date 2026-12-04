@@ -1333,7 +1333,7 @@ def ads_auto_check():
 
 
 @router.post("/auto/vine-watch")
-def ads_auto_vine_watch():
+def ads_auto_vine_watch(reset: bool = False):
     """今すぐ見回る（新商品が届いていたら「Vineに出すか決める」を立てる）。
 
     ふだんは1時間ごとに勝手に走る。入れたばかりのときや、納品が
@@ -1342,6 +1342,12 @@ def ads_auto_vine_watch():
     from app.services.vine_watch import daily_tick
     db = SessionLocal()
     try:
+        if reset:
+            # 判断の決まりを変えたときに、一度まっさらから見直す
+            from app.models.product import Product
+            db.query(Product).update({Product.vine_done_at: None},
+                                     synchronize_session=False)
+            db.commit()
         return {"result": daily_tick(db)}
     except Exception as e:
         raise HTTPException(500, f"見回りに失敗しました: {e}")
