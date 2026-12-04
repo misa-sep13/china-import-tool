@@ -52,11 +52,19 @@ def _vined_asins(db) -> set:
     return out
 
 
+# これだけ売れていれば、もう立ち上がった商品とみなす。
+# 「1個でも売れたら」にすると、色違いがたまたま1つ売れただけの
+# 新商品まで対象から外れてしまう（帽子収納がそうだった）
+SOLD_ENOUGH = 10
+
+
 def _sold_skus(db) -> set:
-    """一度でも売れたことのあるSKU。"""
+    """もう立ち上がっているSKU。Vineは今さら要らない。"""
+    from sqlalchemy import func
     from app.models.daily_sales import DailySales
-    return {s for (s,) in db.query(DailySales.sku)
-            .filter(DailySales.units > 0).distinct().all() if s}
+    rows = (db.query(DailySales.sku, func.sum(DailySales.units))
+            .group_by(DailySales.sku).all())
+    return {s for s, n in rows if s and (n or 0) >= SOLD_ENOUGH}
 
 
 def _short(name: str, sku: str = "") -> str:
