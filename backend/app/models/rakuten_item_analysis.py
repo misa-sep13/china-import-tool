@@ -162,3 +162,39 @@ class RakutenSaleJob(Base):
     error = Column(Text)
     created_at = Column(DateTime(timezone=True), server_default=func.now())
     updated_at = Column(DateTime, server_default=func.now(), onupdate=func.now())
+
+
+class RakutenItemDaily(Base):
+    """R-Karte「商品ページ分析」の日次（商品ごと・1日ごと）。
+
+    Chromeの拡張が毎日、前日まで抜けている日を取って送ってくる。
+    売上 ＝ アクセス人数 × 転換率 × 客単価 の、どこが日々動いたかを見る元データ。
+    SEOの順位（seo_rankings）と並べて、「順位は上がったのに買われない」等を見分ける。
+    """
+    __tablename__ = "rakuten_item_daily"
+    __table_args__ = (UniqueConstraint("day", "manage_number",
+                                       name="uq_item_daily_day_item"),)
+
+    id = Column(Integer, primary_key=True)
+    day = Column(Date, nullable=False, index=True)
+    manage_number = Column(String, nullable=False, index=True)   # 商品管理番号
+    item_id = Column(String)
+    name = Column(String)
+    sales = Column(Float, default=0)          # 売上
+    orders = Column(Integer, default=0)       # 売上件数
+    units = Column(Integer, default=0)        # 売上個数
+    access = Column(Integer, default=0)       # アクセス人数
+    uu = Column(Integer, default=0)           # ユニークユーザー数
+    cvr = Column(Float, default=0)            # 転換率（%）
+    aov = Column(Float, default=0)            # 客単価
+    new_buyers = Column(Integer, default=0)
+    repeat_buyers = Column(Integer, default=0)
+    stay_sec = Column(Float, default=0)       # 滞在時間（秒）
+    bounce = Column(Integer, default=0)       # 直帰数
+    exit_rate = Column(Float, default=0)      # 離脱率（%）
+    bookmark_add = Column(Integer, default=0)     # お気に入り登録（その日）
+    bookmark_total = Column(Integer, default=0)   # お気に入り総数
+    inventory = Column(Integer)               # 在庫
+    reviews = Column(Integer)                 # レビュー数（R-Karteの値）
+    updated_at = Column(DateTime, server_default=func.now(), onupdate=func.now())
+

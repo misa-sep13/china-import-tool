@@ -1,8 +1,8 @@
 {
   "manifest_version": 3,
   "name": "輸入管理ツール連携（楽天RMS・Amazon）",
-  "version": "1.5",
-  "description": "楽天RMSの広告実績の取り込み・RPPの止め/再開・商品名の付け外し、楽天の検索順位、AmazonのVineレビュー数を、画面を触らずに輸入管理ツールとやり取りする",
+  "version": "1.6",
+  "description": "楽天RMSの広告実績・R-Karteの商品別日次・検索順位の取り込み、RPPの止め/再開・商品名の付け外し、AmazonのVineレビュー数を、画面を触らずに輸入管理ツールとやり取りする",
   "permissions": [
     "storage",
     "alarms"
@@ -10,6 +10,7 @@
   "host_permissions": [
     "https://ad.rms.rakuten.co.jp/*",
     "https://item.rms.rakuten.co.jp/*",
+    "https://datatool.rms.rakuten.co.jp/*",
     "https://search.rakuten.co.jp/*",
     "https://sellercentral.amazon.co.jp/*",
     "https://china-import-tool.onrender.com/*"
@@ -51,6 +52,15 @@
       ],
       "js": [
         "rakuten-seo.js"
+      ],
+      "run_at": "document_idle"
+    },
+    {
+      "matches": [
+        "https://datatool.rms.rakuten.co.jp/access/item*"
+      ],
+      "js": [
+        "rkarte-item.js"
       ],
       "run_at": "document_idle"
     }

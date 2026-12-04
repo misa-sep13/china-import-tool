@@ -108,6 +108,78 @@ async def import_item_csv(files: list[UploadFile] = File(...), db: Session = Dep
     return {"imported": done}
 
 
+class ItemDailyIn(BaseModel):
+    day: date
+    items: list = []
+
+
+@router.get("/item-daily/missing")
+def item_daily_missing(days: int = 35, db: Session = Depends(get_db)):
+    """拡張機能が聞く：R-Karteの日次で、まだ入っていない日（古い順・前日まで）。"""
+    from datetime import timedelta as _td
+    from app.models.rakuten_item_analysis import RakutenItemDaily
+    have = {r[0] for r in db.query(RakutenItemDaily.day).distinct().all()}
+    # Renderは世界時。朝9時前でも日本の「昨日」にする
+    from datetime import datetime as _dt, timezone as _tz
+    today = _dt.now(_tz(_td(hours=9))).date()
+    end = today - _td(days=1)
+    want = [end - _td(days=i) for i in range(days)]
+    return {"days": sorted(d.isoformat() for d in want if d not in have)}
+
+
+@router.post("/item-daily")
+def item_daily_import(body: ItemDailyIn, db: Session = Depends(get_db)):
+    """拡張機能が送ってくる、R-Karte「商品ページ分析」の1日ぶん（get-item-list の data）。"""
+    from app.models.rakuten_item_analysis import RakutenItemDaily
+
+    def g(d, k, default=0):
+        v = (d or {}).get(k)
+        return default if v is None else v
+
+    db.query(RakutenItemDaily).filter(RakutenItemDaily.day == body.day).delete()
+    n = 0
+    for x in body.items or []:
+        it = x.get("item") or {}
+        mn = it.get("mngNumber")
+        if not mn:
+            continue
+        sf, at, ex = x.get("salesFormula") or {}, x.get("attraction") or {}, x.get("excursion") or {}
+        bm, inv = x.get("bookmark") or {}, x.get("inventory") or {}
+        db.add(RakutenItemDaily(
+            day=body.day, manage_number=mn, item_id=str(it.get("itemId") or ""),
+            name=(it.get("itemName") or "")[:200],
+            sales=g(sf, "salesAll"), orders=g(sf, "orderCountAll"), units=g(sf, "unitsAll"),
+            access=g(sf, "visitAll"), uu=g(sf, "uuAll"), cvr=g(sf, "cvrAll"), aov=g(sf, "aovAll"),
+            new_buyers=g(at, "newPurchaserAll"), repeat_buyers=g(at, "repeaterPurchaserAll"),
+            reviews=at.get("reviewAll"),
+            stay_sec=g(ex, "durationAll"), bounce=g(ex, "bounceCountAll"),
+            exit_rate=g(ex, "exitRateAll"),
+            bookmark_add=g(bm, "bookmarkAdd"), bookmark_total=g(bm, "bookmarkTotal"),
+            inventory=inv.get("inventory"),
+        ))
+        n += 1
+    db.commit()
+    return {"day": body.day.isoformat(), "items": n}
+
+
+@router.get("/item-daily")
+def item_daily_list(manage_number: str = "", days: int = 30, db: Session = Depends(get_db)):
+    """日次の実績を見る（商品を絞れる）。"""
+    from datetime import timedelta as _td
+    from app.models.rakuten_item_analysis import RakutenItemDaily
+    q = db.query(RakutenItemDaily).filter(
+        RakutenItemDaily.day >= date.today() - _td(days=days))
+    if manage_number:
+        q = q.filter(RakutenItemDaily.manage_number == manage_number)
+    rows = q.order_by(RakutenItemDaily.day.desc(), RakutenItemDaily.manage_number).all()
+    return {"rows": [{
+        "day": r.day.isoformat(), "manage_number": r.manage_number, "name": r.name,
+        "sales": r.sales, "orders": r.orders, "units": r.units, "access": r.access,
+        "cvr": r.cvr, "aov": r.aov, "bookmark_add": r.bookmark_add,
+        "inventory": r.inventory, "stay_sec": r.stay_sec,
+    } for r in rows]}
+
+
 @router.get("/periods")
 def list_periods(db: Session = Depends(get_db)):
     rows = (db.query(RakutenItemAnalysis.period_from, RakutenItemAnalysis.period_to)

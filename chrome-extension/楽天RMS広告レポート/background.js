@@ -88,6 +88,7 @@ chrome.runtime.onMessage.addListener((msg, _sender, reply) => {
 // 実行できないので、開くのを待たずに自分で開きに行く。開いた画面は終わったら閉じる。
 const DEFAULT_BACKEND_BG = "https://china-import-tool.onrender.com";
 const RPP_URL = "https://ad.rms.rakuten.co.jp/rpp/reports";
+const KARTE_URL = "https://datatool.rms.rakuten.co.jp/access/item";
 const VINE_URL = "https://sellercentral.amazon.co.jp/vine/enrollments";
 const EVERY_MIN = 60;
 const CLOSE_AFTER_MIN = 15;   // ログインが切れて止まった画面を閉じる
@@ -171,6 +172,15 @@ chrome.alarms.onAlarm.addListener(async (alarm) => {
       if (q && q.needed) {
         await runOn("https://sellercentral.amazon.co.jp/vine/*", VINE_URL, mine);
       }
+    }
+  } catch (e) { /* 次の回にやる */ }
+
+  // 1日1回、R-Karteの商品ごとの日次（アクセス・転換率など）を取る。
+  // 前日分は朝に出そろうので9時以降。送れたら rkarte-item.js が今日の印を付ける
+  try {
+    const { karte_day } = await chrome.storage.local.get(["karte_day"]);
+    if (karte_day !== new Date().toDateString() && new Date().getHours() >= 9) {
+      await runOn("https://datatool.rms.rakuten.co.jp/access/item*", KARTE_URL, mine);
     }
   } catch (e) { /* 次の回にやる */ }
 

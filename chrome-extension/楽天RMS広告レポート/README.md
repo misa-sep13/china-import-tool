@@ -69,3 +69,9 @@
 - 会社・自宅の2台のどちらでも動く。先に名乗った方だけが取る（2時間）。途中で閉じても、残りを次の回に取る。
 - URLに `crk_seo` の印がある画面でだけ動く。ふつうに楽天で検索しているときは何もしない。
 - 以前の `scripts/check_seo_rankings_local.py`（タスクスケジューラ）は、こちらが動くのを確かめたら止める。
+
+## 1.6：R-Karteの商品ごとの日次（rkarte-item.js）
+- 1日1回（9時以降）、R-Karte「商品ページ分析」を裏で開き、ツールに「まだ入っていない日」
+  （`GET /api/rakuten/growth/item-daily/missing`、前日まで最大35日）を聞いて、その日の
+  `/access/item/get-item-list/` を読み `/api/rakuten/growth/item-daily` へ送る。読むだけ。
+- 商品ごとのアクセス人数・転換率・売上・客単価・お気に入り・在庫・滞在時間が1日単位で貯まる。
