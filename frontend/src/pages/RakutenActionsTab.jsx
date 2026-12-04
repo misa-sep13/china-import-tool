@@ -31,13 +31,50 @@ export default function RakutenActionsTab({ reloadKey }) {
     await api.patch(`/rakuten/growth/actions/${a.id}`, { ...a, status: 'stopped', end_date: a.end_date || today() })
     load()
   }
+  const decide = async (a, decision) => {
+    try { await api.post(`/rakuten/growth/actions/${a.id}/decide`, { decision }); load() }
+    catch (e) { setMsg(e.response?.data?.detail || e.message) }
+  }
   const del = async (a) => {
     if (!window.confirm('この記録を消しますか？')) return
     await api.delete(`/rakuten/growth/actions/${a.id}`); load()
   }
 
+  const asks = rows.filter(a => a.status === 'proposed' || a.status === 'approved')
+  const done = rows.filter(a => a.status !== 'proposed' && a.status !== 'approved')
+
   return (
     <div>
+      {asks.length > 0 && (
+        <div style={{ ...card, borderColor: '#93c5fd', background: '#f8fbff' }}>
+          <div style={{ fontWeight: 700, marginBottom: 4 }}>🤖 クロコの提案</div>
+          <div style={{ fontSize: 12, color: '#64748b', marginBottom: 8 }}>
+            毎朝、アクセス・転換率・SEO順位・RPPを見て出した案です。OKを押すと、次の見回りでクロコが実行します
+            （ツールでできないものはLINEでお願いします）。実行した日から効き目を数え、7日後・14日後に結果を書き足します。
+          </div>
+          {asks.map(a => (
+            <div key={a.id} style={{ borderTop: '1px solid #e2e8f0', padding: '8px 0', display: 'flex', gap: 12, alignItems: 'flex-start' }}>
+              <div style={{ flex: 1, fontSize: 13 }}>
+                <b>{a.manage_number || '店全体'}</b>　{KIND[a.kind] || a.kind}：{a.detail}
+                {a.note && <div style={{ fontSize: 12, color: '#475569', whiteSpace: 'pre-wrap', marginTop: 2 }}>{a.note}</div>}
+                <div style={{ fontSize: 11, color: '#94a3b8' }}>{a.start_date} の提案</div>
+              </div>
+              {a.status === 'proposed' ? (
+                <div style={{ whiteSpace: 'nowrap' }}>
+                  <button onClick={() => decide(a, 'ok')} style={{ background: '#2563eb', color: '#fff', border: 0, borderRadius: 6, padding: '4px 12px' }}>OK</button>
+                  <button onClick={() => decide(a, 'no')} style={{ marginLeft: 6 }}>見送り</button>
+                </div>
+              ) : (
+                <div style={{ whiteSpace: 'nowrap', fontSize: 12, color: '#15803d' }}>
+                  OK済み・実行待ち
+                  <button onClick={() => decide(a, 'done')} style={{ marginLeft: 6 }} title="自分でやったとき">やった</button>
+                </div>
+              )}
+            </div>
+          ))}
+        </div>
+      )}
+
       <div style={card}>
         <div style={{ fontWeight: 700, marginBottom: 8 }}>✍ やったことを記録する</div>
         <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', fontSize: 13, alignItems: 'center' }}>
@@ -67,16 +104,16 @@ export default function RakutenActionsTab({ reloadKey }) {
             <th style={{ textAlign: 'right' }}>前 /日</th><th style={{ textAlign: 'right' }}>後 /日</th>
             <th style={{ textAlign: 'right' }}>増減</th><th></th></tr></thead>
           <tbody>
-            {rows.map(a => {
+            {done.map(a => {
               const e = a.effect || {}
               const c = e.change_pct
               return (
-                <tr key={a.id} style={{ borderTop: '1px solid #f1f5f9', opacity: a.status === 'stopped' ? 0.6 : 1 }}>
+                <tr key={a.id} style={{ borderTop: '1px solid #f1f5f9', opacity: a.status === 'stopped' || a.status === 'rejected' ? 0.5 : 1 }}>
                   <td style={{ padding: 4 }}>{a.start_date?.slice(5)}</td>
                   <td>{a.end_date?.slice(5) || ''}</td>
                   <td><b>{a.manage_number || '店全体'}</b></td>
-                  <td>{KIND[a.kind] || a.kind}{a.source === 'proposal' ? ' 🤖' : ''}</td>
-                  <td>{a.detail}{a.note && <div style={{ fontSize: 12, color: '#64748b' }}>{a.note}</div>}</td>
+                  <td>{KIND[a.kind] || a.kind}{a.source === 'proposal' || a.source === 'claude' ? ' 🤖' : ''}{a.status === 'rejected' ? '（見送り）' : ''}</td>
+                  <td>{a.detail}{a.note && <div style={{ fontSize: 12, color: '#64748b', whiteSpace: 'pre-wrap' }}>{a.note}</div>}</td>
                   <td style={{ textAlign: 'right' }}>{e.before_per_day ?? ''}</td>
                   <td style={{ textAlign: 'right' }}>{e.waiting ? 'まだ' : (e.after_per_day ?? '')}</td>
                   <td style={{ textAlign: 'right', color: c > 0 ? '#15803d' : c < 0 ? '#b91c1c' : '#64748b' }}>
@@ -84,13 +121,13 @@ export default function RakutenActionsTab({ reloadKey }) {
                     {e.days_after ? <span style={{ color: '#94a3b8', fontSize: 11 }}>（{e.days_after}日{e.in_ss ? '・SS' : ''}）</span> : ''}
                   </td>
                   <td style={{ whiteSpace: 'nowrap' }}>
-                    {a.status !== 'stopped' && <button onClick={() => stop(a)}>やめた</button>}
+                    {(a.status === 'done' || a.status === 'planned') && <button onClick={() => stop(a)}>やめた</button>}
                     <button onClick={() => del(a)} style={{ marginLeft: 4 }}>消す</button>
                   </td>
                 </tr>
               )
             })}
-            {!rows.length && <tr><td colSpan={9} style={{ padding: 8, color: '#64748b' }}>まだ記録がありません</td></tr>}
+            {!done.length && <tr><td colSpan={9} style={{ padding: 8, color: '#64748b' }}>まだ記録がありません</td></tr>}
           </tbody>
         </table>
       </div>

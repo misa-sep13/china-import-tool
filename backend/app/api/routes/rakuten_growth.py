@@ -588,9 +588,13 @@ def _units_by_item(db, f: date, t: date) -> dict:
     return out
 
 
+# まだやっていない案（Claudeの提案・OK待ち・OK済みで未実行・見送り）は効き目を出さない
+WAITING_STATUSES = ("proposed", "approved", "rejected")
+
+
 def _effect(db, a) -> dict:
     """始める前14日と、始めてから（最大14日・今日まで）の1日あたり販売数を比べる。"""
-    if not a.start_date:
+    if not a.start_date or a.status in WAITING_STATUSES:
         return {}
     today = date.today()
     # 今日の分はまだ途中なので、昨日までで比べる
@@ -927,3 +931,244 @@ def list_titles(db: Session = Depends(get_db)):
              "revert_at": j.revert_at.isoformat() if j.revert_at else None,
              "original_title": j.original_title, "applied_title": j.applied_title}
             for j in rows]
+
+
+# ===================== 毎日の見回り（Claudeが読む材料と、出した案） =====================
+# 毎朝、Claude（定期タスク）が /brief を読んで、売上を伸ばす手を1〜3個考え、
+# /proposals で「提案中」として残し、LINEで知らせる。社長が画面でOKを押したら
+# 次の回にClaudeが実行して「やった」にし、7日後・14日後に /brief の
+# reviews で効き目を見て、結果を note に書き足す。
+
+def _jst_today() -> date:
+    from datetime import datetime, timezone
+    return datetime.now(timezone(timedelta(hours=9))).date()
+
+
+def _sum_item_daily(db, f: date, t: date) -> dict:
+    """商品ごとの、期間中のアクセス・注文・売上など（R-Karteの日次）。"""
+    from sqlalchemy import func as F
+    from app.models.rakuten_item_analysis import RakutenItemDaily as D
+    rows = (db.query(D.manage_number, F.sum(D.access), F.sum(D.orders), F.sum(D.units),
+                     F.sum(D.sales), F.sum(D.bookmark_add), F.count(D.id))
+            .filter(D.day >= f, D.day <= t).group_by(D.manage_number).all())
+    out = {}
+    for mn, acc, od, un, sa, bm, n in rows:
+        acc, od = int(acc or 0), int(od or 0)
+        out[mn] = {"access": acc, "orders": od, "units": int(un or 0), "sales": int(sa or 0),
+                   "cvr": round(od / acc * 100, 2) if acc else 0.0,
+                   "fav": int(bm or 0), "days": int(n or 0)}
+    return out
+
+
+def _sum_rpp(db, f: date, t: date) -> dict:
+    from sqlalchemy import func as F
+    from app.models.rakuten_ad import RakutenAdItemDaily as R
+    rows = (db.query(R.manage_number, F.sum(R.clicks), F.sum(R.cost), F.sum(R.sales),
+                     F.sum(R.orders), F.max(R.bid))
+            .filter(R.day >= f, R.day <= t).group_by(R.manage_number).all())
+    return {mn: {"clicks": int(c or 0), "cost": int(co or 0), "sales": int(sa or 0),
+                 "orders": int(o or 0), "bid": int(b or 0),
+                 "roas": round(sa / co * 100) if co else None}
+            for mn, c, co, sa, o, b in rows}
+
+
+def _seo_by_item(db, today: date) -> dict:
+    """商品ごとのSEO順位：今・7日前・30日で一番よかった順位（圏外はNone）。"""
+    from datetime import datetime
+    from app.models.seo import SeoKeyword, SeoRanking
+    kws = {k.id: k for k in db.query(SeoKeyword).filter(SeoKeyword.is_active == True).all()}  # noqa: E712
+    since = datetime.combine(today - timedelta(days=30), datetime.min.time())
+    rows = (db.query(SeoRanking.seo_keyword_id, SeoRanking.rank, SeoRanking.checked_at)
+            .filter(SeoRanking.checked_at >= since,
+                    SeoRanking.seo_keyword_id.in_(list(kws) or [0]))
+            .order_by(SeoRanking.checked_at).all())
+    hist = {}
+    for kid, rank, at in rows:
+        hist.setdefault(kid, []).append((at.date(), rank))
+    out = {}
+    for kid, k in kws.items():
+        h = hist.get(kid) or []
+        if not h:
+            continue
+        now_day, now = h[-1]
+        if (today - now_day).days > 3:
+            continue          # しばらく取れていない語は出さない
+        ago = [r for d, r in h if (now_day - d).days >= 7]
+        ranks = [r for _, r in h if r]
+        out.setdefault(k.product_sku or "", []).append({
+            "kw": k.keyword, "now": now, "d7": ago[-1] if ago else None,
+            "best30": min(ranks) if ranks else None})
+    return out
+
+
+def _review_action(db, a, days: int) -> dict:
+    """やったことの、始める前14日と始めてからdays日の比べ（アクセス・転換率・売上・RPP）。"""
+    f, t = a.start_date, a.start_date + timedelta(days=days - 1)
+    bf, bt = a.start_date - timedelta(days=14), a.start_date - timedelta(days=1)
+    mn = a.manage_number or ""
+
+    def per_day(d, n):
+        if mn:
+            d = d.get(mn) or {}
+        else:  # 店全体
+            tot = {}
+            for v in d.values():
+                for k2, v2 in v.items():
+                    if isinstance(v2, (int, float)) and v2 is not None:
+                        tot[k2] = tot.get(k2, 0) + v2
+            d = tot
+        acc, od = d.get("access", 0), d.get("orders", 0)
+        return {"access": round(acc / n, 1), "orders": round(od / n, 2),
+                "sales": round(d.get("sales", 0) / n), "cvr": round(od / acc * 100, 2) if acc else 0.0}
+
+    before = per_day(_sum_item_daily(db, bf, bt), 14)
+    after = per_day(_sum_item_daily(db, f, t), days)
+    rb, ra = _sum_rpp(db, bf, bt).get(mn), _sum_rpp(db, f, t).get(mn)
+    w = _ss_window(f)
+    return {"id": a.id, "manage_number": mn, "kind": a.kind, "detail": a.detail,
+            "start_date": f.isoformat(), "after_days": days, "note": a.note,
+            "in_ss": not (t < w["start"] or f > w["end"]),
+            "before_per_day": before, "after_per_day": after,
+            "rpp_before": rb, "rpp_after": ra}
+
+
+@router.get("/brief")
+def daily_brief(db: Session = Depends(get_db)):
+    """毎朝Claudeが読む材料。昨日までの7日と、その前の7日を商品ごとに並べる。"""
+    from app.models.rakuten_item_analysis import RakutenAction, RakutenItemDaily as D
+    today = _jst_today()
+    y = today - timedelta(days=1)
+    last = _sum_item_daily(db, y - timedelta(days=6), y)
+    prev = _sum_item_daily(db, y - timedelta(days=13), y - timedelta(days=7))
+    rpp = _sum_rpp(db, y - timedelta(days=6), y)
+    seo = _seo_by_item(db, today)
+    latest = db.query(D.day).order_by(D.day.desc()).first()
+    inv, names = {}, {}
+    if latest:
+        for r in db.query(D).filter(D.day == latest[0]).all():
+            inv[r.manage_number] = r.inventory
+            names[r.manage_number] = (r.name or "")[:40]
+
+    items = []
+    for mn in set(last) | set(prev) | set(rpp):
+        L, P = last.get(mn) or {}, prev.get(mn) or {}
+        if not L.get("access") and not P.get("access") and mn not in rpp:
+            continue
+        items.append({"mn": mn, "name": names.get(mn, ""), "stock": inv.get(mn),
+                      "last7": L or None, "prev7": P or None,
+                      "rpp7": rpp.get(mn), "seo": seo.get(mn) or []})
+    items.sort(key=lambda x: -((x["last7"] or {}).get("sales", 0)))
+
+    daily = []
+    from sqlalchemy import func as F
+    for d, acc, od, sa in (db.query(D.day, F.sum(D.access), F.sum(D.orders), F.sum(D.sales))
+                           .filter(D.day >= y - timedelta(days=13)).group_by(D.day)
+                           .order_by(D.day).all()):
+        daily.append({"day": d.isoformat(), "access": int(acc or 0),
+                      "orders": int(od or 0), "sales": int(sa or 0)})
+
+    acts = (db.query(RakutenAction).filter(RakutenAction.start_date >= today - timedelta(days=45))
+            .order_by(RakutenAction.start_date.desc()).all())
+    open_ = [{"id": a.id, "mn": a.manage_number, "kind": a.kind, "detail": a.detail,
+              "status": a.status, "source": a.source, "start_date": a.start_date.isoformat(),
+              "note": a.note} for a in acts]
+    # 7日・14日たったものは、効き目を並べる（Claudeが判定してnoteに書き足す）
+    reviews = []
+    for a in acts:
+        if a.status != "done" or not a.start_date:
+            continue
+        el = (y - a.start_date).days + 1
+        for n in (7, 14):
+            tag = f"【{n}日後】"
+            if el >= n and tag not in (a.note or ""):
+                reviews.append(_review_action(db, a, n))
+                break
+    w = _ss_window(today)
+    return {"today": today.isoformat(), "data_to": y.isoformat(),
+            "item_daily_latest": latest[0].isoformat() if latest else None,
+            "ss": {"key": w["key"], "start": w["start"].isoformat(), "end": w["end"].isoformat()},
+            "shop_daily": daily, "items": items, "actions": open_, "reviews": reviews}
+
+
+class ProposalIn(BaseModel):
+    manage_number: str = ""
+    kind: str = "other"
+    detail: str            # 何をするか（例：商品名の頭に「クリスマス」を足す）
+    why: str = ""          # なぜ（数字の根拠）
+    how: str = ""          # 実行のしかた（ツールでやる／人の手で など）
+
+
+@router.post("/proposals")
+def add_proposals(body: list[ProposalIn], db: Session = Depends(get_db)):
+    """Claudeの案を「提案中」で残す。同じ商品・同じ内容がまだ提案中なら足さない。"""
+    from app.models.rakuten_item_analysis import RakutenAction
+    today = _jst_today()
+    made = []
+    for x in body:
+        dup = (db.query(RakutenAction)
+               .filter(RakutenAction.status.in_(("proposed", "approved")),
+                       RakutenAction.manage_number == x.manage_number,
+                       RakutenAction.detail == x.detail).first())
+        if dup:
+            made.append(dup)
+            continue
+        note = x.why + (f"\n実行：{x.how}" if x.how else "")
+        a = RakutenAction(manage_number=x.manage_number, kind=x.kind, detail=x.detail,
+                          start_date=today, status="proposed", source="claude", note=note)
+        db.add(a)
+        made.append(a)
+    db.commit()
+    return [_action_out(db, a) for a in made]
+
+
+class DecideIn(BaseModel):
+    decision: str        # ok / no / done
+    note: str = ""
+
+
+@router.post("/actions/{aid}/decide")
+def decide_action(aid: int, body: DecideIn, db: Session = Depends(get_db)):
+    """提案にOK／見送り、またはOK済みを実行した印（その日から効き目を数える）。"""
+    from app.models.rakuten_item_analysis import RakutenAction
+    a = db.get(RakutenAction, aid)
+    if not a:
+        raise HTTPException(404, "見つかりません")
+    if body.decision == "ok":
+        a.status = "approved"
+    elif body.decision == "no":
+        a.status = "rejected"
+    elif body.decision == "done":
+        a.status = "done"
+        a.start_date = _jst_today()
+    else:
+        raise HTTPException(400, "decision は ok / no / done のどれかです")
+    if body.note:
+        a.note = ((a.note or "") + "\n" + body.note).strip()
+    db.commit()
+    return _action_out(db, a)
+
+
+class NoteIn(BaseModel):
+    text: str
+
+
+@router.post("/actions/{aid}/note")
+def add_action_note(aid: int, body: NoteIn, db: Session = Depends(get_db)):
+    """効き目の判定（【7日後】… など）を書き足す。"""
+    from app.models.rakuten_item_analysis import RakutenAction
+    a = db.get(RakutenAction, aid)
+    if not a:
+        raise HTTPException(404, "見つかりません")
+    a.note = ((a.note or "") + "\n" + body.text).strip()
+    db.commit()
+    return _action_out(db, a)
+
+
+@router.post("/line")
+def growth_line(body: NoteIn):
+    """見回りの結果を社長のLINEへ送る。"""
+    from app.services import secretary_line
+    if not secretary_line.is_configured():
+        raise HTTPException(400, "LINEが未設定です")
+    secretary_line.push(body.text[:4900])
+    return {"ok": True}
