@@ -41,11 +41,17 @@
   // そこに出ていなくてもASINを入れれば登録できる商品がある。おすすめだけを
   // 見ていると取りこぼすので、こちらの商品を順に聞く。
   // 同じ商品の色違いは1回聞けば全部返ってくるので、見たASINは飛ばす。
-  async function variations(asins) {
+  // done に入れたASINで聞いたまとまりは、まるごと「登録済み」にする。
+  // Vineの一覧（登録済み）に出てくるのは親のASINで、商品ごとの口が返す
+  // のは子のASINなので、そのままでは突き合わせられない。さらに登録した
+  // ばかりだと子の側に登録IDが入るまで最大48時間かかる（画面にもそう
+  // 書いてある）ので、親で登録済みと分かった時点で済みにしてしまう。
+  async function variations(asins, done) {
     const groups = [];
     const seen = new Set();
     for (const asin of asins || []) {
       if (seen.has(asin)) continue;
+      const isDone = !!(done && done.has(asin));
       let j = null;
       try {
         const res = await fetch(
@@ -63,7 +69,7 @@
         sku: x.itemSku || "",
         name: (x.productName || "").slice(0, 300),
         num_available: x.numAvailable || 0,
-        enrolled: !!(x.enrollmentId || x.enrollmentAsin),
+        enrolled: isDone || !!(x.enrollmentId || x.enrollmentAsin),
       })));
       await new Promise((r) => setTimeout(r, 400));
     }
@@ -85,11 +91,15 @@
         type: "ask", backend: base, token: cfg.token,
         path: "/api/ads/auto/vine-targets" });
       const asins = (q && q.ok && q.data && q.data.asins) || [];
-      if (asins.length) {
+      // 登録済みの親を先に聞く。その子は「登録済み」として覚えるので、
+      // あとから同じ商品を聞いても二重には出ない
+      const done = new Set(items.map((x) => x.asin).filter(Boolean));
+      const ask = [...done, ...asins];
+      if (ask.length) {
         await chrome.runtime.sendMessage({
           type: "rows", backend: base, token: cfg.token,
           path: "/api/ads/auto/vine-variations",
-          payload: { items: await variations(asins) } });
+          payload: { items: await variations(ask, done) } });
       }
     } catch (e) { /* 次の回にやる */ }
 
