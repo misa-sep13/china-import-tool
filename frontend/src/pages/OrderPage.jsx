@@ -9,6 +9,24 @@ import SeasonAlertBanner from '../components/SeasonAlertBanner'
 
 const POLL_INTERVAL = 3000 // 3秒ごとにポーリング
 
+// Amazonの商品名は検索に出すためのキーワードを並べてあるので、そのまま
+// 並べると表が横に伸びて数字が見えなくなる。発注するときに要るのは
+// 「どの商品か」だけなので、頭の【売り文句】と後ろのキーワードを落として
+// 短い呼び名にする。元の名前はマウスを乗せれば出る。
+const shortName = (name) => {
+  let t = String(name || '').trim()
+  if (!t) return '—'
+  // 【厚手10cmで腰・お尻快適】のような売り文句は、どれも同じ用途なので落とす
+  t = t.replace(/^[【\[][^】\]]*[】\]]\s*/, '').trim()
+  // 「帽子収納 キャップ収納 帽子ケース 透明窓 防塵 …」の頭だけ取る
+  const words = t.split(/[\s　]+/).filter(Boolean)
+  // 頭から3語（だいたい商品の種類が分かる）。足りなければあるだけ
+  let out = words.slice(0, 3).join(' ')
+  if (out.length > 22) out = out.slice(0, 22)
+  return out || t.slice(0, 22)
+}
+
+
 export default function OrderPage() {
   const qc = useQueryClient()
   const [tab, setTab] = useState('order')
@@ -517,10 +535,10 @@ export default function OrderPage() {
                 <table className="sticky-table">
                   <thead>
                     <tr>
-                      <th>SKU</th>
-                      {/* 商品名は広く、色/サイズは狭く。どれを発注するかは
-                          商品名で見分けるので、そちらに幅を回す */}
-                      <th style={{ minWidth: 320 }}>商品名</th>
+                      {/* SKUは商品名の下に小さく出す。列を分けると、ただでさえ
+                          横に長い表がもう1列ぶん広がって数字が見えなくなる。
+                          楽天の発注画面と同じ形にしてある */}
+                      <th style={{ width: 230, minWidth: 230 }}>商品名</th>
                       <th style={{ width: 110 }}>色/サイズ</th>
                       <th>残日数</th>
                       <th>販売可能</th>
@@ -556,8 +574,7 @@ export default function OrderPage() {
                       const rowBg = isChecked ? '#eff6ff' : item.needs_order ? '#fff7ed' : undefined
                       return (
                       <tr key={item.product_id} style={{ background: rowBg }}>
-                        <td style={{ fontFamily: 'monospace', fontSize: 12 }}>{item.sku}</td>
-                        <td style={{ minWidth: 320 }}>
+                        <td style={{ width: 230, maxWidth: 230 }} title={item.name}>
                           {/* 商品画像。名前が似た商品を取り違えないよう出す
                               （読めなければ枠ごと消す） */}
                           <div style={{ display: 'flex', alignItems: 'center', gap: 6, minWidth: 0 }}>
@@ -568,9 +585,15 @@ export default function OrderPage() {
                                 style={{ width: 28, height: 28, objectFit: 'contain', flexShrink: 0,
                                   border: '1px solid #e5e7eb', borderRadius: 3 }} />
                             ) : null}
-                            <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
-                              {item.name}
-                            </span>
+                            <div style={{ minWidth: 0 }}>
+                              <div style={{ overflow: 'hidden', textOverflow: 'ellipsis',
+                                whiteSpace: 'nowrap' }}>
+                                {shortName(item.name)}
+                              </div>
+                              <div style={{ fontFamily: 'monospace', fontSize: 11, color: '#999' }}>
+                                {item.sku}
+                              </div>
+                            </div>
                           </div>
                         </td>
                         <td style={{ fontSize: 12, color: '#666', width: 110, maxWidth: 110,
@@ -658,8 +681,8 @@ export default function OrderPage() {
                   </tbody>
                   <tfoot>
                     <tr>
-                      {/* 合計行は「発注数」列に数を出す。前11列＋発注数＋航空便＋発注で計14列 */}
-                      <td colSpan={11} style={{ textAlign: 'right', fontWeight: 700, paddingTop: 12 }}>
+                      {/* 合計行は「発注数」列に数を出す。前10列＋発注数＋航空便＋発注で計13列 */}
+                      <td colSpan={10} style={{ textAlign: 'right', fontWeight: 700, paddingTop: 12 }}>
                         選択中
                       </td>
                       <td style={{ textAlign: 'right', fontWeight: 700 }}>
@@ -818,7 +841,7 @@ export default function OrderPage() {
                         {new Date(row.ordered_at).toLocaleString('ja-JP', { month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit' })}
                       </td>
                       <td style={{ fontFamily: 'monospace', fontSize: 12 }}>{row.sku}</td>
-                      <td style={{ maxWidth: 200, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{row.name}</td>
+                      <td style={{ maxWidth: 200, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }} title={row.name}>{shortName(row.name)}</td>
                       <td style={{ fontSize: 12, color: '#666' }}>{[row.color, row.size].filter(Boolean).join(' / ')}</td>
                       {/* 数え間違いや、仕入先が数を変えてきたときに直せるように。
                           直すのはこちらの記録だけで、仕入先への注文は変わらない */}
