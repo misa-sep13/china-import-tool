@@ -144,7 +144,10 @@ def _run_preview_job(job_id: str):
 
     db = SessionLocal()
     try:
-        products = db.query(Product).filter(Product.is_active == True).all()
+        products = db.query(Product).filter(
+            Product.is_active == True,
+            Product.is_component != True,   # noqa: E712
+        ).all()
         if not products:
             with _jobs_lock:
                 _jobs[job_id]["status"] = "done"
@@ -271,7 +274,10 @@ def _run_stock_job(job_id: str):
 
     db = SessionLocal()
     try:
-        products = db.query(Product).filter(Product.is_active == True).all()
+        products = db.query(Product).filter(
+            Product.is_active == True,
+            Product.is_component != True,   # noqa: E712
+        ).all()
         if not products:
             with _jobs_lock:
                 _jobs[job_id]["status"] = "done"
@@ -499,7 +505,10 @@ def get_preview_status(job_id: str):
 @router.get("/preview")
 def preview_orders(db: Session = Depends(get_db)):
     """後方互換：同期でSP-APIデータ取得（キャッシュ済みなら高速）"""
-    products = db.query(Product).filter(Product.is_active == True).all()
+    products = db.query(Product).filter(
+        Product.is_active == True,
+        Product.is_component != True,   # noqa: E712
+    ).all()
     if not products:
         return []
 
@@ -586,6 +595,15 @@ def preview_orders(db: Session = Depends(get_db)):
         })
 
     return result
+
+
+# 付属品（is_component）は発注画面に出さない。
+#
+# 付属品は本体に数を入れれば _expand_purchase_components が必要数を
+# 計算して発注Excelに足す。それとは別に一覧へも行が出ていたため、
+# そこに数を入れると自動で付くぶんと合わせて二重に発注されてしまう
+# （インコのおもちゃの替えロール a030_2_roll で気づいた）。
+# 楽天の発注画面は前から付属品を外してあるので、そちらに合わせる。
 
 
 def _expand_purchase_components(item: "OrderItem", db: Session) -> list:
