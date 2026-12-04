@@ -61,3 +61,22 @@ class AdsLaunch(Base):
     launched_at = Column(DateTime)
     note = Column(Text)
     updated_at = Column(DateTime, server_default=func.now(), onupdate=func.now())
+
+
+class VineEnrollment(Base):
+    """セラーセントラルのVineの一覧に出ているもの。
+
+    拡張機能が毎日まるごと送ってくるので、ここが「この商品はもうVineに
+    出した」の答えになる。AdsLaunch は Vineで出荷された（＝レビュー待ちの）
+    ものしか持っておらず、出したばかりで出荷ゼロのものが抜ける。
+    出し忘れを見張るには「出した全部」が要るので、別に持つ。
+    """
+    __tablename__ = "vine_enrollments"
+
+    asin = Column(String, primary_key=True)
+    enrollment_id = Column(String, index=True)
+    name = Column(String)
+    status = Column(String)
+    reviews = Column(Integer, default=0)
+    enrolled = Column(Integer, default=0)
+    seen_at = Column(DateTime)

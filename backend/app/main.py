@@ -399,6 +399,9 @@ def _migrate():
          "ALTER TABLE ads_launch ADD COLUMN vine_reviews INTEGER"),
         ("ads_launch","vine_reviews_at",
          "ALTER TABLE ads_launch ADD COLUMN vine_reviews_at TIMESTAMP"),
+        # Vineに出すかどうかの判断が済んだ印（vine_watch.py）
+        ("products","vine_done_at",
+         "ALTER TABLE products ADD COLUMN vine_done_at TIMESTAMP"),
         ("rakuten_growth_settings","coupon_caps",
          "ALTER TABLE rakuten_growth_settings ADD COLUMN coupon_caps TEXT"),
         ("rakuten_growth_settings","coupon_exclude_suppliers",
@@ -1862,6 +1865,26 @@ async def _bank_from_mf():
                   f"卸への出金を取り込めませんでした：{e}", status="error")
 
 
+async def _vine_watch():
+    """新商品がFBAに届いたら「Vineに出す」をやることへ立てる。"""
+    def _run():
+        from app.core.database import SessionLocal
+        from app.services.vine_watch import daily_tick
+        db = SessionLocal()
+        try:
+            return daily_tick(db)
+        finally:
+            db.close()
+    try:
+        out = await asyncio.to_thread(_run)
+        if out and out.get("opened"):
+            logger.info(f"[scheduler] Vineの出し忘れ見張り: {out}")
+            _log_auto("vine_watch", "amazon",
+                      f"Vineに出すか決める {out['opened']}件を立てました")
+    except Exception as e:
+        logger.warning(f"[scheduler] Vineの出し忘れ見張りでエラー: {e}")
+
+
 async def _ads_after_vine():
     """Vineでレビューが付いた新商品に、オートの広告を始める（または知らせる）。"""
     def _run():
@@ -2131,6 +2154,7 @@ async def _scheduler_loop():
         # Vineでレビューが付いた新商品に、オートの広告を始める
         if tick % 60 == 50:
             await _job("Vineのあとの広告", _ads_after_vine())
+            await _job("Vineの出し忘れ見張り", _vine_watch())
         # 1時間ごと: 楽天のSSクーポン自動作成と、RPPの見張り。
         # RPPは日予算が無いので、在庫0の商品に広告が当たり続けないようにする
         if tick % 60 == 55:

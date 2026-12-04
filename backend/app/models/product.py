@@ -71,5 +71,8 @@ class Product(Base):
     discontinued = Column(Boolean, default=False)
     # 仕入先の最小ロット（個）。推奨がロットに届かないとき「あと何個」を出す
     order_lot = Column(Integer, nullable=True)
+    # Vineに出すかどうかの判断が済んだ印。空のあいだは「納品されたら
+    # Vineに出すか決める」の見張りの対象になる（vine_watch.py）
+    vine_done_at = Column(DateTime(timezone=True), nullable=True)
     created_at = Column(DateTime(timezone=True), server_default=func.now())
     updated_at = Column(DateTime(timezone=True), onupdate=func.now())

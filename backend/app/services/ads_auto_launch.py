@@ -70,7 +70,27 @@ def apply_vine_reviews(db, items: list) -> dict:
     登録IDで商品（子ASIN）に結び付ける。バリエーションの無い商品は ASIN でも合わせる。
     tool4seller から評価が取れないので、こちらが本筋。
     """
+    from app.models.ads_auto import VineEnrollment
     now = _now()
+
+    # 送られてきた一覧は、そのまま「Vineに出したもの」として残す。
+    # レビューが付いたかに関わらず、出し忘れの見張りがここを見る
+    for it in items or []:
+        asin = str(it.get("asin") or "").strip()
+        if not asin:
+            continue
+        row = db.get(VineEnrollment, asin) or VineEnrollment(asin=asin)
+        row.enrollment_id = str(it.get("enrollment_id") or "")
+        row.name = (it.get("name") or "")[:200]
+        row.status = str(it.get("status") or "")
+        try:
+            row.reviews = int(it.get("reviews") or 0)
+            row.enrolled = int(it.get("enrolled") or 0)
+        except (TypeError, ValueError):
+            pass
+        row.seen_at = now
+        db.add(row)
+
     rows = db.query(AdsLaunch).all()
     by_enr, by_asin = {}, {r.asin: r for r in rows}
     for r in rows:
