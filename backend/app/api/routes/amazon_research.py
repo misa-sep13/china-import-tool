@@ -1462,3 +1462,64 @@ def product_type_attr(product_type: str, name: str):
     """1項目の定義をそのまま返す。選択肢がどこに入っているか調べる用。"""
     from app.services import amazon_api
     return amazon_api.fetch_attr_definition(product_type, name)
+
+
+# ===================== クロコ（Claude）の精査 =====================
+# シートの枠ごとに、マニュアルの合格ラインと社長の過去の判断で見た結果を置く。
+# シートの画面はこれを読んで、枠の見出しの下に出す（書き換えはしない）。
+
+class ReviewIn(BaseModel):
+    asin: str = ""
+    verdict: str                      # go / maybe / judge / no
+    summary: str = ""
+    checks: list = []
+    keywords: list = []
+    notes: list = []
+
+
+def _review_out(r):
+    def j(v):
+        try:
+            return json.loads(v or "[]")
+        except ValueError:
+            return []
+    return {"research_key": r.research_key, "asin": r.asin, "verdict": r.verdict,
+            "summary": r.summary, "checks": j(r.checks), "keywords": j(r.keywords),
+            "notes": j(r.notes),
+            "reviewed_at": r.reviewed_at.isoformat() if r.reviewed_at else None}
+
+
+@router.get("/reviews")
+def list_reviews(db: Session = Depends(get_db)):
+    from app.models.amazon_research import AmazonResearchReview
+    return {r.research_key: _review_out(r) for r in db.query(AmazonResearchReview).all()}
+
+
+@router.put("/reviews/{research_key}")
+def put_review(research_key: str, body: ReviewIn, db: Session = Depends(get_db)):
+    from app.models.amazon_research import AmazonResearchReview
+    if body.verdict not in ("go", "maybe", "judge", "no"):
+        raise HTTPException(400, "verdict は go / maybe / judge / no のどれかです")
+    r = (db.query(AmazonResearchReview)
+         .filter(AmazonResearchReview.research_key == research_key).first())
+    if not r:
+        r = AmazonResearchReview(research_key=research_key)
+        db.add(r)
+    r.asin = body.asin
+    r.verdict = body.verdict
+    r.summary = body.summary[:500]
+    r.checks = json.dumps(body.checks, ensure_ascii=False)
+    r.keywords = json.dumps(body.keywords, ensure_ascii=False)
+    r.notes = json.dumps(body.notes, ensure_ascii=False)
+    r.reviewed_at = datetime.now(timezone.utc)
+    db.commit()
+    return _review_out(r)
+
+
+@router.delete("/reviews/{research_key}")
+def delete_review(research_key: str, db: Session = Depends(get_db)):
+    from app.models.amazon_research import AmazonResearchReview
+    db.query(AmazonResearchReview).filter(
+        AmazonResearchReview.research_key == research_key).delete()
+    db.commit()
+    return {"ok": True}

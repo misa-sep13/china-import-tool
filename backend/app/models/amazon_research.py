@@ -171,3 +171,23 @@ class JanCode(Base):
     note = Column(Text)
     created_at = Column(DateTime(timezone=True), server_default=func.now())
     updated_at = Column(DateTime(timezone=True), server_default=func.now(), onupdate=func.now())
+
+
+class AmazonResearchReview(Base):
+    """リサーチシートの1枠に対する、クロコ（Claude）の精査。
+
+    シートは画面が丸ごと保存するので、そこへ書き込むと外注さんの入力と
+    取り合いになる。精査は別の表に置き、シートは読んで横に出すだけにする。
+    最終判断は社長がシートのステータス（採用・保留・不採用）で付ける。
+    """
+    __tablename__ = "amazon_research_reviews"
+
+    id = Column(Integer, primary_key=True)
+    research_key = Column(String, unique=True, index=True, nullable=False)  # シートの枠のid
+    asin = Column(String)
+    verdict = Column(String)        # go / maybe / judge / no （◎○△×）
+    summary = Column(Text)          # ひとことの理由
+    checks = Column(Text)           # JSON [{label, value, ok}]  ok: true/false/null
+    keywords = Column(Text)         # JSON [{kw, volume, cvr, ppc, rank, competitors}]
+    notes = Column(Text)            # JSON [文字列] 気づき（勝てる要素・注意点）
+    reviewed_at = Column(DateTime(timezone=True), server_default=func.now(), onupdate=func.now())
