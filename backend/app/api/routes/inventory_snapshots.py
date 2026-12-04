@@ -71,7 +71,10 @@ def _collect_amazon(db: Session) -> list[dict]:
     """Amazon(FBA)の実在庫スナップショット。
 
     在庫はDBに持たずSP-APIから都度取得しているため、確定時にAPIを叩いて取得する。
-    原価は商品マスタの price（円・1個あたり）を使う（分析画面と同じ扱い）。
+    原価は商品マスタの cost_jpy（円・1個あたり。送料と輸入税を含む）を使う。
+    price は「仕入れ単価（元）」なので、ここに入れると元を円として数えて
+    しまう。実際それで 2026-11 の期末在庫が 313個で3,302円になっていた。
+    楽天の期末在庫も、Amazonの売上管理も cost_jpy で揃えている。
     """
     from app.services.amazon_api import fetch_inventory
 
@@ -98,7 +101,7 @@ def _collect_amazon(db: Session) -> list[dict]:
         p = products.get(sku)
         supplier = (p.supplier or "") if p else ""
         is_manu = bool(supplier) and "タオタロウ" not in supplier
-        cost = (p.price or 0) if p else 0
+        cost = (p.cost_jpy or 0) if p else 0
         rows.append({
             "category": "manufacturer" if is_manu else "china",
             "sku": sku,
@@ -107,7 +110,8 @@ def _collect_amazon(db: Session) -> list[dict]:
             "stock": stock,
             "cost_jpy": cost,
             "amount": round(stock * cost),
-            "note": None if p else "商品マスタ未登録（原価0で計上）",
+            "note": ("商品マスタ未登録（原価0で計上）" if not p
+                     else ("原価（円）が未設定（0で計上）" if not cost else None)),
         })
     return rows
 
