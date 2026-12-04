@@ -138,6 +138,16 @@ def daily_tick(db) -> dict:
     for r in rows:
         groups.setdefault(r.group_key or r.asin, []).append(r)
 
+    # まとまりの名前が変わったやることは片づける。
+    # 最初は色ごと・次は親ASINごとに立てていたので、作り直すたびに
+    # 同じ商品が何件も並んでしまう。いま聞いた答えに無い鍵は捨てる
+    live = {f"vine:{k}" for k in groups}
+    for r in list(runs.values()):
+        if r is not None and r.status == "open" and r.source_key not in live:
+            db.delete(r)
+            runs.pop(r.source_key, None)
+    db.flush()
+
     opened, waiting = 0, []
     for key, members in groups.items():
         run_key = f"vine:{key}"
