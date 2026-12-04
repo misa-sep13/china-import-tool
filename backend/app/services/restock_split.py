@@ -274,8 +274,24 @@ def make_classifier(db):
             else:
                 # 自分の名前がある付属品（ストラップなど）は名前を残し、何の付属品かを足す
                 name = f"{name}（{parent_of[key]} の付属品{qs}）"
+        # 再梱包・納品の指示。倉庫へ送る前に見るものなので、配送依頼の
+        # 画面に出す（商品マスタを開き直さないと分からなかった）。
+        # 付属品の行には、自分の指示が無ければ本体の指示を出す。
+        # 「y48_bagグレー不織布袋を靴に巻きつける」のように、付属品の
+        # 扱いが本体側に書いてあることが多い
+        def _deliv(sk):
+            pp = prods.get(sk or "")
+            return (getattr(pp, "delivery_note", "") or "").strip() if pp else ""
+
+        note = _deliv(key)
+        note_from = ""
+        if not note and kind == "component":
+            note = _deliv(parent_of.get(key, ""))
+            note_from = parent_of.get(key, "") if note else ""
+
         info = {
             "kind": kind, "sku": key, "name": name,
+            "note": note, "note_from": note_from,
             "channel": (channel(key, o) if kind != "component"
                         else channel(parent_of.get(key, key), o) or "amazon"),
             # 付属品は本体のすぐ下に並べる

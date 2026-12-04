@@ -810,6 +810,22 @@ export default function CreateSendOrder({ onCreated, channel = 'amazon' } = {}) 
                           </div>
                         )
                       })()}
+                      {/* 再梱包・納品の指示。倉庫へ送る前に見るものなので
+                          ここに出す。これが無いと、商品マスタを開き直さないと
+                          「どう包むか」が分からなかった */}
+                      {k.note && (
+                        <div style={{ fontSize: 11, marginTop: 4, padding: '4px 7px',
+                          background: '#fff7ed', border: '1px solid #fed7aa',
+                          borderRadius: 4, color: '#9a3412', whiteSpace: 'pre-wrap' }}>
+                          <b>再梱包</b>
+                          {k.note_from && (
+                            <span style={{ fontWeight: 400, color: C.sub }}>
+                              （{k.note_from} の指示）
+                            </span>
+                          )}
+                          　{k.note}
+                        </div>
+                      )}
                     </div>
                   </div>
                 </td>
