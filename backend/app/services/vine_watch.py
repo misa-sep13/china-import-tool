@@ -49,47 +49,6 @@ def _short(name: str, asin: str = "") -> str:
     return (t or asin or "")[:34]
 
 
-def save_eligible(db, items: list) -> dict:
-    """拡張機能が送ってきた「Vineに出せる商品」を残す。"""
-    from app.models.ads_auto import VineEligible
-    now = _now()
-    seen = 0
-    keep = set()
-    for it in items or []:
-        asin = str(it.get("asin") or "").strip()
-        if not asin:
-            continue
-        row = db.get(VineEligible, asin) or VineEligible(asin=asin)
-        row.name = (it.get("name") or it.get("productName") or "")[:300]
-        row.asin_type = str(it.get("asin_type") or it.get("asinType") or "")
-        row.status = str(it.get("status") or "")
-        row.error_code = str(it.get("error_code") or it.get("errorCode") or "")
-        try:
-            row.num_available = int(it.get("num_available")
-                                    if it.get("num_available") is not None
-                                    else (it.get("numAvailable") or 0))
-            row.suggested = int(it.get("suggested")
-                                if it.get("suggested") is not None
-                                else (it.get("suggestedEnrollmentQuantity") or 0))
-        except (TypeError, ValueError):
-            pass
-        row.seen_at = now
-        db.add(row)
-        seen += 1
-        keep.add(asin)
-
-    # 一覧から消えたもの（登録した・対象外になった）は残さない。
-    # 残すと「まだ出していない」と言い続けることになる
-    dropped = 0
-    if keep:
-        for row in db.query(VineEligible).all():
-            if row.asin not in keep:
-                db.delete(row)
-                dropped += 1
-    db.commit()
-    return {"saved": seen, "dropped": dropped}
-
-
 def _vined_asins(db) -> set:
     """もうVineに出したASIN。"""
     from app.models.ads_auto import AdsLaunch, VineEnrollment
@@ -98,29 +57,95 @@ def _vined_asins(db) -> set:
     return out
 
 
+# これだけ売れていれば、もう立ち上がった商品とみなしてVineは聞かない
+SOLD_ENOUGH = 10
+
+
+def targets(db) -> dict:
+    """拡張機能に聞いてきてもらうASIN。
+
+    こちらの商品のうち、まだ立ち上がっていないものだけ。全部聞くと
+    毎日何十回も画面の口を叩くことになるし、売れている商品に今さら
+    Vineは要らない。
+    """
+    from sqlalchemy import func
+    from app.models.daily_sales import DailySales
+    from app.models.product import Product
+
+    sold = {s for s, n in db.query(DailySales.sku, func.sum(DailySales.units))
+            .group_by(DailySales.sku).all() if s and (n or 0) >= SOLD_ENOUGH}
+    vined = _vined_asins(db)
+
+    out = []
+    for p in (db.query(Product)
+              .filter(Product.is_active == True,          # noqa: E712
+                      Product.is_component != True,       # noqa: E712
+                      Product.is_material != True)        # noqa: E712
+              .all()):
+        a = (p.asin or "").strip()
+        if not a or p.sku in sold or a in vined:
+            continue
+        out.append(a)
+    return {"asins": sorted(set(out))}
+
+
+def save_variations(db, groups: list) -> dict:
+    """拡張機能が聞いてきた、商品ごとのバリエーションを残す。
+
+    groups: [[{asin, sku, name, num_available, enrolled}, ...], ...]
+    """
+    from app.models.ads_auto import VineVariation
+    now = _now()
+    seen = 0
+    for g in groups or []:
+        rows = [r for r in (g or []) if r and r.get("asin")]
+        if not rows:
+            continue
+        key = min(str(r["asin"]) for r in rows)
+        for r in rows:
+            asin = str(r["asin"])
+            row = db.get(VineVariation, asin) or VineVariation(asin=asin)
+            row.group_key = key
+            row.sku = (r.get("sku") or "")[:120]
+            row.name = (r.get("name") or "")[:300]
+            try:
+                row.num_available = int(r.get("num_available") or 0)
+            except (TypeError, ValueError):
+                row.num_available = 0
+            row.enrolled = bool(r.get("enrolled"))
+            row.seen_at = now
+            db.add(row)
+            seen += 1
+    db.commit()
+    return {"saved": seen}
+
+
 def daily_tick(db) -> dict:
     """1時間に1回。やることが増えたときだけ記録に残す。"""
-    from app.models.ads_auto import VineEligible
+    from app.models.ads_auto import VineVariation
     from app.models.secretary import SecretaryRun
 
     now = _now()
-    rows = db.query(VineEligible).all()
+    rows = db.query(VineVariation).all()
     if not rows:
-        # 拡張機能がまだ一度もVineの画面を見ていない
-        return {"skipped": "Amazonからの一覧がまだありません"}
+        return {"skipped": "Amazonに聞いた答えがまだありません"}
 
     vined = _vined_asins(db)
     runs = {r.source_key: r for r in db.query(SecretaryRun)
             .filter(SecretaryRun.source == "vine").all() if r.source_key}
 
-    opened, waiting = 0, []
-    for e in rows:
-        key = f"vine:{e.asin}"
-        done = (e.status or "") != "NOT_ENROLLED" or e.asin in vined
+    groups: dict = {}
+    for r in rows:
+        groups.setdefault(r.group_key or r.asin, []).append(r)
 
-        r = runs.get(key)
+    opened, waiting = 0, []
+    for key, members in groups.items():
+        run_key = f"vine:{key}"
+        done = (any(m.enrolled for m in members)
+                or any(m.asin in vined for m in members))
+
+        r = runs.get(run_key)
         if r is not None:
-            # 出したあとは、立ててあるやることを済みにする
             if done and r.status == "open":
                 r.status = "done"
                 r.done_at = now
@@ -129,48 +154,37 @@ def daily_tick(db) -> dict:
         if done:
             continue
 
-        if (e.num_available or 0) <= 0:
-            # 対象ではあるが、まだ在庫が無いので登録できない
-            waiting.append({"asin": e.asin,
-                            "name": _short(e.name, e.asin),
-                            "suggested": e.suggested or 0})
+        ready = [m for m in members if (m.num_available or 0) > 0]
+        name = _short(members[0].name, key)
+        if len(ready) < len(members):
+            waiting.append({"name": name, "ready": len(ready),
+                            "of": len(members),
+                            "missing": [m.sku or m.asin for m in members
+                                        if (m.num_available or 0) <= 0]})
             continue
 
         db.add(SecretaryRun(
-            title=f"Vineに出すか決める：{_short(e.name, e.asin)}",
+            title=f"Vineに出すか決める：{name}",
             area="resale",
             period=now.strftime("%Y-%m"),
             due_date=(now + timedelta(days=DUE_DAYS)).date(),
             lead_days=0,
             status="open",
             source="vine",
-            source_key=key,
-            ref_url="https://sellercentral.amazon.co.jp/vine/eligibility",
+            source_key=run_key,
+            ref_url=f"https://sellercentral.amazon.co.jp/vine/vine-items?asin={key}",
             checklist="\n".join([
-                f"ASIN {e.asin}（{e.asin_type or ''}）".strip(),
-                f"いま出せる数 {e.num_available}個"
-                + (f" / Amazonのすすめ {e.suggested}個" if e.suggested else ""),
-                "セラーセントラルの広告 → Vine →"
-                "「Amazon Vineで取り扱うことのできる製品」",
+                f"{len(members)}バリエーションすべて在庫あり："
+                + " / ".join(f"{(m.sku or m.asin)} {m.num_available}個"
+                             for m in sorted(members, key=lambda x: x.sku or "")),
+                "セラーセントラルの広告 → Vine を開く",
+                f"右上の「ASINを入力」に {key} を入れて探す",
                 "出す数を決めて登録する",
                 "出さないと決めたら、このやることを「済み」にする",
             ]),
         ))
-        runs[key] = None
+        runs[run_key] = None
         opened += 1
 
-    # もうAmazonの一覧から消えたもの（登録した・対象外になった）も閉じる
-    live = {e.asin for e in rows}
-    closed = 0
-    for r in db.query(SecretaryRun).filter(SecretaryRun.source == "vine",
-                                           SecretaryRun.status == "open").all():
-        a = (r.source_key or "").split(":", 1)[-1]
-        if a and (a in vined or a not in live):
-            r.status = "done"
-            r.done_at = now
-            r.done_note = "Vineの対象から外れたので済みにしました"
-            closed += 1
-
     db.commit()
-    return {"opened": opened, "closed": closed,
-            "eligible": len(rows), "waiting": waiting}
+    return {"opened": opened, "groups": len(groups), "waiting": waiting}

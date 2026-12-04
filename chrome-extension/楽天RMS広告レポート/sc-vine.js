@@ -35,31 +35,39 @@
     return out;
   }
 
-  // Vineに出せる商品。画面の「Amazon Vineで取り扱うことのできる製品」。
-  // numAvailable が「登録したいユニット（在庫あり）」で、0 のあいだは
-  // バリエーションが揃っていないので登録できない
-  async function eligible() {
-    const out = [];
-    for (let page = 1; page <= 10; page++) {
-      const res = await fetch(
-        `/vine/api/get-eligible-asins?sort=APM_RANK_ASC&page_size=50&page_index=${page}`,
-        { credentials: "same-origin", headers: { Accept: "application/json" },
-          cache: "no-cache" });
-      if (!res.ok) throw new Error(`出せる商品の一覧が読めません HTTP ${res.status}`);
-      const j = await res.json();
-      const got = j.eligibleAsins || [];
-      out.push(...got.map((e) => ({
-        asin: e.asin,
-        name: (e.productName || "").slice(0, 300),
-        asin_type: e.asinType || "",
-        status: e.status || "",
-        num_available: e.numAvailable || 0,
-        suggested: e.suggestedEnrollmentQuantity || 0,
-        error_code: e.errorCode || "",
+  // こちらの商品が「いまVineに出せるか」を、1件ずつ聞く。
+  //
+  // 画面の「Amazon Vineで取り扱うことのできる製品」はAmazonのおすすめで、
+  // そこに出ていなくてもASINを入れれば登録できる商品がある。おすすめだけを
+  // 見ていると取りこぼすので、こちらの商品を順に聞く。
+  // 同じ商品の色違いは1回聞けば全部返ってくるので、見たASINは飛ばす。
+  async function variations(asins) {
+    const groups = [];
+    const seen = new Set();
+    for (const asin of asins || []) {
+      if (seen.has(asin)) continue;
+      let j = null;
+      try {
+        const res = await fetch(
+          `/vine/api/get-product-variations/${encodeURIComponent(asin)}?fba_ingress=false`,
+          { credentials: "same-origin", headers: { Accept: "application/json" },
+            cache: "no-cache" });
+        if (!res.ok) { seen.add(asin); continue; }
+        j = await res.json();
+      } catch (e) { seen.add(asin); continue; }
+      const v = (j && j.productVariations) || [];
+      if (!v.length) { seen.add(asin); continue; }
+      for (const x of v) seen.add(x.itemAsin);
+      groups.push(v.map((x) => ({
+        asin: x.itemAsin,
+        sku: x.itemSku || "",
+        name: (x.productName || "").slice(0, 300),
+        num_available: x.numAvailable || 0,
+        enrolled: !!(x.enrollmentId || x.enrollmentAsin),
       })));
-      if (!got.length || out.length >= (j.totalItems || 0)) break;
+      await new Promise((r) => setTimeout(r, 400));
     }
-    return out;
+    return groups;
   }
 
   async function run() {
@@ -70,11 +78,19 @@
       type: "rows", backend: cfg.backend || DEFAULT_BACKEND, token: cfg.token,
       path: "/api/ads/auto/vine-reviews", payload: { items } });
 
-    // 出せる商品の一覧は、読めなくてもレビュー数の取り込みは止めない
+    // 出せるかどうかの問い合わせは、失敗してもレビュー数の取り込みは止めない
     try {
-      await chrome.runtime.sendMessage({
-        type: "rows", backend: cfg.backend || DEFAULT_BACKEND, token: cfg.token,
-        path: "/api/ads/auto/vine-eligible", payload: { items: await eligible() } });
+      const base = cfg.backend || DEFAULT_BACKEND;
+      const q = await chrome.runtime.sendMessage({
+        type: "ask", backend: base, token: cfg.token,
+        path: "/api/ads/auto/vine-targets" });
+      const asins = (q && q.ok && q.data && q.data.asins) || [];
+      if (asins.length) {
+        await chrome.runtime.sendMessage({
+          type: "rows", backend: base, token: cfg.token,
+          path: "/api/ads/auto/vine-variations",
+          payload: { items: await variations(asins) } });
+      }
     } catch (e) { /* 次の回にやる */ }
 
     if (res && res.ok) {

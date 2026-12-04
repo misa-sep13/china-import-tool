@@ -1355,17 +1355,28 @@ def ads_auto_vine_watch(reset: bool = False):
         db.close()
 
 
-class VineEligibleIn(BaseModel):
+class VineVariationsIn(BaseModel):
     items: list = []
 
 
-@router.post("/auto/vine-eligible")
-def ads_auto_vine_eligible(body: VineEligibleIn):
-    """拡張機能が、Vineに出せる商品の一覧を送ってくる。"""
-    from app.services.vine_watch import save_eligible, daily_tick
+@router.get("/auto/vine-targets")
+def ads_auto_vine_targets():
+    """拡張機能が聞く：どのASINをVineの画面に問い合わせればよいか。"""
+    from app.services.vine_watch import targets
     db = SessionLocal()
     try:
-        out = save_eligible(db, body.items)
+        return targets(db)
+    finally:
+        db.close()
+
+
+@router.post("/auto/vine-variations")
+def ads_auto_vine_variations(body: VineVariationsIn):
+    """拡張機能が聞いてきた、商品ごとのバリエーションと在庫を受け取る。"""
+    from app.services.vine_watch import save_variations, daily_tick
+    db = SessionLocal()
+    try:
+        out = save_variations(db, body.items)
         return {**out, "watch": daily_tick(db)}
     finally:
         db.close()

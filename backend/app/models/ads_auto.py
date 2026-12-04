@@ -3,7 +3,8 @@
 Vineでレビューが付いた新商品に、オートのキャンペーンを1つ作る。
 レビュー0のうちに広告を回すと、クリックされても買われずに広告費だけ出ていく。
 """
-from sqlalchemy import Column, Integer, String, Float, Text, DateTime
+from sqlalchemy import (Column, Integer, String, Float, Text, DateTime,
+                        Boolean)
 from sqlalchemy.sql import func
 
 from app.core.database import Base
@@ -82,23 +83,24 @@ class VineEnrollment(Base):
     seen_at = Column(DateTime)
 
 
-class VineEligible(Base):
-    """Amazonが「Vineに出せる」と言っている商品。
+class VineVariation(Base):
+    """Vineの画面に、商品ごとに聞いた答え（get-product-variations）。
 
-    セラーセントラルのVineの画面が使う口（get-eligible-asins）を、拡張機能
-    が毎日まるごと送ってくる。
-    バリエーションが揃っているか・そもそも対象かは、こちらで在庫から
-    推し量るよりAmazonに聞いたほうが確かだった。実際、FBA在庫から
-    見当を付けたときは対象外の商品まで拾ってしまった。
+    Vineの画面のおすすめ一覧に出ていなくても、ASINを入れれば
+    登録できる商品がある。おすすめだけを見ていると取りこぼすので、
+    こちらの商品を1つずつ聞いて、その答えをそのまま持つ。
+
+    1行が1バリエーション。num_available が「登録したいユニット
+    （在庫あり）」で、空や0なら、その色はまだ出せない。
     """
-    __tablename__ = "vine_eligible"
+    __tablename__ = "vine_variations"
 
-    asin = Column(String, primary_key=True)       # だいたい親ASIN
+    asin = Column(String, primary_key=True)        # 子ASIN
+    # 同じ商品のまとまり。聞いたときに返ってきた子のうち一番小さいASIN。
+    # どの色から聞いても同じ値になるので、まとまりの名前に使える
+    group_key = Column(String, index=True)
+    sku = Column(String)
     name = Column(String)
-    asin_type = Column(String)
-    status = Column(String)                       # NOT_ENROLLED など
-    # 「登録したいユニット（在庫あり）」。0 のあいだは登録できない
     num_available = Column(Integer, default=0)
-    suggested = Column(Integer, default=0)        # Amazonのすすめる数
-    error_code = Column(String)
+    enrolled = Column(Boolean, default=False)      # もうVineに出してある
     seen_at = Column(DateTime)
