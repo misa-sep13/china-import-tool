@@ -184,6 +184,21 @@
   /* ===== リサーチのカード ===== */
   .research{background:var(--surface);border:1px solid var(--line);border-radius:var(--r-lg);
     padding:16px;margin-bottom:22px;box-shadow:var(--sh-2);}
+  /* ===== クロコ（Claude）の精査 ===== */
+  .croco{border:1px solid #c7d2fe;background:#f5f7ff;border-radius:var(--r);padding:10px 12px;margin:-4px 0 12px;font-size:12px;}
+  .croco-top{display:flex;gap:10px;align-items:center;flex-wrap:wrap;}
+  .croco-v{font-weight:700;padding:2px 10px;border-radius:999px;color:#fff;font-size:12.5px;}
+  .croco-v.go{background:#15803d;} .croco-v.maybe{background:#2563eb;} .croco-v.judge{background:#d97706;} .croco-v.no{background:#9ca3af;}
+  .croco-sum{font-weight:600;color:#1e293b;}
+  .croco-at{margin-left:auto;color:#94a3b8;font-size:11px;}
+  .croco-checks{display:flex;flex-wrap:wrap;gap:6px;margin-top:8px;}
+  .croco-chk{border:1px solid #e2e8f0;background:#fff;border-radius:6px;padding:2px 8px;}
+  .croco-chk.ok{border-color:#86efac;color:#166534;} .croco-chk.ng{border-color:#fca5a5;color:#991b1b;background:#fff5f5;}
+  .croco-kw{margin-top:8px;border-collapse:collapse;font-size:11.5px;}
+  .croco-kw th,.croco-kw td{padding:2px 8px;border-bottom:1px solid #e2e8f0;text-align:right;white-space:nowrap;}
+  .croco-kw th:first-child,.croco-kw td:first-child{text-align:left;}
+  .croco-notes{margin:6px 0 0 18px;padding:0;color:#334155;}
+  .croco-wait{outline:2px solid #6366f1;}
   .research-head{display:flex;flex-wrap:wrap;gap:10px;align-items:center;margin-bottom:12px;}
   /* 画像外注へ渡す情報。採用したものだけ、枠の一番上に出す */
   .brief{border:1px solid var(--key-bd,#93b4e8);border-radius:var(--r);
@@ -1222,6 +1237,7 @@
   <button class="primary" id="addResearchBtn">＋ 新しいリサーチを追加</button>
   <span class="status-filter" id="statusFilter" title="リサーチ枠をステータスで絞り込みます">
     <button data-f="all">すべて</button>
+    <button data-f="croco" title="クロコが精査済みで、まだステータスを決めていない枠">🤖判断待ち</button>
     <button data-f="active">リサーチ中</button>
     <button data-f="hold">保留</button>
     <button data-f="adopted">採用</button>
@@ -2052,6 +2068,8 @@ if(FIREBASE_CONFIG.databaseURL){
   // あとから入った値を拾い直せるようにしておく。
   let API_BASE = arsCfg('__ARS_API__').replace(/\/$/, '');
   let SHEET_API = API_BASE ? API_BASE + '/amazon-research/sheet' : null;
+  // クロコ（Claude）の精査。枠のid → 結果。シートとは別に保存してある
+  let CROCO = {};
   let AUTH_TOKEN = arsCfg('__ARS_TOKEN__');
   /** 親から値が渡ってきていれば取り込む。取れたら true */
   function refreshApiCfg(){
@@ -10703,6 +10721,58 @@ if(FIREBASE_CONFIG.databaseURL){
     drawAcc();
     gB.appendChild(accWrap);
   }
+  // クロコの精査を、枠の見出しの下に出す。決めるのは社長（ステータス）
+  const CROCO_V = {go:'◎ 進めてよさそう', maybe:'○ 条件つきで良さそう', judge:'△ 社長の判断が要る', no:'× やめた方がよさそう'};
+  function buildCroco(research){
+    const c = CROCO[research.id];
+    if(!c) return null;
+    const box = el('div', 'croco');
+    const top = el('div', 'croco-top');
+    top.appendChild(el('span', null, '🤖 クロコ精査'));
+    top.appendChild(el('span', 'croco-v ' + (c.verdict || ''), CROCO_V[c.verdict] || c.verdict));
+    top.appendChild(el('span', 'croco-sum', c.summary || ''));
+    if(c.reviewed_at) top.appendChild(el('span', 'croco-at',
+      new Date(c.reviewed_at).toLocaleString('ja-JP', {month:'numeric', day:'numeric', hour:'2-digit', minute:'2-digit'})));
+    box.appendChild(top);
+    if((c.checks || []).length){
+      const ck = el('div', 'croco-checks');
+      c.checks.forEach(x => {
+        const mark = x.ok === true ? '✓ ' : x.ok === false ? '✗ ' : '？ ';
+        ck.appendChild(el('span', 'croco-chk' + (x.ok === true ? ' ok' : x.ok === false ? ' ng' : ''),
+          mark + x.label + (x.value != null && x.value !== '' ? '：' + x.value : '')));
+      });
+      box.appendChild(ck);
+    }
+    if((c.keywords || []).length){
+      const t = document.createElement('table');
+      t.className = 'croco-kw';
+      t.innerHTML = '<tr><th>キーワード（tool4seller）</th><th>週の検索</th><th>転換率</th><th>PPC入札</th><th>競合品数</th><th>この商品の順位</th></tr>';
+      c.keywords.forEach(k => {
+        const tr = document.createElement('tr');
+        [k.kw, k.volume, k.cvr, k.ppc, k.competitors, k.rank].forEach(v => {
+          const td = document.createElement('td'); td.textContent = (v == null || v === '') ? '-' : v; tr.appendChild(td);
+        });
+        t.appendChild(tr);
+      });
+      box.appendChild(t);
+    }
+    if((c.notes || []).length){
+      const ul = el('ul', 'croco-notes');
+      c.notes.forEach(n => ul.appendChild(el('li', null, n)));
+      box.appendChild(ul);
+    }
+    return box;
+  }
+  async function loadCroco(){
+    if(!API_BASE) return;
+    try{
+      const r = await fetch(API_BASE + '/amazon-research/reviews', {headers: apiHeaders()});
+      if(!r.ok) return;
+      CROCO = await r.json() || {};
+      render();
+    }catch(e){ /* 精査が読めなくてもシートは使える */ }
+  }
+
   function buildResearch(research){
     const box = el('div', 'research');
     box.dataset.rid = research.id;
@@ -10905,6 +10975,11 @@ if(FIREBASE_CONFIG.databaseURL){
 
     head.appendChild(title); head.appendChild(comment); head.appendChild(stBox); head.appendChild(meta);
     box.appendChild(head);
+    const croco = buildCroco(research);
+    if(croco){
+      box.appendChild(croco);
+      if(st === 'active') box.classList.add('croco-wait');
+    }
     box.appendChild(buildLegend());
 
     const table = document.createElement('table');
@@ -11571,14 +11646,16 @@ if(FIREBASE_CONFIG.databaseURL){
     return hay.some(x => x.indexOf(skuQuery) >= 0);
   }
   function matchesFilter(r){
+    if(statusFilter === 'croco') return !!CROCO[r.id] && resStatus(r) === 'active' && matchesQuery(r);
     return (statusFilter === 'all' || resStatus(r) === statusFilter) && matchesQuery(r);
   }
-  const FILTER_LABELS = Object.assign({all:'すべて'}, STATUS_LABEL);
+  const FILTER_LABELS = Object.assign({all:'すべて', croco:'🤖判断待ち'}, STATUS_LABEL);
   const filterBtns = [...document.querySelectorAll('#statusFilter button')];
   function updateFilterUI(){
     const counts = {all: state.researches.length};
     STATUS_DEFS.forEach(([v]) => { counts[v] = 0; });
     state.researches.forEach(r => counts[resStatus(r)]++);
+    counts.croco = state.researches.filter(r => CROCO[r.id] && resStatus(r) === 'active').length;
     filterBtns.forEach(b => {
       const f = b.dataset.f;
       b.classList.toggle('on', f === statusFilter);
@@ -11985,6 +12062,7 @@ if(FIREBASE_CONFIG.databaseURL){
         render();
         syncSettingsInputs();
         setStatus('サーバーから読み込みました');
+        loadCroco();
       }else if(localWasEmpty){
         setStatus('新規シートです');
       }else{
