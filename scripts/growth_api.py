@@ -33,7 +33,7 @@ def main():
         sys.exit(__doc__)
     method, path = sys.argv[1].upper(), sys.argv[2]
     body = None
-    if method in ("POST", "PATCH"):
+    if method in ("POST", "PATCH", "PUT"):
         src = sys.argv[3] if len(sys.argv) > 3 else "-"
         raw = sys.stdin.buffer.read().decode("utf-8") if src == "-" else open(src, encoding="utf-8").read()
         body = json.dumps(json.loads(raw), ensure_ascii=False).encode("utf-8")
