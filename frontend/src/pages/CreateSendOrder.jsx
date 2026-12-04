@@ -817,13 +817,13 @@ export default function CreateSendOrder({ onCreated, channel = 'amazon' } = {}) 
                         <div style={{ fontSize: 11, marginTop: 4, padding: '4px 7px',
                           background: '#fff7ed', border: '1px solid #fed7aa',
                           borderRadius: 4, color: '#9a3412', whiteSpace: 'pre-wrap' }}>
-                          <b>再梱包</b>
+                          <b>再梱包指示</b>
                           {k.note_from && (
                             <span style={{ fontWeight: 400, color: C.sub }}>
                               （{k.note_from} の指示）
                             </span>
                           )}
-                          　{k.note}
+                          <b>：</b>{k.note}
                         </div>
                       )}
                     </div>
