@@ -137,8 +137,8 @@ def sync_finance(db: Session, start: date, end: date) -> dict:
         total = float((t.get("totalAmount") or {}).get("currencyAmount") or 0)
         names = json.dumps(t.get("breakdowns") or [], ensure_ascii=False) + ttype \
             + (t.get("description") or "")
-        if "Subscription" in names:
-            continue  # 大口出品の月額。商品の利益には入れない
+        if "Subscription" in names or ttype in ("DebtRecovery", "Transfer"):
+            continue  # 月額と、その未払いの回収・振込。商品の利益ではない
         if "Storage" in names:
             kind = "storage"
         elif total > 0:
@@ -160,18 +160,17 @@ def sync_finance(db: Session, start: date, end: date) -> dict:
 
 
 def sync_ads(db: Session, start: date, end: date) -> dict:
-    """スポンサープロダクトの広告費を、日×SKUで入れ直す（税抜き）。"""
-    from app.core.config import settings
-    from app.services.amazon_api import _get_ads_access_token, _get_ads_profile_id
-    if not settings.ADS_API_REFRESH_TOKEN:
-        return {"skipped": "広告APIの設定がありません"}
-    headers = {
-        "Authorization": f"Bearer {_get_ads_access_token()}",
-        "Amazon-Advertising-API-ClientId": settings.ADS_API_CLIENT_ID,
-        "Amazon-Advertising-API-Scope": _get_ads_profile_id(),
-        "Content-Type": "application/json",
-    }
-    body = json.dumps({
+    """スポンサープロダクトの広告費を、日×SKUで入れ直す（税抜き）。
+
+    広告APIは「広告をつなぐ」で取ったつなぎ情報（DBの ads_connection）を使う。
+    """
+    from app.services import amazon_ads
+    from app.services.ads_auto_launch import get_conn
+    conn = get_conn(db)
+    if not (conn.refresh_token and conn.profile_id):
+        return {"skipped": "広告APIがつながっていません"}
+    rt, pid = conn.refresh_token, conn.profile_id
+    body = {
         "name": f"sp_sku_daily_{start}_{end}_{int(time.time())}",
         "startDate": start.isoformat(), "endDate": end.isoformat(),
         "configuration": {
@@ -182,24 +181,21 @@ def sync_ads(db: Session, start: date, end: date) -> dict:
             "timeUnit": "DAILY",
             "format": "GZIP_JSON",
         },
-    }).encode()
-    base = "https://advertising-api-fe.amazon.com/reporting/reports"
-    with urllib.request.urlopen(urllib.request.Request(
-            base, data=body, method="POST", headers=headers), timeout=30) as r:
-        rid = json.loads(r.read()).get("reportId")
+    }
+    rid = (amazon_ads._call(rt, "POST", "/reporting/reports", body, pid,
+                            "application/vnd.createasyncreportrequest.v3+json")
+           or {}).get("reportId")
     if not rid:
         return {"error": "広告レポートを作れませんでした"}
     url = None
     for _ in range(60):
         time.sleep(5)
-        with urllib.request.urlopen(urllib.request.Request(
-                f"{base}/{rid}", headers=headers), timeout=15) as r:
-            st = json.loads(r.read())
+        st = amazon_ads._call(rt, "GET", f"/reporting/reports/{rid}", None, pid) or {}
         if st.get("status") == "COMPLETED":
             url = st.get("url")
             break
         if st.get("status") == "FAILURE":
-            return {"error": "広告レポートが失敗しました"}
+            return {"error": f"広告レポートが失敗しました：{st.get('failureReason')}"}
     if not url:
         return {"error": "広告レポートが時間内にできませんでした"}
     with urllib.request.urlopen(url, timeout=60) as r:
@@ -347,14 +343,23 @@ def compute_profit(db: Session, start: date, end: date) -> dict:
     items = []
     for sku, v in s.items():
         p = products.get(sku)
-        net = v["revenue"] - v["promo"]
         paid = v["units"] - v["vine"]
+        # Vine（レビュー用の無料配布）は立ち上げの一度きりの費用。
+        # 商品利益に混ぜると1個利益が読めなくなるので、別に「Vine費用」として出す。
+        # Vineの売上は全額値引きされているので、その分を売上と値引きの両方から外す
+        vine_rev = (v["revenue"] * v["vine"] / v["units"]) if v["units"] else 0.0
+        if v["vine"] and not paid:
+            vine_rev = v["revenue"]
+        revenue = v["revenue"] - vine_rev
+        promo = max(0.0, v["promo"] - vine_rev)
+        net = revenue - promo
         rt = rate.get(sku) or {}
         base = (rt.get("sales", 0) + rt.get("promo", 0))
         fee_src = "実績"
         if rt.get("units", 0) > 0:
-            fba = -rt.get("fba", 0) / rt["units"] * v["units"]
-            other_fee = -rt.get("fee_other", 0) / rt["units"] * v["units"]
+            fba_unit = -rt.get("fba", 0) / rt["units"]
+            fba = fba_unit * paid
+            other_fee = -rt.get("fee_other", 0) / rt["units"] * paid
             if base > 0:
                 commission = -rt.get("commission", 0) / base * net
                 points = -rt.get("points", 0) / base * net
@@ -366,11 +371,13 @@ def compute_profit(db: Session, start: date, end: date) -> dict:
             unit_price = net / paid if paid else (p.selling_price or 0)
             f = unit_fees(p, unit_price)
             commission = f["referral"] * paid
-            fba = f["fba"] * v["units"]
+            fba_unit = f["fba"]
+            fba = fba_unit * paid
             other_fee = points = 0.0
             fee_src = "見積"
         else:
             commission, fba, other_fee, points = net * 0.10, 0.0, 0.0, 0.0
+            fba_unit = 0.0
             fee_src = "見積"
 
         w = inwin.get(sku) or {}
@@ -380,7 +387,8 @@ def compute_profit(db: Session, start: date, end: date) -> dict:
         incentive_sku = w.get("incentive", 0)
 
         cost_unit = float(getattr(p, "cost_jpy", 0) or 0) if p else 0.0
-        cost = cost_unit * v["units"]
+        cost = cost_unit * paid
+        vine_cost = (cost_unit + fba_unit) * v["vine"]
 
         storage = 0.0
         vol = 0.0
@@ -399,7 +407,8 @@ def compute_profit(db: Session, start: date, end: date) -> dict:
         item = {
             "sku": sku, "name": (p.name if p else "") or "",
             "units": v["units"], "vine_units": v["vine"], "paid_units": paid,
-            "revenue": round(v["revenue"]), "promo": round(v["promo"]),
+            "revenue": round(revenue), "promo": round(promo),
+            "vine_cost": round(vine_cost),
             "refund": round(refund_sales), "net_sales": round(net_sales),
             "cost": round(cost), "cost_unit": round(cost_unit, 1),
             "commission": round(commission), "fba": round(fba),
@@ -415,7 +424,7 @@ def compute_profit(db: Session, start: date, end: date) -> dict:
         }
         sc = sea.get(sku)
         if sc and cost_unit > 0:
-            ps = profit + (cost_unit - sc[0]) * v["units"]
+            ps = profit + (cost_unit - sc[0]) * paid
             item.update({
                 "sea_cost_unit": round(sc[0], 1), "sea_est": sc[1],
                 "sea_profit": round(ps),
@@ -433,7 +442,7 @@ def compute_profit(db: Session, start: date, end: date) -> dict:
                                    - actual_storage * share + i["incentive"])
     items.sort(key=lambda x: x["net_sales"], reverse=True)
 
-    keys = ["units", "vine_units", "paid_units", "revenue", "promo", "refund",
+    keys = ["units", "vine_units", "paid_units", "revenue", "promo", "refund", "vine_cost",
             "net_sales", "cost", "commission", "fba", "fee_other", "ads",
             "storage_est", "points", "refund_fees", "total_cost", "profit",
             "actual_profit", "incentive"]

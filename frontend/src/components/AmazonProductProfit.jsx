@@ -38,7 +38,8 @@ function breakdown(i) {
     '',
     `商品利益（特典なし） ${yen(i.profit)}`,
     `実績（特典込み） ${yen(i.actual_profit)}`,
-    `販売数 ${i.paid_units}個（ほかにVine ${i.vine_units}個）`,
+    `販売数 ${i.paid_units}個`,
+    i.vine_units ? `Vine ${i.vine_units}個の費用 ${yen(i.vine_cost)}（原価＋FBA配送代行。商品利益には入れていません）` : null,
     `手数料の出どころ：${i.fee_source}`,
   ]
   return L.filter(x => x !== null).join('\n')
@@ -103,6 +104,7 @@ export default function AmazonProductProfit({ period }) {
             （{t.profit_rate ?? '—'}%）</span>
           <span>1個利益 <b>{yen(t.per_unit)}</b></span>
           <span>広告(税込) {yen(t.ads)}</span>
+          {t.vine_cost > 0 && <span style={{ color: C.warn }}>Vine費用 {yen(t.vine_cost)}（別）</span>}
           <span>船便なら {t.sea_profit_rate ?? '—'}%</span>
           <span style={{ color: C.sub }}>実績（特典込み） {yen(t.actual_profit)}
             ・保管料の実請求 {yen(q.data.shop.storage_actual)}</span>
@@ -163,6 +165,7 @@ export default function AmazonProductProfit({ period }) {
         補充原価ベースの推定商品利益。商品代・輸入費用・Amazon手数料・FBA配送代行・広告費・推定保管料を反映。会計上の粗利益とは違います。<br />
         純売上高 ＝ 売上高(税込) − プロモ割引 − 返金／総コスト ＝ 原価 ＋ 販売手数料 ＋ FBA配送代行 ＋ 広告(税込) ＋ 推定保管料 ＋ Amazonポイント ＋ 返金関連の手数料調整。<br />
         売上は注文日。手数料・ポイントは直近60日のお金の記録から出した率で推定、返金は期間内に計上された分。<br />
+        Vine（レビュー用の無料配布）の原価とFBA配送代行は、商品利益に入れず「Vine費用」として別に出しています。<br />
         新商品特典の割引・免除は戻した「特典なし」の値（実績は内訳に併記）。船便：原価だけ船便の原価に置き換え（2便以上の実績、無い商品は航空便の送料を船便の運賃に置き換えた推定「推」）。
       </div>
     </div>
