@@ -321,6 +321,16 @@ def debug_finances(start: str = Query(...), end: str = Query(...)):
         raise HTTPException(status_code=502, detail=str(e))
 
 
+@router.get("/debug/transactions")
+def debug_transactions(start: str = Query(...), end: str = Query(...)):
+    """新しいお金の記録（繰り延べ含む）の種類と合計を見る。読むだけ"""
+    try:
+        return amazon_reports.probe_transactions(date.fromisoformat(start),
+                                                 date.fromisoformat(end))
+    except amazon_reports.ReportError as e:
+        raise HTTPException(status_code=502, detail=str(e))
+
+
 @router.post("/backfill")
 def backfill(start: str = Query(...), end: str = Query(...),
              offset: int = 0, limit: Optional[int] = None,

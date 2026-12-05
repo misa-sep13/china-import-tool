@@ -362,3 +362,54 @@ def probe_finances(start: date, end: date, max_pages: int = 30) -> dict:
         time.sleep(2)
     return {"pages": pages, "more": bool(token), "event_counts": counts,
             "amounts": {k: round(v) for k, v in sorted(sums.items())}}
+
+
+def probe_transactions(start: date, end: date, max_pages: int = 30) -> dict:
+    """新しいお金の記録（Finances 2024-06-19 の transactions）を見る。読むだけ。
+
+    旧API（financialEvents）には、支払い保留中（繰り延べ）の売上が出てこない。
+    こちらは繰り延べも含む。種類ごとの件数と、内訳の名前ごとの合計を返す。
+    """
+    jst = timezone(timedelta(hours=9))
+    after = datetime.combine(start, datetime.min.time(), jst)
+    before = min(datetime.combine(end + timedelta(days=1), datetime.min.time(), jst),
+                 datetime.now(timezone.utc) - timedelta(minutes=5))
+    q = {"postedAfter": after.isoformat(), "postedBefore": before.isoformat(),
+         "marketplaceId": MARKETPLACE}
+    kinds: Dict[str, int] = {}
+    status: Dict[str, int] = {}
+    sums: Dict[str, float] = {}
+    sample = None
+    pages, token = 0, None
+    def walk(bs, prefix):
+        for b in bs or []:
+            name = f"{prefix}/{b.get('breakdownType')}"
+            amt = (b.get("breakdownAmount") or {}).get("currencyAmount") or 0
+            sums[name] = sums.get(name, 0.0) + float(amt)
+            walk(b.get("breakdowns"), name)
+    while pages < max_pages:
+        qq = dict(q, nextToken=token) if token else q
+        d = _request("/finances/2024-06-19/transactions?" + urllib.parse.urlencode(qq))
+        pages += 1
+        pl = d.get("payload") or d
+        for t in pl.get("transactions") or []:
+            k = t.get("transactionType") or "?"
+            kinds[k] = kinds.get(k, 0) + 1
+            st = t.get("transactionStatus") or "?"
+            status[st] = status.get(st, 0) + 1
+            amt = (t.get("totalAmount") or {}).get("currencyAmount") or 0
+            sums[k] = sums.get(k, 0.0) + float(amt)
+            walk(t.get("breakdowns"), k)
+            if sample is None and k == "Shipment":
+                sample = {kk: vv for kk, vv in t.items()
+                          if kk not in ("relatedIdentifiers", "sellingPartnerMetadata")}
+                sample["items"] = [{kk: vv for kk, vv in (it or {}).items()
+                                    if kk not in ("relatedIdentifiers",)}
+                                   for kk2, it in enumerate(t.get("items") or [])][:2]
+        token = pl.get("nextToken")
+        if not token:
+            break
+        time.sleep(2)
+    return {"pages": pages, "more": bool(token), "types": kinds, "status": status,
+            "amounts": {k: round(v) for k, v in sorted(sums.items())},
+            "sample": sample}
