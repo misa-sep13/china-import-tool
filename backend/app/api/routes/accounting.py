@@ -756,6 +756,11 @@ def monthly_summary(months: int = 12, db: Session = Depends(get_db)):
         # 楽天への手数料。いまは率からの見込み。店舗別内訳書を読めたら実額に差し替える
         m[r.period]["platform_fee"] += r.platform_fee or 0
 
+    try:
+        from app.services.amazon_money import monthly_promo
+        amazon_promo = monthly_promo(db)
+    except Exception:
+        amazon_promo = {}
     out = []
     for ym in sorted(m.keys(), reverse=True)[:max(1, min(months, 36))]:
         v = m[ym]
@@ -862,6 +867,8 @@ def monthly_summary(months: int = 12, db: Session = Depends(get_db)):
             "rate_is_default": ym not in rates,
             "sales_rakuten": round(v["sales_rakuten"]),
             "sales_amazon": round(v["sales_amazon"]),
+            # Amazonの販促（商品利益の計算には入れず、ここで見る）
+            "amazon_promo": amazon_promo.get(ym),
             "has_rakuten_sales": bool(v["has_rakuten_sales"]),
             "sales": round(sales),
             # 楽天向けの仕入（中国輸入）。Amazon向けは purchase_amazon に分けた

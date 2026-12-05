@@ -3,6 +3,7 @@ import { useQueryClient } from '@tanstack/react-query'
 import api from '../api/client'
 import { normalizeSearch } from '../searchUtil'
 import PeriodInventoryPanel from '../components/PeriodInventoryPanel'
+import { breakdown, seaTip } from '../components/AmazonProductProfit'
 
 const POLL_INTERVAL = 3000
 // これより古い覚えなら、開いたときに裏で取り直す
@@ -26,6 +27,56 @@ function fmtTime(iso) {
 
 const yen = (v) => (v === null || v === undefined || v === '') ? '-' : `¥${Math.round(v).toLocaleString()}`
 
+const PP_HEAD = `商品利益率（上）と1個利益（下・¥）。1個利益 = 商品利益 ÷ 販売数（Vineを除く）。セルにマウスを当てると内訳
+
+補充原価ベース・選んだ期間の推定商品利益。商品代、輸入費用、Amazon手数料、FBA配送代行、広告費、推定保管料を反映。会計上の粗利益とは異なります。
+売上は注文日基準、返金・Amazon手数料・保管料は計上時期が異なるため推定値です。
+純売上高 = 売上高(税込) − プロモ割引 − 返金／総コスト = 原価 + 販売手数料 + FBA配送代行 + 広告(税込) + 推定保管料 + Amazonポイント + 返金関連の手数料調整。
+新商品特典のブランド割引・Vineは利益に入れず、月次管理表に出しています（実績は内訳に併記）。
+期間に売れていない商品は、出品価格からの見込み（灰色）を出します。「📊 商品利益を取得」で更新`
+const SEA_HEAD = `全部を船便で運んでいた場合の商品利益率（下は1個利益）。
+原価だけを船便の原価に置き換え、手数料・FBA・広告・保管料は実績のまま。
+船便の原価 = 船便だけの実績（2便以上）。無い商品は航空便ぶんの送料を船便の運賃に置き換えた推定で「推」印。
+期間は左の利益の列と同じ。`
+const rateColor = (r) => (r == null ? '#cbd5e1' : r < 0 ? '#dc2626' : r < 15 ? '#d97706' : '#15803d')
+const moneyBgC = '#fffbeb'
+
+function profitCell(item) {
+  const x = item._pf
+  const base = { textAlign: 'right', fontSize: 12, background: moneyBgC, whiteSpace: 'nowrap' }
+  if (x && x.paid_units > 0) {
+    return (
+      <td style={{ ...base, cursor: 'help' }} title={breakdown(x)}>
+        <div style={{ fontWeight: 700, color: rateColor(x.profit_rate) }}>
+          {x.profit_rate == null ? '-' : `${x.profit_rate}%`}</div>
+        <div style={{ color: x.per_unit < 0 ? '#dc2626' : '#334155' }}>{yen(x.per_unit)}</div>
+      </td>
+    )
+  }
+  // 期間に売れていない：出品価格からの見込み（広告・保管料などは入らない）
+  return (
+    <td style={{ ...base, color: '#94a3b8' }}
+      title={'期間内の販売なし。出品価格 − 原価 − 手数料見積もりの見込み（広告・保管料などは入っていません）'}>
+      <div>{item.margin == null ? '-' : `${item.margin}%`}</div>
+      <div>{yen(item.profit)}</div>
+    </td>
+  )
+}
+
+function seaCell(item) {
+  const x = item._pf
+  const base = { textAlign: 'right', fontSize: 12, background: moneyBgC, whiteSpace: 'nowrap' }
+  if (!x || !(x.paid_units > 0)) return <td style={{ ...base, color: '#cbd5e1' }}>-</td>
+  return (
+    <td style={{ ...base, cursor: 'help' }} title={seaTip(x)}>
+      <div style={{ fontWeight: 600, color: rateColor(x.sea_profit_rate) }}>
+        {x.sea_profit_rate == null ? '-' : `${x.sea_profit_rate}%`}
+        {x.sea_est && <span style={{ fontSize: 10, color: '#b45309' }}> 推</span>}</div>
+      <div>{yen(x.sea_per_unit)}</div>
+    </td>
+  )
+}
+
 export default function StockPage() {
   const qc = useQueryClient()
   // idle: 何も無い / loading: 覚えも無く取得中 / done: 表示中 / error
@@ -42,6 +93,24 @@ export default function StockPage() {
   const [sortKey, setSortKey] = useState('days_left')
   const [sortAsc, setSortAsc] = useState(true)
   const [search, setSearch] = useState('')
+  // 商品利益（教わったやり方）。期間を選んで「📊 商品利益を取得」で取る
+  const [pfMode, setPfMode] = useState('30')
+  const [pfStart, setPfStart] = useState('')
+  const [pfEnd, setPfEnd] = useState('')
+  const [pf, setPf] = useState(null)
+  const [pfBusy, setPfBusy] = useState(false)
+  const [pfErr, setPfErr] = useState('')
+  const loadProfit = async () => {
+    setPfBusy(true); setPfErr('')
+    try {
+      const params = pfMode === 'range' ? { start: pfStart, end: pfEnd } : { days: Number(pfMode) }
+      const r = await api.get('/amazon-sales/profit', { params })
+      setPf(r.data)
+    } catch (e) {
+      setPfErr(e.response?.data?.detail || '商品利益を取れませんでした')
+    } finally { setPfBusy(false) }
+  }
+  useEffect(() => { loadProfit() }, [])
   const [ordering, setOrdering] = useState(null)
   const [justOrdered, setJustOrdered] = useState(new Set())
   const [hiding, setHiding] = useState(null)
@@ -119,11 +188,19 @@ export default function StockPage() {
     return () => { stopPolling(); clearInterval(t) }
   }, [])
 
-  const items = rawItems.map((item, i) => ({
-    ...item,
-    qty: qtyOverrides[item.product_id] ?? item.qty,
-    _idx: i,
-  }))
+  const pfBySku = {}
+  for (const x of pf?.items || []) pfBySku[x.sku] = x
+  const items = rawItems.map((item, i) => {
+    const x = pfBySku[item.sku]
+    return {
+      ...item,
+      qty: qtyOverrides[item.product_id] ?? item.qty,
+      _idx: i,
+      _pf: x,
+      pp_rate: x?.profit_rate ?? null,
+      sea_rate: x?.sea_profit_rate ?? null,
+    }
+  })
 
   const q = normalizeSearch(search.trim())
   const filtered = q
@@ -420,6 +497,26 @@ Amazonへの問い合わせ対象から外れます（消さないので、あ�
             value={search} onChange={e => setSearch(e.target.value)}
             style={{ width: 320, flex: '0 0 320px' }}
           />
+          <span style={{ display: 'inline-flex', gap: 4, alignItems: 'center', fontSize: 12 }}>
+            <select value={pfMode} onChange={e => setPfMode(e.target.value)} style={{ fontSize: 12, width: 90 }}>
+              <option value="30">30日</option>
+              <option value="7">7日</option>
+              <option value="range">期間</option>
+            </select>
+            {pfMode === 'range' && (
+              <>
+                <input type="date" value={pfStart} onChange={e => setPfStart(e.target.value)} style={{ fontSize: 12, width: 140 }} />
+                〜
+                <input type="date" value={pfEnd} onChange={e => setPfEnd(e.target.value)} style={{ fontSize: 12, width: 140 }} />
+              </>
+            )}
+            <button className="btn btn-secondary" style={{ fontSize: 12 }} onClick={loadProfit}
+              disabled={pfBusy || (pfMode === 'range' && !(pfStart && pfEnd))}>
+              {pfBusy ? '計算中…' : '📊 商品利益を取得'}
+            </button>
+            {pf && <span style={{ color: '#64748b' }}>{pf.start}〜{pf.end}</span>}
+            {pfErr && <span style={{ color: '#dc2626' }}>{pfErr}</span>}
+          </span>
           <button className="btn btn-secondary" style={{ fontSize: 12 }}
             onClick={findOldAccount} disabled={oldBusy}>
             {oldBusy && oldAcc === null ? '探しています…' : '🧹 旧アカウントの商品を探す'}
@@ -523,8 +620,8 @@ Amazonへの問い合わせ対象から外れます（消さないので、あ�
                   {th('daily', '日販', { bg: salesBg })}
                   {th('selling_price', '売価', { bg: moneyBg })}
                   {th('cost_jpy', '原価', { bg: moneyBg })}
-                  {th('profit', <>利益<br /><small>(1個)</small></>, { bg: moneyBg })}
-                  {th('margin', '利益率', { bg: moneyBg })}
+                  {th('pp_rate', <span title={PP_HEAD}>商品利益率<br /><small>1個利益</small></span>, { bg: moneyBg })}
+                  {th('sea_rate', <span title={SEA_HEAD}>船便なら<br /><small>1個利益</small></span>, { bg: moneyBg })}
                   {th('price', <>仕入<br /><small>(元)</small></>)}
                   <th style={{ textAlign: 'center', fontSize: 12 }}>発注</th>
                   <th style={{ textAlign: 'center', fontSize: 12 }}>操作</th>
@@ -607,13 +704,8 @@ Amazonへの問い合わせ対象から外れます（消さないので、あ�
                     <td style={{ textAlign: 'right', fontWeight: 700, background: salesBg }}>{item.daily}</td>
                     <td style={{ textAlign: 'right', fontSize: 12, background: moneyBg }}>{yen(item.selling_price)}</td>
                     <td style={{ textAlign: 'right', fontSize: 12, background: moneyBg }}>{yen(item.cost_jpy)}</td>
-                    <td style={{ textAlign: 'right', fontSize: 12, fontWeight: 600, background: moneyBg,
-                      color: item.profit < 0 ? '#dc2626' : '#1e293b' }}>{yen(item.profit)}</td>
-                    <td style={{ textAlign: 'right', fontSize: 12, fontWeight: 600, background: moneyBg,
-                      color: item.margin === null || item.margin === undefined ? '#cbd5e1'
-                        : item.margin < 0 ? '#dc2626' : item.margin < 15 ? '#d97706' : '#15803d' }}>
-                      {item.margin === null || item.margin === undefined ? '-' : `${item.margin}%`}
-                    </td>
+                    {profitCell(item)}
+                    {seaCell(item)}
                     <td style={{ textAlign: 'right', color: '#555', fontSize: 12 }}>{item.price}</td>
                     <td style={{ textAlign: 'center', whiteSpace: 'nowrap' }}>
                       {justOrdered.has(item.product_id) ? (

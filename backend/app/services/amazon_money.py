@@ -64,7 +64,12 @@ def _walk(bs, out: dict, in_fees: bool = False):
         name = b.get("breakdownType") or ""
         amt = float((b.get("breakdownAmount") or {}).get("currencyAmount") or 0)
         k = _kind_of(name)
-        if k:
+        if k in ("commission", "fba") and b.get("breakdowns"):
+            # 手数料の中の「Promo」は新商品特典（ブランド）の割引。利益計算には入れず別に持つ
+            for c in b["breakdowns"]:
+                ca = float((c.get("breakdownAmount") or {}).get("currencyAmount") or 0)
+                out["fee_discount" if c.get("breakdownType") == "Promo" else k] += ca
+        elif k:
             out[k] += amt
         elif name == "AmazonFees":
             _walk(b.get("breakdowns"), out, True)
@@ -406,6 +411,7 @@ def compute_profit(db: Session, start: date, end: date) -> dict:
         refund_fees = -w.get("refund_fees", 0)
         ads = w.get("ad_cost", 0) * TAX
         incentive_sku = w.get("incentive", 0)
+        brand_discount = w.get("fee_discount", 0) + w.get("vine_fee_discount", 0)
 
         cost_unit = float(getattr(p, "cost_jpy", 0) or 0) if p else 0.0
         cost = cost_unit * paid
@@ -442,6 +448,7 @@ def compute_profit(db: Session, start: date, end: date) -> dict:
             "fee_source": fee_src,
             "no_cost": cost_unit <= 0, "no_dims": vol <= 0,
             "incentive": round(incentive_sku),
+            "brand_discount": round(brand_discount),
         }
         sc = sea.get(sku)
         if sc and cost_unit > 0:
@@ -460,13 +467,14 @@ def compute_profit(db: Session, start: date, end: date) -> dict:
     for i in items:
         share = (i["storage_est"] / est_total) if est_total else 0
         i["actual_profit"] = round(i["profit"] + i["storage_est"]
-                                   - actual_storage * share + i["incentive"])
+                                   - actual_storage * share + i["incentive"]
+                                   + i["brand_discount"])
     items.sort(key=lambda x: x["net_sales"], reverse=True)
 
     keys = ["units", "vine_units", "paid_units", "revenue", "promo", "refund", "vine_cost",
             "net_sales", "cost", "commission", "fba", "fee_other", "ads",
             "storage_est", "points", "refund_fees", "total_cost", "profit",
-            "actual_profit", "incentive"]
+            "actual_profit", "incentive", "brand_discount"]
     tot = {k: sum(i.get(k) or 0 for i in items) for k in keys}
     tot["profit_rate"] = (round(tot["profit"] / tot["net_sales"] * 100, 1)
                           if tot["net_sales"] > 0 else None)
@@ -493,3 +501,32 @@ def compute_profit(db: Session, start: date, end: date) -> dict:
         "no_cost": [i["sku"] for i in items if i["no_cost"] and i["units"]][:20],
         "no_dims": [i["sku"] for i in items if i["no_dims"] and i["units"]][:20],
     }
+
+
+def monthly_promo(db: Session) -> dict:
+    """月次管理表に出す、Amazonの販促（利益計算とは別に見るもの）。
+
+    {YYYY-MM: {vine_units, vine_cost, vine_fba, brand_discount}}
+      vine_cost      Vineで配った数 × 原価（注文日の月）
+      vine_fba       VineのFBA配送代行など（お金の記録の計上月。正の額）
+      brand_discount 新商品特典の手数料割引（計上月）
+    """
+    from app.models.daily_sales import DailySales
+    from app.models.product import Product
+    cost = {p.sku: float(p.cost_jpy or 0) for p in db.query(Product).all()}
+    out = defaultdict(lambda: {"vine_units": 0, "vine_cost": 0.0, "vine_fba": 0.0,
+                               "brand_discount": 0.0})
+    for r in db.query(DailySales).filter(DailySales.vine_units > 0).all():
+        o = out[r.day.strftime("%Y-%m")]
+        o["vine_units"] += r.vine_units or 0
+        o["vine_cost"] += (r.vine_units or 0) * cost.get(r.sku, 0)
+    for m in db.query(AmazonMoneyDaily).filter(
+            AmazonMoneyDaily.source == "fin",
+            AmazonMoneyDaily.kind.in_(["vine_fba", "vine_fee_other", "vine_commission",
+                                       "fee_discount", "vine_fee_discount"])).all():
+        o = out[m.day.strftime("%Y-%m")]
+        if m.kind.endswith("fee_discount"):
+            o["brand_discount"] += m.amount
+        else:
+            o["vine_fba"] += -m.amount
+    return {k: {kk: round(vv) for kk, vv in v.items()} for k, v in out.items()}

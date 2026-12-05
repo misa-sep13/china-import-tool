@@ -141,6 +141,7 @@ def _empty_totals() -> dict:
 
 @router.get("/profit")
 def profit(days: Optional[int] = None, period: Optional[str] = None,
+           start: Optional[str] = None, end: Optional[str] = None,
            db: Session = Depends(get_db)):
     """商品利益と1個利益。days=30/7（昨日まで）か period=2026-11。
 
@@ -148,6 +149,14 @@ def profit(days: Optional[int] = None, period: Optional[str] = None,
     広告は税込み、保管料は推定。特典は戻した「特典なし」が土台。
     """
     from app.services.amazon_money import compute_profit
+    if start and end:
+        try:
+            s_day, e_day = date.fromisoformat(start), date.fromisoformat(end)
+        except ValueError:
+            raise HTTPException(400, "日付の形が違います（2026-11-01 の形で）")
+        if e_day < s_day:
+            raise HTTPException(400, "終わりの日が始まりより前です")
+        return compute_profit(db, s_day, e_day)
     if period:
         start, end = _period_range(period)
     else:

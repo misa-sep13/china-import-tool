@@ -19,7 +19,7 @@ const td = { padding: '5px 8px', fontSize: 12, borderTop: `1px solid ${C.line}`,
   textAlign: 'right', whiteSpace: 'nowrap' }
 const rateColor = (r) => (r == null ? C.sub : r >= 20 ? C.good : r >= 10 ? C.warn : C.bad)
 
-function breakdown(i) {
+export function breakdown(i) {
   const L = [
     `売上高(税込) ${yen(i.revenue)}`,
     `− プロモ割引 ${yen(i.promo)}`,
@@ -38,6 +38,7 @@ function breakdown(i) {
     '',
     `商品利益（特典なし） ${yen(i.profit)}`,
     `実績（特典込み） ${yen(i.actual_profit)}`,
+    i.brand_discount ? `ブランド割引 ${yen(i.brand_discount)}（利益に入れていない・月次管理表に出す）` : null,
     `販売数 ${i.paid_units}個`,
     i.vine_units ? `Vine ${i.vine_units}個の費用 ${yen(i.vine_cost)}（原価＋FBA配送代行。商品利益には入れていません）` : null,
     `手数料の出どころ：${i.fee_source}`,
@@ -45,7 +46,7 @@ function breakdown(i) {
   return L.filter(x => x !== null).join('\n')
 }
 
-function seaTip(i) {
+export function seaTip(i) {
   if (i.sea_profit == null) return '船便の原価が出せません（仕入れの記録が無いか、船便の便が1つも無い）'
   return [
     `船便の原価 1個 ${yen(i.sea_cost_unit)}${i.sea_est ? '（推定）' : '（船便の実績・2便以上）'}`,
@@ -166,7 +167,7 @@ export default function AmazonProductProfit({ period }) {
         純売上高 ＝ 売上高(税込) − プロモ割引 − 返金／総コスト ＝ 原価 ＋ 販売手数料 ＋ FBA配送代行 ＋ 広告(税込) ＋ 推定保管料 ＋ Amazonポイント ＋ 返金関連の手数料調整。<br />
         売上は注文日。手数料・ポイントは直近60日のお金の記録から出した率で推定、返金は期間内に計上された分。<br />
         Vine（レビュー用の無料配布）の原価とFBA配送代行は、商品利益に入れず「Vine費用」として別に出しています。<br />
-        新商品特典の割引・免除は戻した「特典なし」の値（実績は内訳に併記）。船便：原価だけ船便の原価に置き換え（2便以上の実績、無い商品は航空便の送料を船便の運賃に置き換えた推定「推」）。
+        新商品特典の割引・免除（ブランド割引・保管料の免除）は戻した「特典なし」の値（実績は内訳に併記）。ブランド割引とVineは月次管理表に出しています。船便：原価だけ船便の原価に置き換え（2便以上の実績、無い商品は航空便の送料を船便の運賃に置き換えた推定「推」）。
       </div>
     </div>
   )

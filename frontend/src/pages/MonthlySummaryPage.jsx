@@ -236,6 +236,21 @@ export default function MonthlySummaryPage({ share = '' }) {
                           </span>
                           {m.sales_amazon > 0 && <span>売上：楽天 {yen(m.sales_rakuten)}・Amazon {yen(m.sales_amazon)}</span>}
                         </div>
+                        {/* Amazonの販促。商品利益の計算には入れず、月の費用・値引きとしてここで見る */}
+                        {m.amazon_promo && (m.amazon_promo.vine_units > 0 || m.amazon_promo.brand_discount) ? (
+                          <div style={{ display: 'flex', gap: 18, flexWrap: 'wrap', fontSize: 13, marginBottom: 10,
+                            padding: '8px 10px', background: '#fff7ed', border: '1px solid #fed7aa', borderRadius: 6 }}>
+                            <b style={{ color: '#c45500' }}>Amazonの販促</b>
+                            <span title="Vine（レビュー用の無料配布）で配った数×原価（注文日の月）＋そのFBA配送代行など（計上月）">
+                              Vine {m.amazon_promo.vine_units}個 <b>{yen(m.amazon_promo.vine_cost + m.amazon_promo.vine_fba)}</b>
+                              <span style={{ color: C.sub }}>（原価 {yen(m.amazon_promo.vine_cost)}＋FBA配送代行など {yen(m.amazon_promo.vine_fba)}）</span>
+                            </span>
+                            <span title="新商品特典プログラムの手数料の割引（計上月）。商品利益には入れていません">
+                              ブランド割引（手数料の値引き） <b style={{ color: C.good }}>{yen(m.amazon_promo.brand_discount)}</b>
+                            </span>
+                            <span style={{ color: C.sub, fontSize: 11 }}>どちらもAmazonの商品利益の計算には入れていません</span>
+                          </div>
+                        ) : null}
                         <table style={{ borderCollapse: 'collapse' }}>
                           <tbody>
                             <tr>

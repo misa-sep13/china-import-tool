@@ -18,6 +18,7 @@ class AmazonMoneyDaily(Base):
       fba         FBA配送代行（マイナス。税込み）
       points      Amazonポイント（マイナス）
       fee_other   ほかのAmazon手数料（マイナス）
+      fee_discount 手数料の割引（新商品特典のブランド割引。プラス）。利益計算には入れない
       refund_sales / refund_promo / refund_fees  返金（返した代金・値引きの戻し・手数料の調整）
       storage     在庫保管手数料（店全体。sku は空）
       incentive   特典・補てん（店全体またはSKU。プラス）
