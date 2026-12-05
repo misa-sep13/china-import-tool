@@ -125,10 +125,16 @@ def sync_finance(db: Session, start: date, end: date) -> dict:
                 sku = ctx["sku"]
                 out: dict = defaultdict(float)
                 _walk(it.get("breakdowns"), out)
+                # 全額値引きの出荷はVine（無料配布）。手数料の率を狂わせるので別の名前で持つ
+                vine = (not refund and out.get("sales", 0) > 0
+                        and abs(out.get("sales", 0) + out.get("promo", 0)) < 1)
                 if not refund:
-                    acc[(day, sku, "units")] += float(ctx.get("quantityShipped") or 0)
+                    acc[(day, sku, "vine_units" if vine else "units")] += float(
+                        ctx.get("quantityShipped") or 0)
                 for k, v in out.items():
-                    if refund:
+                    if vine:
+                        k = "vine_" + k
+                    elif refund:
                         k = {"sales": "refund_sales", "promo": "refund_promo"}.get(
                             k, "refund_fees")
                     acc[(day, sku, k)] += v
@@ -160,6 +166,21 @@ def sync_finance(db: Session, start: date, end: date) -> dict:
 
 
 def sync_ads(db: Session, start: date, end: date) -> dict:
+    """広告レポートは1回31日まで。長い期間は分けて取る"""
+    out = {"rows": 0, "cost": 0}
+    s0 = start
+    while s0 <= end:
+        e0 = min(end, s0 + timedelta(days=30))
+        r = _sync_ads_once(db, s0, e0)
+        if "error" in r or "skipped" in r:
+            return r
+        out["rows"] += r["rows"]
+        out["cost"] += r["cost"]
+        s0 = e0 + timedelta(days=1)
+    return out
+
+
+def _sync_ads_once(db: Session, start: date, end: date) -> dict:
     """スポンサープロダクトの広告費を、日×SKUで入れ直す（税抜き）。
 
     広告APIは「広告をつなぐ」で取ったつなぎ情報（DBの ads_connection）を使う。
