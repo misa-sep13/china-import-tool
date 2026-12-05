@@ -3,6 +3,7 @@ import { useQuery } from '@tanstack/react-query'
 import api from '../api/client'
 import { normalizeSearch } from '../searchUtil'
 import PeriodInventoryPanel from '../components/PeriodInventoryPanel'
+import AmazonProductProfit from '../components/AmazonProductProfit'
 
 /**
  * Amazonの売上管理（暫定）。
@@ -74,6 +75,8 @@ export default function AmazonSalesPage() {
       </div>
 
       <PeriodInventoryPanel platform="amazon" title="📦 期末在庫金額（Amazon）" />
+
+      <AmazonProductProfit period={period} />
 
       {q.isLoading && (
         <div className="card" style={{ color: C.sub }}>読み込み中…</div>
@@ -169,9 +172,9 @@ export default function AmazonSalesPage() {
           <div style={{ fontSize: 11, color: C.sub, marginTop: 10, lineHeight: 1.9 }}>
             日ごとに溜めている実績（販売数・売上・値引き）から組み立てています。
             原価は商品マスタの「仕入原価（円）」×販売数、Amazon手数料は売上×手数料率、
-            FBA手数料はマスタの値×販売数です。<br />
-            <b>広告費と返品・返金は入っていません。</b>
-            そのぶん、実際の利益はここに出ている額より少なくなります。
+            FBA手数料はAmazonの見積もりから販売手数料を除いた額×販売数です。<br />
+            <b>この表には広告費と返品・返金は入っていません。</b>
+            それらまで入れた利益は、上の「商品利益（教わったやり方）」を見てください。
           </div>
         </>
       )}

@@ -1,0 +1,170 @@
+import { useMemo, useState } from 'react'
+import { useQuery } from '@tanstack/react-query'
+import api from '../api/client'
+import { normalizeSearch } from '../searchUtil'
+
+/**
+ * Amazonの商品利益（教わったやり方）。
+ * 商品利益率（上）と1個利益（下）。1個利益 = 商品利益 ÷ 販売数（Vineを除く）。
+ * 右の列は「全部を船便で運んでいたら」の利益率と1個利益。
+ * セルにマウスを当てると内訳が出る。
+ */
+
+const C = { line: '#e5e7eb', sub: '#64748b', good: '#16a34a', warn: '#b45309',
+  bad: '#dc2626', key: '#2563eb' }
+const yen = (v) => (v == null ? '—' : `¥${Math.round(Number(v) || 0).toLocaleString()}`)
+const th = { padding: '6px 8px', fontSize: 11, color: C.sub, background: '#f8fafc',
+  whiteSpace: 'nowrap', textAlign: 'right' }
+const td = { padding: '5px 8px', fontSize: 12, borderTop: `1px solid ${C.line}`,
+  textAlign: 'right', whiteSpace: 'nowrap' }
+const rateColor = (r) => (r == null ? C.sub : r >= 20 ? C.good : r >= 10 ? C.warn : C.bad)
+
+function breakdown(i) {
+  const L = [
+    `売上高(税込) ${yen(i.revenue)}`,
+    `− プロモ割引 ${yen(i.promo)}`,
+    `− 返金 ${yen(i.refund)}`,
+    `＝ 純売上高 ${yen(i.net_sales)}`,
+    '',
+    `原価 ${yen(i.cost)}（1個 ${yen(i.cost_unit)}・補充原価）`,
+    `販売手数料 ${yen(i.commission)}`,
+    `FBA配送代行 ${yen(i.fba)}`,
+    i.fee_other ? `ほかの手数料 ${yen(i.fee_other)}` : null,
+    `広告(税込) ${yen(i.ads)}`,
+    `推定保管料 ${yen(i.storage_est)}${i.no_dims ? '（サイズ不明で0）' : ''}`,
+    `Amazonポイント ${yen(i.points)}`,
+    `返金関連の手数料調整 ${yen(i.refund_fees)}`,
+    `＝ 総コスト ${yen(i.total_cost)}`,
+    '',
+    `商品利益（特典なし） ${yen(i.profit)}`,
+    `実績（特典込み） ${yen(i.actual_profit)}`,
+    `販売数 ${i.paid_units}個（ほかにVine ${i.vine_units}個）`,
+    `手数料の出どころ：${i.fee_source}`,
+  ]
+  return L.filter(x => x !== null).join('\n')
+}
+
+function seaTip(i) {
+  if (i.sea_profit == null) return '船便の原価が出せません（仕入れの記録が無いか、船便の便が1つも無い）'
+  return [
+    `船便の原価 1個 ${yen(i.sea_cost_unit)}${i.sea_est ? '（推定）' : '（船便の実績・2便以上）'}`,
+    `今の原価 1個 ${yen(i.cost_unit)}`,
+    `船便だった場合の商品利益 ${yen(i.sea_profit)}`,
+  ].join('\n')
+}
+
+export default function AmazonProductProfit({ period }) {
+  const [mode, setMode] = useState('30')
+  const [search, setSearch] = useState('')
+  const params = mode === 'period' ? { period } : { days: Number(mode) }
+  const q = useQuery({
+    queryKey: ['amazon-profit', mode, mode === 'period' ? period : ''],
+    queryFn: () => api.get('/amazon-sales/profit', { params }).then(r => r.data),
+  })
+  const rows = useMemo(() => {
+    const items = (q.data?.items || []).filter(i => i.units || i.ads || i.refund)
+    const s = normalizeSearch(search.trim())
+    return s ? items.filter(i => normalizeSearch(`${i.sku} ${i.name}`).includes(s)) : items
+  }, [q.data, search])
+  const t = q.data?.totals
+
+  return (
+    <div className="card" style={{ padding: 0, marginBottom: 16 }}>
+      <div style={{ padding: 10, display: 'flex', gap: 10, alignItems: 'center',
+        flexWrap: 'wrap' }}>
+        <b style={{ fontSize: 14 }}>💴 商品利益（教わったやり方）</b>
+        {[['30', '直近30日'], ['7', '直近7日'], ['period', `${period}（月）`]].map(([v, l]) => (
+          <button key={v} onClick={() => setMode(v)}
+            style={{ fontSize: 12, padding: '3px 10px',
+              background: mode === v ? C.key : '#fff', color: mode === v ? '#fff' : '#334155',
+              border: `1px solid ${mode === v ? C.key : C.line}`, borderRadius: 6 }}>
+            {l}
+          </button>
+        ))}
+        <input value={search} onChange={e => setSearch(e.target.value)}
+          placeholder="SKU・商品名で絞り込み" className="search-input-ja"
+          style={{ width: 200 }} />
+        {q.data && (
+          <span style={{ fontSize: 11, color: C.sub }}>
+            {q.data.start}〜{q.data.end}／お金の記録 {q.data.data.finance_to || 'まだ無し'}まで・
+            広告 {q.data.data.ads_to || 'まだ無し'}まで
+          </span>
+        )}
+      </div>
+
+      {q.isLoading && <div style={{ padding: 10, color: C.sub }}>計算中…</div>}
+      {q.isError && <div style={{ padding: 10, color: C.bad }}>読み込めませんでした</div>}
+
+      {t && (
+        <div style={{ padding: '0 10px 8px', fontSize: 12, display: 'flex', gap: 18,
+          flexWrap: 'wrap' }}>
+          <span>純売上高 <b>{yen(t.net_sales)}</b></span>
+          <span>商品利益 <b style={{ color: t.profit >= 0 ? C.good : C.bad }}>{yen(t.profit)}</b>
+            （{t.profit_rate ?? '—'}%）</span>
+          <span>1個利益 <b>{yen(t.per_unit)}</b></span>
+          <span>広告(税込) {yen(t.ads)}</span>
+          <span>船便なら {t.sea_profit_rate ?? '—'}%</span>
+          <span style={{ color: C.sub }}>実績（特典込み） {yen(t.actual_profit)}
+            ・保管料の実請求 {yen(q.data.shop.storage_actual)}</span>
+        </div>
+      )}
+
+      {(q.data?.no_cost?.length > 0 || q.data?.no_dims?.length > 0) && (
+        <div style={{ margin: '0 10px 8px', fontSize: 11, padding: '6px 8px', borderRadius: 6,
+          background: '#fffbeb', border: '1px solid #fcd34d', color: '#92400e' }}>
+          {q.data.no_cost.length > 0 && <div>原価が無く利益が多めに出ている：{q.data.no_cost.join('、')}</div>}
+          {q.data.no_dims.length > 0 && <div>サイズが無く保管料を0で計算：{q.data.no_dims.join('、')}</div>}
+        </div>
+      )}
+
+      {rows.length > 0 && (
+        <div style={{ overflow: 'auto' }}>
+          <table style={{ width: '100%', borderCollapse: 'collapse' }}>
+            <thead>
+              <tr>
+                <th style={{ ...th, textAlign: 'left' }}>SKU</th>
+                <th style={{ ...th, textAlign: 'left' }}>商品名</th>
+                <th style={th}>販売数</th>
+                <th style={th}>純売上高</th>
+                <th style={th}>広告</th>
+                <th style={th} title="商品利益率（上）と1個利益（下）">商品利益率<br />1個利益</th>
+                <th style={th} title="全部を船便で運んでいた場合">船便なら<br />1個利益</th>
+              </tr>
+            </thead>
+            <tbody>
+              {rows.map(i => (
+                <tr key={i.sku}>
+                  <td style={{ ...td, textAlign: 'left', fontFamily: 'monospace', fontSize: 11 }}>{i.sku}</td>
+                  <td style={{ ...td, textAlign: 'left', maxWidth: 240, overflow: 'hidden',
+                    textOverflow: 'ellipsis' }} title={i.name}>{i.name}</td>
+                  <td style={td}>{i.paid_units}{i.vine_units ? <span style={{ color: C.warn, fontSize: 10 }}> +V{i.vine_units}</span> : null}</td>
+                  <td style={td}>{yen(i.net_sales)}</td>
+                  <td style={{ ...td, color: i.ads ? '#334155' : '#cbd5e1' }}>{i.ads ? yen(i.ads) : '—'}</td>
+                  <td style={{ ...td, cursor: 'help' }} title={breakdown(i)}>
+                    <div style={{ fontWeight: 700, color: rateColor(i.profit_rate) }}>
+                      {i.profit_rate == null ? '—' : `${i.profit_rate}%`}</div>
+                    <div style={{ fontSize: 11, color: (i.per_unit ?? 0) >= 0 ? '#334155' : C.bad }}>
+                      {yen(i.per_unit)}</div>
+                  </td>
+                  <td style={{ ...td, cursor: 'help' }} title={seaTip(i)}>
+                    <div style={{ fontWeight: 600, color: rateColor(i.sea_profit_rate) }}>
+                      {i.sea_profit_rate == null ? '—' : `${i.sea_profit_rate}%`}
+                      {i.sea_est && <span style={{ fontSize: 10, color: C.warn }}> 推</span>}</div>
+                    <div style={{ fontSize: 11 }}>{yen(i.sea_per_unit)}</div>
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      )}
+
+      <div style={{ fontSize: 11, color: C.sub, padding: 10, lineHeight: 1.8 }}>
+        補充原価ベースの推定商品利益。商品代・輸入費用・Amazon手数料・FBA配送代行・広告費・推定保管料を反映。会計上の粗利益とは違います。<br />
+        純売上高 ＝ 売上高(税込) − プロモ割引 − 返金／総コスト ＝ 原価 ＋ 販売手数料 ＋ FBA配送代行 ＋ 広告(税込) ＋ 推定保管料 ＋ Amazonポイント ＋ 返金関連の手数料調整。<br />
+        売上は注文日。手数料・ポイントは直近60日のお金の記録から出した率で推定、返金は期間内に計上された分。<br />
+        新商品特典の割引・免除は戻した「特典なし」の値（実績は内訳に併記）。船便：原価だけ船便の原価に置き換え（2便以上の実績、無い商品は航空便の送料を船便の運賃に置き換えた推定「推」）。
+      </div>
+    </div>
+  )
+}
