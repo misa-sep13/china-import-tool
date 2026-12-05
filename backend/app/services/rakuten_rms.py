@@ -156,15 +156,21 @@ async def _collect_order_numbers(
                     "requestPage": page,
                 },
             }
-            async with httpx.AsyncClient(timeout=30) as client:
-                res = await client.post(
-                    f"{RMS_BASE}/2.0/order/searchOrder",
-                    headers={**headers, "Content-Type": "application/json; charset=utf-8"},
-                    content=json.dumps(search_body, ensure_ascii=False).encode("utf-8"),
-                )
-                if not res.is_success:
-                    raise Exception(f"searchOrder HTTP {res.status_code}: {res.text}")
-                data = res.json()
+            # 楽天はたまに 500「不明なエラー」を返す（取り直すと通る）。
+            # 1回の失敗で毎晩の同期全体を落とさないよう、間をあけて取り直す
+            for attempt in range(4):
+                async with httpx.AsyncClient(timeout=30) as client:
+                    res = await client.post(
+                        f"{RMS_BASE}/2.0/order/searchOrder",
+                        headers={**headers, "Content-Type": "application/json; charset=utf-8"},
+                        content=json.dumps(search_body, ensure_ascii=False).encode("utf-8"),
+                    )
+                if res.is_success or res.status_code < 500 or attempt == 3:
+                    break
+                await asyncio.sleep(5 * (attempt + 1))
+            if not res.is_success:
+                raise Exception(f"searchOrder HTTP {res.status_code} (page {page}): {res.text}")
+            data = res.json()
 
             for item in data.get("orderNumberList") or []:
                 num = item if isinstance(item, str) else (
@@ -272,15 +278,21 @@ async def fetch_sales_by_sku(
                     "requestPage": page,
                 },
             }
-            async with httpx.AsyncClient(timeout=30) as client:
-                res = await client.post(
-                    f"{RMS_BASE}/2.0/order/searchOrder",
-                    headers={**headers, "Content-Type": "application/json; charset=utf-8"},
-                    content=json.dumps(search_body, ensure_ascii=False).encode("utf-8"),
-                )
-                if not res.is_success:
-                    raise Exception(f"searchOrder HTTP {res.status_code}: {res.text}")
-                data = res.json()
+            # 楽天はたまに 500「不明なエラー」を返す（取り直すと通る）。
+            # 1回の失敗で毎晩の同期全体を落とさないよう、間をあけて取り直す
+            for attempt in range(4):
+                async with httpx.AsyncClient(timeout=30) as client:
+                    res = await client.post(
+                        f"{RMS_BASE}/2.0/order/searchOrder",
+                        headers={**headers, "Content-Type": "application/json; charset=utf-8"},
+                        content=json.dumps(search_body, ensure_ascii=False).encode("utf-8"),
+                    )
+                if res.is_success or res.status_code < 500 or attempt == 3:
+                    break
+                await asyncio.sleep(5 * (attempt + 1))
+            if not res.is_success:
+                raise Exception(f"searchOrder HTTP {res.status_code} (page {page}): {res.text}")
+            data = res.json()
 
             for item in data.get("orderNumberList") or []:
                 num = item if isinstance(item, str) else (
