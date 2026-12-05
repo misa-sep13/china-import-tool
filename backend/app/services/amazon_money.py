@@ -1,0 +1,465 @@
+"""Amazonの商品利益（教わったやり方）。
+
+  純売上高   = 売上高(税込) − プロモ割引 − 返金
+  総コスト   = 原価 + 販売手数料 + FBA配送代行 + 広告(税込) + 推定保管料
+               + Amazonポイント + 返金関連の手数料調整
+  商品利益   = 純売上高 − 総コスト（返金は純売上高の側で引く）
+  1個利益    = 商品利益 ÷ 販売数（Vineを除く）
+
+・売上・個数は注文日（daily_sales）。返金・手数料・保管料は計上日が違うので、
+  手数料とポイントは「直近60日のお金の記録から出した1個あたり・率」を掛けた推定、
+  返金はその期間に計上された実績、保管料は在庫×体積×単価の推定。
+・原価は補充原価（いちばん新しい仕入れの1個あたり原価。送料・税込み）。
+・新商品特典（保管料の免除・手数料の戻しなど）は戻した「特典なし」が土台。
+  特典込みの実績は actual_profit として併記する。
+・船便：原価だけ船便の原価に置き換えた利益。船便の実績が2便以上ある商品は
+  その平均、無い商品は航空便の送料を船便の運賃に置き換えた推定（est=True）。
+"""
+import calendar
+import gzip
+import json
+import logging
+import time
+import urllib.parse
+import urllib.request
+from collections import defaultdict
+from datetime import date, datetime, timedelta, timezone
+from typing import Optional
+
+from sqlalchemy.orm import Session
+
+from app.models.amazon_money import AmazonMoneyDaily
+
+log = logging.getLogger(__name__)
+JST = timezone(timedelta(hours=9))
+
+# 在庫保管手数料の単価（円／1,000cm³・1か月）。Amazon.co.jp の料金表に合わせて
+# 変わったらここを直す。10〜12月は繁忙期料金
+STORAGE_RATE = {
+    "標準": {"normal": 5.160, "peak": 9.170},
+    "大型": {"normal": 4.370, "peak": 7.760},
+}
+TAX = 1.10  # 広告費は税抜きで来るので、税込みにする
+FEE_WINDOW_DAYS = 60
+
+
+# ---------------- お金の記録をためる ----------------
+
+def _kind_of(name: str) -> Optional[str]:
+    if name in ("ProductCharges", "Tax", "ShippingCharges", "GiftWrapCharges"):
+        return "sales"
+    if name == "PromoRebates":
+        return "promo"
+    if name == "Points":
+        return "points"
+    if name == "Commission":
+        return "commission"
+    if name in ("FBAPerUnitFulfillmentFee", "FBAFulfillmentFee"):
+        return "fba"
+    return None
+
+
+def _walk(bs, out: dict, in_fees: bool = False):
+    for b in bs or []:
+        name = b.get("breakdownType") or ""
+        amt = float((b.get("breakdownAmount") or {}).get("currencyAmount") or 0)
+        k = _kind_of(name)
+        if k:
+            out[k] += amt
+        elif name == "AmazonFees":
+            _walk(b.get("breakdowns"), out, True)
+        elif in_fees:
+            out["fee_other"] += amt
+        elif b.get("breakdowns"):
+            _walk(b.get("breakdowns"), out, in_fees)
+        elif amt:
+            out[f"other:{name}"] += amt
+
+
+def _jst_day(s: str) -> Optional[date]:
+    try:
+        return datetime.fromisoformat(s.replace("Z", "+00:00")).astimezone(JST).date()
+    except Exception:
+        return None
+
+
+def _list_transactions(start: date, end: date):
+    from app.services.amazon_reports import _request, MARKETPLACE
+    after = datetime.combine(start, datetime.min.time(), JST)
+    before = min(datetime.combine(end + timedelta(days=1), datetime.min.time(), JST),
+                 datetime.now(timezone.utc) - timedelta(minutes=5))
+    q = {"postedAfter": after.isoformat(), "postedBefore": before.isoformat(),
+         "marketplaceId": MARKETPLACE}
+    token = None
+    for _ in range(300):
+        d = _request("/finances/2024-06-19/transactions?"
+                     + urllib.parse.urlencode(dict(q, nextToken=token) if token else q))
+        pl = d.get("payload") or d
+        for t in pl.get("transactions") or []:
+            yield t
+        token = pl.get("nextToken")
+        if not token:
+            return
+        time.sleep(2)
+
+
+def sync_finance(db: Session, start: date, end: date) -> dict:
+    acc: dict = defaultdict(float)   # (day, sku, kind) -> amount
+    n = 0
+    for t in _list_transactions(start, end):
+        n += 1
+        day = _jst_day(t.get("postedDate") or "")
+        if not day:
+            continue
+        ttype = t.get("transactionType") or ""
+        refund = ttype == "Refund"
+        items = t.get("items") or []
+        sku_items = []
+        for it in items:
+            ctx = next((c for c in it.get("contexts") or []
+                        if c.get("contextType") == "ProductContext"), None)
+            if ctx and ctx.get("sku"):
+                sku_items.append((ctx, it))
+        if ttype in ("Shipment", "Refund") and sku_items:
+            for ctx, it in sku_items:
+                sku = ctx["sku"]
+                out: dict = defaultdict(float)
+                _walk(it.get("breakdowns"), out)
+                if not refund:
+                    acc[(day, sku, "units")] += float(ctx.get("quantityShipped") or 0)
+                for k, v in out.items():
+                    if refund:
+                        k = {"sales": "refund_sales", "promo": "refund_promo"}.get(
+                            k, "refund_fees")
+                    acc[(day, sku, k)] += v
+            continue
+        # 店全体のもの（月額・保管料・特典・調整など）
+        total = float((t.get("totalAmount") or {}).get("currencyAmount") or 0)
+        names = json.dumps(t.get("breakdowns") or [], ensure_ascii=False) + ttype \
+            + (t.get("description") or "")
+        if "Subscription" in names:
+            continue  # 大口出品の月額。商品の利益には入れない
+        if "Storage" in names:
+            kind = "storage"
+        elif total > 0:
+            kind = "incentive"
+        else:
+            kind = f"other:{ttype or 'unknown'}"
+        sku = sku_items[0][0]["sku"] if len(sku_items) == 1 else ""
+        acc[(day, sku, kind)] += total
+
+    db.query(AmazonMoneyDaily).filter(
+        AmazonMoneyDaily.source == "fin",
+        AmazonMoneyDaily.day >= start, AmazonMoneyDaily.day <= end,
+    ).delete(synchronize_session=False)
+    for (day, sku, kind), amt in acc.items():
+        db.add(AmazonMoneyDaily(source="fin", day=day, sku=sku, kind=kind,
+                                amount=round(amt, 2)))
+    db.commit()
+    return {"transactions": n, "rows": len(acc)}
+
+
+def sync_ads(db: Session, start: date, end: date) -> dict:
+    """スポンサープロダクトの広告費を、日×SKUで入れ直す（税抜き）。"""
+    from app.core.config import settings
+    from app.services.amazon_api import _get_ads_access_token, _get_ads_profile_id
+    if not settings.ADS_API_REFRESH_TOKEN:
+        return {"skipped": "広告APIの設定がありません"}
+    headers = {
+        "Authorization": f"Bearer {_get_ads_access_token()}",
+        "Amazon-Advertising-API-ClientId": settings.ADS_API_CLIENT_ID,
+        "Amazon-Advertising-API-Scope": _get_ads_profile_id(),
+        "Content-Type": "application/json",
+    }
+    body = json.dumps({
+        "name": f"sp_sku_daily_{start}_{end}_{int(time.time())}",
+        "startDate": start.isoformat(), "endDate": end.isoformat(),
+        "configuration": {
+            "adProduct": "SPONSORED_PRODUCTS",
+            "groupBy": ["advertiser"],
+            "columns": ["date", "cost", "advertisedSku", "advertisedAsin"],
+            "reportTypeId": "spAdvertisedProduct",
+            "timeUnit": "DAILY",
+            "format": "GZIP_JSON",
+        },
+    }).encode()
+    base = "https://advertising-api-fe.amazon.com/reporting/reports"
+    with urllib.request.urlopen(urllib.request.Request(
+            base, data=body, method="POST", headers=headers), timeout=30) as r:
+        rid = json.loads(r.read()).get("reportId")
+    if not rid:
+        return {"error": "広告レポートを作れませんでした"}
+    url = None
+    for _ in range(60):
+        time.sleep(5)
+        with urllib.request.urlopen(urllib.request.Request(
+                f"{base}/{rid}", headers=headers), timeout=15) as r:
+            st = json.loads(r.read())
+        if st.get("status") == "COMPLETED":
+            url = st.get("url")
+            break
+        if st.get("status") == "FAILURE":
+            return {"error": "広告レポートが失敗しました"}
+    if not url:
+        return {"error": "広告レポートが時間内にできませんでした"}
+    with urllib.request.urlopen(url, timeout=60) as r:
+        raw = r.read()
+    try:
+        rows = json.loads(gzip.decompress(raw))
+    except Exception:
+        rows = json.loads(raw)
+    acc: dict = defaultdict(float)
+    for row in rows:
+        try:
+            day = date.fromisoformat(str(row.get("date"))[:10])
+        except ValueError:
+            continue
+        acc[(day, row.get("advertisedSku") or "")] += float(row.get("cost") or 0)
+    db.query(AmazonMoneyDaily).filter(
+        AmazonMoneyDaily.source == "ads",
+        AmazonMoneyDaily.day >= start, AmazonMoneyDaily.day <= end,
+    ).delete(synchronize_session=False)
+    for (day, sku), amt in acc.items():
+        db.add(AmazonMoneyDaily(source="ads", day=day, sku=sku, kind="ad_cost",
+                                amount=round(amt, 2)))
+    db.commit()
+    return {"rows": len(acc), "cost": round(sum(acc.values()))}
+
+
+def daily_sync(db: Session, back_days: int = 14) -> dict:
+    """毎日1回。返金や広告はあとから確定するので、直近を取り直す。"""
+    end = date.today()
+    out = {}
+    try:
+        out["finance"] = sync_finance(db, end - timedelta(days=back_days), end)
+    except Exception as e:
+        db.rollback()
+        out["finance_error"] = str(e)[:200]
+    try:
+        out["ads"] = sync_ads(db, end - timedelta(days=back_days), end - timedelta(days=1))
+    except Exception as e:
+        db.rollback()
+        out["ads_error"] = str(e)[:200]
+    return out
+
+
+# ---------------- 商品利益 ----------------
+
+def _storage_rate(category: str, d: date) -> float:
+    r = STORAGE_RATE["大型" if (category or "") == "大型" else "標準"]
+    return r["peak"] if d.month >= 10 else r["normal"]
+
+
+def _sea_costs(db: Session) -> dict:
+    """SKUごとの船便の原価。{sku: (1個原価, 推定か)}"""
+    from app.models.cost_history import CostHistory
+    from app.models.invoice import Invoice
+    invs = {i.invoice_no: i for i in db.query(Invoice).all() if i.invoice_no}
+
+    def is_sea(no):
+        i = invs.get(no)
+        return bool(i and (i.customs_fee_jpy or 0) > 0)
+
+    def per_kg(sea: bool):
+        yen = kg = 0.0
+        for i in invs.values():
+            if is_sea(i.invoice_no) != sea or not (i.total_weight or 0) > 0:
+                continue
+            yen += (i.international_freight or 0) * (i.exchange_rate or 0)
+            kg += i.total_weight
+        return yen / kg if kg else None
+
+    sea_kg, air_kg = per_kg(True), per_kg(False)
+    ratio = (sea_kg / air_kg) if (sea_kg and air_kg) else None
+
+    hist = defaultdict(list)
+    for h in db.query(CostHistory).filter(CostHistory.source == "amazon").all():
+        if h.cost_jpy and h.sell_units:
+            hist[h.sku].append(h)
+    out = {}
+    for sku, hs in hist.items():
+        seas = [h for h in hs if is_sea(h.invoice_no)]
+        if len(seas) >= 2:
+            w = sum(h.sell_units for h in seas)
+            out[sku] = (sum(h.cost_jpy * h.sell_units for h in seas) / w, False)
+            continue
+        latest = max(hs, key=lambda h: h.invoice_date or "")
+        if is_sea(latest.invoice_no):
+            out[sku] = (latest.cost_jpy, True)
+        elif ratio is not None:
+            fr = (latest.freight_alloc_cny or 0) * (latest.exchange_rate or 0) / latest.sell_units
+            out[sku] = (latest.cost_jpy - fr + fr * ratio, True)
+    return out
+
+
+def compute_profit(db: Session, start: date, end: date) -> dict:
+    from app.models.daily_sales import DailySales
+    from app.models.product import Product
+    from app.services.amazon_fees import unit_fees
+
+    products = {p.sku: p for p in db.query(Product).all()}
+    ds = db.query(DailySales).filter(DailySales.day >= start, DailySales.day <= end).all()
+    s = defaultdict(lambda: {"units": 0, "vine": 0, "revenue": 0.0, "promo": 0.0,
+                             "onhand": {}})
+    for r in ds:
+        v = s[r.sku]
+        v["units"] += r.units or 0
+        v["vine"] += r.vine_units or 0
+        v["revenue"] += r.revenue or 0
+        v["promo"] += r.promo_discount or 0
+        if r.sellable_end is not None:
+            v["onhand"][r.day] = r.sellable_end
+
+    # 手数料・ポイントの率は直近60日のお金の記録から
+    fs = end - timedelta(days=FEE_WINDOW_DAYS - 1)
+    money = db.query(AmazonMoneyDaily).filter(
+        AmazonMoneyDaily.day >= min(fs, start), AmazonMoneyDaily.day <= end).all()
+    rate = defaultdict(lambda: defaultdict(float))
+    inwin = defaultdict(lambda: defaultdict(float))
+    shop = defaultdict(float)
+    for m in money:
+        if m.source == "fin" and m.day >= fs and m.kind in (
+                "units", "sales", "promo", "commission", "fba", "points", "fee_other"):
+            rate[m.sku][m.kind] += m.amount
+        if start <= m.day <= end:
+            if m.sku:
+                inwin[m.sku][m.kind] += m.amount
+            elif m.kind in ("storage", "incentive") or m.kind.startswith("other:"):
+                shop[m.kind] += m.amount
+    for sku in inwin:
+        if sku not in s and sku in products and any(
+                k.startswith("refund") or k == "ad_cost" for k in inwin[sku]):
+            s[sku]  # 売れていなくても広告費・返金があれば出す
+
+    # 店の在庫（台帳が無い商品は今の在庫で代用）
+    inv_now = {}
+    try:
+        from app.services.amazon_api import fetch_inventory
+        for it in fetch_inventory().values():
+            if it.get("sku"):
+                inv_now[it["sku"]] = int(it.get("available") or 0) + int(
+                    it.get("transshipment") or 0) + int(it.get("processing") or 0)
+    except Exception as e:
+        log.warning("在庫の取得に失敗（保管料の推定は台帳だけで行う）: %s", e)
+
+    sea = _sea_costs(db)
+    days = [start + timedelta(days=i) for i in range((end - start).days + 1)]
+    items = []
+    for sku, v in s.items():
+        p = products.get(sku)
+        net = v["revenue"] - v["promo"]
+        paid = v["units"] - v["vine"]
+        rt = rate.get(sku) or {}
+        base = (rt.get("sales", 0) + rt.get("promo", 0))
+        fee_src = "実績"
+        if rt.get("units", 0) > 0:
+            fba = -rt.get("fba", 0) / rt["units"] * v["units"]
+            other_fee = -rt.get("fee_other", 0) / rt["units"] * v["units"]
+            if base > 0:
+                commission = -rt.get("commission", 0) / base * net
+                points = -rt.get("points", 0) / base * net
+            else:
+                f = unit_fees(p, net / paid if paid else 0) if p else {"referral": net * 0.1}
+                commission, points = f["referral"] * (paid or 0) if paid else 0.0, 0.0
+                fee_src = "実績(FBA)＋見積(販売手数料)"
+        elif p:
+            unit_price = net / paid if paid else (p.selling_price or 0)
+            f = unit_fees(p, unit_price)
+            commission = f["referral"] * paid
+            fba = f["fba"] * v["units"]
+            other_fee = points = 0.0
+            fee_src = "見積"
+        else:
+            commission, fba, other_fee, points = net * 0.10, 0.0, 0.0, 0.0
+            fee_src = "見積"
+
+        w = inwin.get(sku) or {}
+        refund_sales = -(w.get("refund_sales", 0) + w.get("refund_promo", 0))
+        refund_fees = -w.get("refund_fees", 0)
+        ads = w.get("ad_cost", 0) * TAX
+        incentive_sku = w.get("incentive", 0)
+
+        cost_unit = float(getattr(p, "cost_jpy", 0) or 0) if p else 0.0
+        cost = cost_unit * v["units"]
+
+        storage = 0.0
+        vol = 0.0
+        if p and p.pkg_l_cm and p.pkg_w_cm and p.pkg_h_cm:
+            vol = p.pkg_l_cm * p.pkg_w_cm * p.pkg_h_cm / 1000.0
+            fallback = inv_now.get(sku, 0)
+            for d in days:
+                oh = v["onhand"].get(d, fallback)
+                dim = calendar.monthrange(d.year, d.month)[1]
+                storage += oh * vol * _storage_rate(p.category, d) / dim
+
+        net_sales = net - refund_sales
+        total_cost = (cost + commission + fba + other_fee + ads + storage
+                      + points + refund_fees)
+        profit = net_sales - total_cost
+        item = {
+            "sku": sku, "name": (p.name if p else "") or "",
+            "units": v["units"], "vine_units": v["vine"], "paid_units": paid,
+            "revenue": round(v["revenue"]), "promo": round(v["promo"]),
+            "refund": round(refund_sales), "net_sales": round(net_sales),
+            "cost": round(cost), "cost_unit": round(cost_unit, 1),
+            "commission": round(commission), "fba": round(fba),
+            "fee_other": round(other_fee), "ads": round(ads),
+            "storage_est": round(storage), "points": round(points),
+            "refund_fees": round(refund_fees), "total_cost": round(total_cost),
+            "profit": round(profit),
+            "profit_rate": round(profit / net_sales * 100, 1) if net_sales > 0 else None,
+            "per_unit": round(profit / paid) if paid > 0 else None,
+            "fee_source": fee_src,
+            "no_cost": cost_unit <= 0, "no_dims": vol <= 0,
+            "incentive": round(incentive_sku),
+        }
+        sc = sea.get(sku)
+        if sc and cost_unit > 0:
+            ps = profit + (cost_unit - sc[0]) * v["units"]
+            item.update({
+                "sea_cost_unit": round(sc[0], 1), "sea_est": sc[1],
+                "sea_profit": round(ps),
+                "sea_profit_rate": round(ps / net_sales * 100, 1) if net_sales > 0 else None,
+                "sea_per_unit": round(ps / paid) if paid > 0 else None,
+            })
+        items.append(item)
+
+    # 特典込みの実績：保管料は実際の請求（店全体）を推定の割合で配り、SKUの特典を足す
+    est_total = sum(i["storage_est"] for i in items) or 0
+    actual_storage = -shop.get("storage", 0)
+    for i in items:
+        share = (i["storage_est"] / est_total) if est_total else 0
+        i["actual_profit"] = round(i["profit"] + i["storage_est"]
+                                   - actual_storage * share + i["incentive"])
+    items.sort(key=lambda x: x["net_sales"], reverse=True)
+
+    keys = ["units", "vine_units", "paid_units", "revenue", "promo", "refund",
+            "net_sales", "cost", "commission", "fba", "fee_other", "ads",
+            "storage_est", "points", "refund_fees", "total_cost", "profit",
+            "actual_profit", "incentive"]
+    tot = {k: sum(i.get(k) or 0 for i in items) for k in keys}
+    tot["profit_rate"] = (round(tot["profit"] / tot["net_sales"] * 100, 1)
+                          if tot["net_sales"] > 0 else None)
+    tot["per_unit"] = round(tot["profit"] / tot["paid_units"]) if tot["paid_units"] else None
+    sea_items = [i for i in items if "sea_profit" in i]
+    tot["sea_profit"] = sum(i["sea_profit"] for i in sea_items) + sum(
+        i["profit"] for i in items if "sea_profit" not in i)
+    tot["sea_profit_rate"] = (round(tot["sea_profit"] / tot["net_sales"] * 100, 1)
+                              if tot["net_sales"] > 0 else None)
+
+    last_fin = db.query(AmazonMoneyDaily.day).filter(
+        AmazonMoneyDaily.source == "fin").order_by(AmazonMoneyDaily.day.desc()).first()
+    last_ads = db.query(AmazonMoneyDaily.day).filter(
+        AmazonMoneyDaily.source == "ads").order_by(AmazonMoneyDaily.day.desc()).first()
+    return {
+        "start": start.isoformat(), "end": end.isoformat(),
+        "items": items, "totals": tot,
+        "shop": {"storage_actual": round(actual_storage),
+                 "incentive": round(shop.get("incentive", 0)),
+                 "other": {k: round(v) for k, v in shop.items()
+                           if k.startswith("other:")}},
+        "data": {"finance_to": last_fin[0].isoformat() if last_fin else None,
+                 "ads_to": last_ads[0].isoformat() if last_ads else None},
+        "no_cost": [i["sku"] for i in items if i["no_cost"] and i["units"]][:20],
+        "no_dims": [i["sku"] for i in items if i["no_dims"] and i["units"]][:20],
+    }

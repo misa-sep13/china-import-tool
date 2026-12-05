@@ -135,3 +135,42 @@ def _empty_totals() -> dict:
     return {"units": 0, "vine_units": 0, "revenue": 0, "promo": 0, "cost": 0,
             "amazon_fee": 0, "fba_fee": 0, "profit": 0,
             "profit_rate": 0, "cost_rate": 0}
+
+
+# ============ 商品利益（教わったやり方） ============
+
+@router.get("/profit")
+def profit(days: Optional[int] = None, period: Optional[str] = None,
+           db: Session = Depends(get_db)):
+    """商品利益と1個利益。days=30/7（昨日まで）か period=2026-11。
+
+    手数料・ポイントは直近60日のお金の記録から出した率、返金は期間の実績、
+    広告は税込み、保管料は推定。特典は戻した「特典なし」が土台。
+    """
+    from app.services.amazon_money import compute_profit
+    if period:
+        start, end = _period_range(period)
+    else:
+        end = date.today() - timedelta(days=1)
+        start = end - timedelta(days=max(1, min(days or 30, 400)) - 1)
+    return compute_profit(db, start, end)
+
+
+@router.post("/money/sync")
+def money_sync(days: int = 60, db: Session = Depends(get_db)):
+    """お金の記録と広告費を、直近 days 日ぶん取り直す（最初の取り込み・やり直し用）"""
+    from app.services import amazon_money
+    end = date.today()
+    start = end - timedelta(days=max(1, min(days, 180)))
+    out = {}
+    try:
+        out["finance"] = amazon_money.sync_finance(db, start, end)
+    except Exception as e:
+        db.rollback()
+        out["finance_error"] = str(e)[:300]
+    try:
+        out["ads"] = amazon_money.sync_ads(db, start, end - timedelta(days=1))
+    except Exception as e:
+        db.rollback()
+        out["ads_error"] = str(e)[:300]
+    return out

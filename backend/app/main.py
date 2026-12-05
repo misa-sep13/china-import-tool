@@ -82,6 +82,7 @@ from app.models import rakuten_shipping_daily as rakuten_shipping_daily_models
 from app.models import rakuten_ad as rakuten_ad_models
 from app.models import page_snapshot as page_snapshot_models
 from app.models import secretary as secretary_models
+from app.models import amazon_money as amazon_money_models
 
 def _migrate():
     from sqlalchemy import text, inspect
@@ -1824,7 +1825,12 @@ async def _sync_amazon_daily_sales():
         from app.services.daily_sales_sync import daily_tick
         db = SessionLocal()
         try:
-            return daily_tick(db)
+            out = daily_tick(db)
+            # 商品利益に使うお金の記録（手数料・返金・ポイント）と広告費も一緒に取る
+            if out and not out.get("skipped"):
+                from app.services.amazon_money import daily_sync
+                out["money"] = daily_sync(db)
+            return out
         finally:
             db.close()
     try:
