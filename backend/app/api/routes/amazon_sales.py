@@ -19,6 +19,7 @@ from sqlalchemy.orm import Session
 from app.core.database import get_db
 from app.models.daily_sales import DailySales
 from app.models.product import Product
+from app.services.amazon_fees import fba_only_fee, fee_rate
 
 router = APIRouter(prefix="/amazon-sales", tags=["amazon-sales"])
 
@@ -76,10 +77,24 @@ def summary(period: str, db: Session = Depends(get_db)):
         p = products.get(sku)
         # 原価は「売れた数 × 1個あたり原価」。Vineも仕入れているので数に入れる
         cost = (v["units"]) * float(getattr(p, "cost_jpy", 0) or 0) if p else 0
-        fee_rate = float(getattr(p, "amazon_fee_rate", 0.1) or 0.1) if p else 0.1
-        amazon_fee = max(0.0, v["revenue"] - v["promo"]) * fee_rate
-        fba_fee = (v["units"] - v["vine_units"]) * float(
-            getattr(p, "fba_fee", 0) or 0) if p else 0
+        # 手数料は「販売手数料」と「FBA配送代行」に分けて数える。商品の fba_fee は
+        # 両方の合計なので、そこに売上×率を足すと販売手数料が二重になる
+        net = max(0.0, v["revenue"] - v["promo"])
+        paid_units = v["units"] - v["vine_units"]
+        if p:
+            fba_unit = fba_only_fee(p)
+            if fba_unit is not None:
+                amazon_fee = net * fee_rate(p)
+                fba_fee = paid_units * fba_unit
+            elif getattr(p, "fba_fee", None):
+                amazon_fee = 0.0
+                fba_fee = paid_units * float(p.fba_fee)
+            else:
+                amazon_fee = net * fee_rate(p)
+                fba_fee = 0.0
+        else:
+            amazon_fee = net * 0.10
+            fba_fee = 0.0
         profit = v["revenue"] - v["promo"] - cost - amazon_fee - fba_fee
         items.append({
             **v,

@@ -26,9 +26,11 @@ def list_adjustments(status: str = "pending", db: Session = Depends(get_db)):
             from app.models.settings import OrderSettings
             settings = db.query(OrderSettings).first()
             exchange_rate = settings.exchange_rate if settings else 21.0
-            cost_jpy = product.price * exchange_rate
-            amazon_fee = log.new_price * (product.amazon_fee_rate or 0.1)
-            profit = log.new_price - cost_jpy - amazon_fee - product.fba_fee
+            # 原価は送料・税込みの cost_jpy。無ければ元の単価から概算
+            cost_jpy = product.cost_jpy or product.price * exchange_rate
+            from app.services.amazon_fees import unit_fees
+            f = unit_fees(product, log.new_price)
+            profit = log.new_price - cost_jpy - f["referral"] - f["fba"]
             profit_rate_after = round(profit / log.new_price * 100, 1) if log.new_price > 0 else None
 
         result.append({

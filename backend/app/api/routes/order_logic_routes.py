@@ -301,12 +301,22 @@ def sync_vine(start: str = Query(...), end: str = Query(...),
 
 
 @router.get("/debug/report")
-def debug_report(kind: str = Query("orders", pattern="^(orders|ledger)$"),
+def debug_report(kind: str = Query("orders", pattern="^(orders|ledger|storage)$"),
                  start: str = Query(...), end: str = Query(...), sku: str = ""):
     """レポートが空で戻るときの中身を見る。sku を渡すとその商品の行も返す。"""
     try:
         return amazon_reports.probe(kind, date.fromisoformat(start),
                                     date.fromisoformat(end), sku)
+    except amazon_reports.ReportError as e:
+        raise HTTPException(status_code=502, detail=str(e))
+
+
+@router.get("/debug/finances")
+def debug_finances(start: str = Query(...), end: str = Query(...)):
+    """お金の記録（返金・ポイント・手数料など）の種類と合計を見る。読むだけ"""
+    try:
+        return amazon_reports.probe_finances(date.fromisoformat(start),
+                                             date.fromisoformat(end))
     except amazon_reports.ReportError as e:
         raise HTTPException(status_code=502, detail=str(e))
 

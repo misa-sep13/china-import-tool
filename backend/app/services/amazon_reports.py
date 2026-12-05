@@ -164,6 +164,9 @@ def probe(kind: str, start: date, end: date, sku: str = "") -> dict:
         rid = _create_report(LEDGER_REPORT, start, end,
                              {"aggregateByLocation": "COUNTRY",
                               "aggregatedByTimePeriod": "DAILY"})
+    elif kind == "storage":
+        # 月ごとの在庫保管手数料（商品ごと）。月が締まってから出る
+        rid = _create_report("GET_FBA_STORAGE_FEE_CHARGES_DATA", start, end)
     else:
         rid = _create_report(ORDERS_REPORT, start, end)
     waited = 0
@@ -306,3 +309,56 @@ def fetch_ledger(start: date, end: date) -> List[dict]:
                                  "ending-warehouse-balance", "期末残高")))
         out.append({"sku": sku, "day": day, "sellable_end": end_bal})
     return out
+
+
+def _walk_amounts(obj, path, acc):
+    """入れ子の中の金額（CurrencyAmount）を、種類ごとに足し上げる"""
+    if isinstance(obj, dict):
+        if "CurrencyAmount" in obj and len(obj) <= 2:
+            acc[path] = acc.get(path, 0.0) + float(obj.get("CurrencyAmount") or 0)
+            return
+        label = (obj.get("ChargeType") or obj.get("FeeType") or obj.get("PromotionType")
+                 or obj.get("AdjustmentType") or obj.get("TransactionType") or "")
+        for k, v in obj.items():
+            if k in ("AmazonOrderId", "SellerOrderId", "MarketplaceName", "PostedDate",
+                     "SellerSKU", "OrderItemId", "OrderAdjustmentItemId", "PromotionId",
+                     "ChargeType", "FeeType", "PromotionType", "AdjustmentType"):
+                continue
+            sub = f"{path}.{k}" + (f"[{label}]" if label and k.endswith("Amount") else "")
+            _walk_amounts(v, sub, acc)
+    elif isinstance(obj, list):
+        for v in obj:
+            _walk_amounts(v, path, acc)
+
+
+def probe_finances(start: date, end: date, max_pages: int = 30) -> dict:
+    """お金の記録（Finances API）に何が入っているかを見る。読むだけ。
+
+    返金・ポイント・手数料の調整・新商品特典の戻しなどがどんな名前で
+    入っているかを、種類ごとの件数と合計で返す。注文番号は返さない。
+    """
+    after = datetime.combine(start, datetime.min.time(), timezone(timedelta(hours=9)))
+    before = min(datetime.combine(end + timedelta(days=1), datetime.min.time(),
+                                  timezone(timedelta(hours=9))),
+                 datetime.now(timezone.utc) - timedelta(minutes=5))
+    q = {"PostedAfter": after.isoformat(), "PostedBefore": before.isoformat(),
+         "MaxResultsPerPage": 100}
+    counts: Dict[str, int] = {}
+    sums: Dict[str, float] = {}
+    pages = 0
+    token = None
+    while pages < max_pages:
+        qq = {"NextToken": token} if token else q
+        d = _request("/finances/v0/financialEvents?" + urllib.parse.urlencode(qq))
+        pages += 1
+        ev = (d.get("payload") or {}).get("FinancialEvents") or {}
+        for k, lst in ev.items():
+            if isinstance(lst, list) and lst:
+                counts[k] = counts.get(k, 0) + len(lst)
+                _walk_amounts(lst, k, sums)
+        token = (d.get("payload") or {}).get("NextToken")
+        if not token:
+            break
+        time.sleep(2)
+    return {"pages": pages, "more": bool(token), "event_counts": counts,
+            "amounts": {k: round(v) for k, v in sorted(sums.items())}}

@@ -12,12 +12,19 @@ def calc_min_price(product: Product, settings: OrderSettings) -> Optional[float]
     exchange_rate = settings.exchange_rate or 21.0
     min_profit_rate = settings.min_profit_rate or 0.10
     amazon_fee_rate = product.amazon_fee_rate or 0.10
-    cost_jpy = product.price * exchange_rate
-    # selling_price = (cost_jpy + fba_fee) / (1 - amazon_fee_rate - min_profit_rate)
+    # 原価は送料・税込みの cost_jpy。無ければ元の単価から概算
+    cost_jpy = product.cost_jpy or product.price * exchange_rate
+    # fba_fee は販売手数料込みの見積もりなので、FBA配送代行だけを取り出して使う
+    # （そのまま足して率でも割ると、販売手数料を二重に見込んでしまう）
+    from app.services.amazon_fees import fba_only_fee
+    fba = fba_only_fee(product)
+    if fba is None:
+        fba, amazon_fee_rate = product.fba_fee, 0.0
+    # selling_price = (cost_jpy + fba) / (1 - amazon_fee_rate - min_profit_rate)
     denom = 1 - amazon_fee_rate - min_profit_rate
     if denom <= 0:
         return None
-    return (cost_jpy + product.fba_fee) / denom
+    return (cost_jpy + fba) / denom
 
 
 def _round_to_10(price: float) -> float:
