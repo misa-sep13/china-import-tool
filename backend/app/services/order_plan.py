@@ -209,12 +209,23 @@ class PlanRow:
 
 def plan_for(db: Session, product: Product, stock: int,
              s: Optional[LogicSettings] = None,
-             today: Optional[date] = None) -> OrderResult:
-    """1商品ぶんの発注数。"""
+             today: Optional[date] = None,
+             holiday_extra: float = 0.0,
+             sale_extra_fallback: float = 0.0,
+             sale_extra_days: Optional[float] = None) -> OrderResult:
+    """1商品ぶんの発注数。
+
+    セールの上乗せは、セール期間の登録（SaleWindow）があればそれ、
+    無ければ発注設定のセール欄（sale_extra_fallback）を使う。
+    たくさんの商品をまとめて計算するときは、上乗せを先に1回だけ出して
+    sale_extra_days で渡す（商品ごとに同じ問い合わせをしないため）。
+    """
     s = s or LogicSettings()
     rows = load_days(db, product.sku, s, today)
+    if sale_extra_days is None:
+        sale_extra_days = sale_extra(db, s, today) or sale_extra_fallback
     return order_logic.calc_order(
         rows, stock=stock, set_size=(product.set_size or 1), s=s,
         first_sale_day=first_sale_day(db, product.sku),
-        sale_extra=sale_extra(db, s, today),
+        sale_extra=sale_extra_days, holiday_extra=holiday_extra,
     )

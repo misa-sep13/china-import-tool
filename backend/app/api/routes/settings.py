@@ -23,6 +23,9 @@ class SettingsSchema(BaseModel):
     decline_ratio_threshold: float = 0.7
     decline_multiplier: float = 0.8
     min_order_qty: int = 10
+    # 発注数の計算：daily（日別実績）／legacy（前の加重平均）
+    order_method: Optional[str] = "daily"
+    daily_target_days: Optional[int] = 70
     sale_enabled: bool = False
     sale_start: Optional[date] = None
     sale_end: Optional[date] = None

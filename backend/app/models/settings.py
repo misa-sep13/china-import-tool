@@ -18,6 +18,11 @@ class OrderSettings(Base):
     decline_multiplier = Column(Float, default=0.8)
     min_order_qty = Column(Integer, default=10)
     lead_days = Column(Integer, default=75)
+    # 発注数の計算のしかた。daily＝日別実績（品切れの日を除く・Vineを引く・
+    # セール日を割り戻す）、legacy＝前の5期間の加重平均。戻すときは legacy に
+    order_method = Column(String, default="daily")
+    # 日別実績の計算で「何日分の在庫を持ちたいか」
+    daily_target_days = Column(Integer, default=70)
     sale_enabled = Column(Boolean, default=False)
     sale_start = Column(Date, nullable=True)
     sale_end = Column(Date, nullable=True)

@@ -16,6 +16,7 @@
 
     発注数 = 日販D × 目標日数T − 現在庫Y
 """
+import math
 from dataclasses import dataclass, field
 from datetime import date, timedelta
 from typing import Dict, List, Optional
@@ -24,13 +25,14 @@ from typing import Dict, List, Optional
 
 WINDOW_DAYS = 60          # 日販を見る窓
 TREND_DAYS = 7            # 直近の勢いを見る日数（暦ではなく「数えられる日」）
-TREND_MIN = 0.7           # 失速は素直に絞る
-TREND_MAX = 1.05          # 伸びは疑う（上限をほぼ1に置く）
+TREND_MIN = 0.5           # 失速は素直に絞る
+TREND_MAX = 1.0           # 伸びは疑う（上げない）
+TREND_K = 5.0             # 件数補正。少ししか売れない商品ほど勢いを1に寄せる
 SPIKE_MULT = 3.0          # まとめ買いの頭打ち: 平常平均×3
 SPIKE_FLOOR = 3.0         #   ただし最低3個までは通す（低回転品向け）
 SALE_CAP_MULT = 1.2       # セール換算値の頭打ち: 平常日販×1.2
 SALE_RAMP_DAYS = 30       # 信用度 = 1 − 平常日数/これ
-BASE_TARGET_DAYS = 60     # 目標日数の基礎
+BASE_TARGET_DAYS = 70     # 目標日数の基礎（持ちたい日数）
 TRIGGER_SLACK = 5         # 目標より5日分以上足りなくなってから動く
 MIN_ORDER_QTY = 10        # 小口発注除け
 SALE_MULT_MIN = 1.0       # 実測倍率のクランプ
@@ -43,6 +45,7 @@ class LogicSettings:
     trend_days: int = TREND_DAYS
     trend_min: float = TREND_MIN
     trend_max: float = TREND_MAX
+    trend_k: float = TREND_K
     spike_mult: float = SPIKE_MULT
     spike_floor: float = SPIKE_FLOOR
     sale_cap_mult: float = SALE_CAP_MULT      # 0で頭打ちなし
@@ -212,8 +215,12 @@ def trend(rows: List[DayRow], s: LogicSettings, daily: float) -> float:
         return 1.0
     recent = usable[:s.trend_days]
     vals = [_effective_units(r) for r in recent]
-    recent_daily = sum(vals) / len(vals)
-    return max(s.trend_min, min(s.trend_max, recent_daily / daily))
+    # 件数補正：(直近の販売 + K) ÷ (日販×日数 + K)。
+    # 上だけ切ると、少ししか売れない商品は偶然の下ぶれだけが残り、
+    # 勢いの平均が0.8前後まで下に偏る。Kを足すと1に寄って偏りが消える
+    k = s.trend_k or 0.0
+    ratio = (sum(vals) + k) / (daily * len(vals) + k)
+    return max(s.trend_min, min(s.trend_max, ratio))
 
 
 def target_days(s: LogicSettings, trend_value: float,
@@ -285,7 +292,8 @@ def calc_order(rows: List[DayRow], stock: int, set_size: int,
     t_days = target_days(s, t_mult, sale_extra, holiday_extra)
 
     days_left = (stock / d) if d > 0 else 9999.0
-    need = max(0, round(d * t_days) - stock)
+    # エクセルと同じ四捨五入（0.5は上へ）。Pythonの round は 44.5→44 になる
+    need = max(0, int(math.floor(d * t_days + 0.5)) - stock)
 
     ordered = False
     reason = ""
@@ -301,7 +309,10 @@ def calc_order(rows: List[DayRow], stock: int, set_size: int,
         reason = (f"まだ余裕があります"
                   f"（残り{days_left:.0f}日 / 目標{t_days:.0f}日）")
     else:
-        sets = -(-need // set_size)          # 切り上げ
+        # 在庫も日販も販売単位（FBAが数える単位＝セット）なので、不足数もセット。
+        # 仕入れ先へ頼む個数はセット数×入数。ここで入数で割ると、2個セットを
+        # 50セット要るときに25セットしか頼まない（前の計算で起きた a08 と同じ間違い）
+        sets = need
         pieces = sets * set_size
         if pieces < s.min_order_qty:
             reason = f"{pieces}個は最小発注数{s.min_order_qty}個に届きません"

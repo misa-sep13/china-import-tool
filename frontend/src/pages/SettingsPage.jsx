@@ -99,6 +99,27 @@ export default function SettingsPage() {
           <p style={{ fontSize: 13, color: '#666', marginBottom: 12 }}>
             常に指定日数分の在庫を維持するよう発注数を計算します。セールがある場合は上乗せ分が自動加算されます。
           </p>
+          <div style={{ marginBottom: 14, padding: '10px 12px', background: '#f0f9ff',
+            border: '1px solid #bae6fd', borderRadius: 8, fontSize: 13, lineHeight: 1.8 }}>
+            <div style={{ display: 'flex', gap: 16, alignItems: 'center', flexWrap: 'wrap' }}>
+              <b>発注数の計算のしかた</b>
+              <select {...f('order_method')} style={{ width: 300 }}>
+                <option value="daily">日別実績で計算（品切れの日を除く・Vineを引く）</option>
+                <option value="legacy">前の計算（7〜90日の平均）</option>
+              </select>
+              {(form.order_method || 'daily') === 'daily' && (
+                <span>持ちたい日数
+                  <input type="number" min={1} {...f('daily_target_days', 'number')}
+                    style={{ width: 70, margin: '0 6px' }} />日
+                </span>
+              )}
+            </div>
+            <div style={{ color: '#475569', fontSize: 12 }}>
+              日別実績：日販は在庫があった日だけで割り、Vineとまとめ買いを除き、セールの日はふだんの数に直します。
+              勢い（直近7日の売れ方）は0.5〜1.0倍。目標より5日分以上足りなく、10個以上のときだけ発注を出します。
+              おかしいと思ったら「前の計算」に戻せます。
+            </div>
+          </div>
           <div className="form-grid">
             <div className="form-group">
               <label style={{ whiteSpace: 'nowrap' }}>リードタイム合計日数（通常時）</label>

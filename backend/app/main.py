@@ -125,6 +125,8 @@ def _migrate():
         ("shipment_orders","reminded_at", "ALTER TABLE shipment_orders ADD COLUMN reminded_at TIMESTAMP WITH TIME ZONE"),
         ("shipment_orders","auto_receive_note", "ALTER TABLE shipment_orders ADD COLUMN auto_receive_note TEXT"),
         ("order_settings","delivery_watch", "ALTER TABLE order_settings ADD COLUMN delivery_watch TEXT"),
+        ("order_settings","order_method", "ALTER TABLE order_settings ADD COLUMN order_method VARCHAR DEFAULT 'daily'"),
+        ("order_settings","daily_target_days", "ALTER TABLE order_settings ADD COLUMN daily_target_days INTEGER DEFAULT 70"),
         ("manual_expenses","taxable",       "ALTER TABLE manual_expenses ADD COLUMN taxable BOOLEAN DEFAULT TRUE"),
         ("order_settings","cost_watch", "ALTER TABLE order_settings ADD COLUMN cost_watch TEXT"),
         ("order_settings","auto_cost_from_permit", "ALTER TABLE order_settings ADD COLUMN auto_cost_from_permit BOOLEAN DEFAULT TRUE"),

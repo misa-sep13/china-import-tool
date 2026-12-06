@@ -14,6 +14,7 @@ from app.models.product import Product
 from app.models.settings import OrderSettings
 from app.models.order_history import OrderHistory
 from app.services.calc import CalcSettings, calc_order_qty, growth_rate_pct
+from app.services import order_switch
 from app.services.excel_export import build_taotaro_excel
 from app.services import accessories
 
@@ -156,6 +157,7 @@ def _run_preview_job(job_id: str):
 
         settings_row = db.query(OrderSettings).first()
         s = _build_calc_settings(settings_row)
+        ctx = order_switch.context(db, settings_row, s)
 
         from app.core.config import settings as app_settings
         if app_settings.SP_API_REFRESH_TOKEN:
@@ -198,14 +200,11 @@ def _run_preview_job(job_id: str):
             s60 = sales_60.get(p.asin, 0)
             s90 = sales_90.get(p.asin, 0)
 
-            calc = calc_order_qty(
-                available=available, inbound=inbound + ordered, processing=processing,
-                extra_stock=p.extra_stock or 0,
-                sales_7=s7, sales_15=s15, sales_30=s30, sales_60=s60,
-                set_size=p.set_size or 1, s=s, sales_90=s90,
-            )
-            from app.services.calc import weighted_daily as _weighted_daily
-            daily = _weighted_daily(s7, s15, s30, s60, s90, s)
+            # 発注数は設定で選んだ計算（日別実績／前の加重平均）で出す
+            calc = order_switch.compute(
+                ctx, db, p, available, inbound + ordered, processing,
+                p.extra_stock or 0, s7, s15, s30, s60, s90, s)
+            daily = calc.daily
             stock = available + inbound + ordered + processing + (p.extra_stock or 0)
             ship_method, air_sets, pipeline_days = _shipping_split(
                 plan, sea_lead, daily, stock, max(0, calc.qty), p.set_size)
@@ -286,6 +285,7 @@ def _run_stock_job(job_id: str):
 
         settings_row = db.query(OrderSettings).first()
         s = _build_calc_settings(settings_row)
+        ctx = order_switch.context(db, settings_row, s)
 
         from app.core.config import settings as app_settings
         if app_settings.SP_API_REFRESH_TOKEN:
@@ -335,23 +335,17 @@ def _run_stock_job(job_id: str):
             s60 = sales_60.get(p.asin, 0)
             s90 = sales_90.get(p.asin, 0)
 
-            calc = calc_order_qty(
-                available=available, inbound=inbound + ordered, processing=processing,
-                extra_stock=p.extra_stock or 0,
-                sales_7=s7, sales_15=s15, sales_30=s30, sales_60=s60,
-                set_size=p.set_size or 1, s=s, sales_90=s90,
-            )
+            # 発注数は設定で選んだ計算（日別実績／前の加重平均）で出す
+            calc = order_switch.compute(
+                ctx, db, p, available, inbound + ordered, processing,
+                p.extra_stock or 0, s7, s15, s30, s60, s90, s)
 
             # 全商品を表示。在庫充足の場合はneeded_piecesをマイナスで計算
-            from app.services.calc import weighted_daily
-            daily = weighted_daily(s7, s15, s30, s60, s90, s)
+            daily = calc.daily
             stock = available + inbound + ordered + processing + (p.extra_stock or 0)
             ship_method, air_sets, pipeline_days = _shipping_split(
                 plan, sea_lead, daily, stock, max(0, calc.qty), p.set_size)
-            from app.services.calc import calc_sale_extra_days
-            needed_pieces = round(daily * calc.growth * (
-                s.lead_days + calc_sale_extra_days(s)
-                + (s.holiday_extra_days or 0)) - stock) if daily > 0 else 0
+            needed_pieces = calc.need_signed
             # 今後発注しない商品は、推奨を出さない（売り切ったら終わり）
             disc = bool(getattr(p, "discontinued", False))
             rec_qty = 0 if disc else calc.qty
@@ -514,6 +508,7 @@ def preview_orders(db: Session = Depends(get_db)):
 
     settings_row = db.query(OrderSettings).first()
     s = _build_calc_settings(settings_row)
+    ctx = order_switch.context(db, settings_row, s)
 
     from app.core.config import settings as app_settings
     if app_settings.SP_API_REFRESH_TOKEN:
@@ -552,12 +547,10 @@ def preview_orders(db: Session = Depends(get_db)):
         s60 = sales_60.get(p.asin, 0)
         s90 = sales_90.get(p.asin, 0)
 
-        calc = calc_order_qty(
-            available=available, inbound=inbound + ordered, processing=processing,
-            extra_stock=p.extra_stock or 0,
-            sales_7=s7, sales_15=s15, sales_30=s30, sales_60=s60,
-            set_size=p.set_size or 1, s=s, sales_90=s90,
-        )
+        # 発注数は設定で選んだ計算（日別実績／前の加重平均）で出す
+        calc = order_switch.compute(
+            ctx, db, p, available, inbound + ordered, processing,
+            p.extra_stock or 0, s7, s15, s30, s60, s90, s)
         result.append({
             "product_id": p.id,
             "sku": p.sku or "",
