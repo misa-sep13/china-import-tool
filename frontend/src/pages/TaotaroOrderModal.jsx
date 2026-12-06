@@ -121,7 +121,6 @@ export default function TaotaroOrderModal({
     let bad = ''
     if (!s) bad = '選んでください'
     else if (!(qty > 0)) bad = '数を入れてください'
-    else if (qty < (r.min_order_quantity || 1)) bad = `最小発注数 ${r.min_order_quantity} を下回っています`
     else if (s.stock != null && qty > s.stock) bad = `在庫 ${s.stock} 個を超えています`
     return { skuId, qty, chosen: s || null, error: bad, ok: !bad }
   }
@@ -156,6 +155,21 @@ export default function TaotaroOrderModal({
   }
 
   const targets = (rows || []).filter(r => r.send && r.ok && r.skuId)
+
+  // 1688の最低数は、同じページ（仕入先の商品）の色・サイズを合わせた合計で比べる。
+  // 足りなくても止めずに注意を出すだけ（代行経由なら少なくても買えることが多い）
+  const minWarn = {}
+  {
+    const sum = {}
+    targets.forEach(r => { if (r.product_id) sum[r.product_id] = (sum[r.product_id] || 0) + Number(r.qty || 0) })
+    ;(rows || []).forEach((r, i) => {
+      const min = r.min_order_quantity || 1
+      if (!r.product_id || min <= 1) return
+      const total = sum[r.product_id] || 0
+      if (r.send && total < min) minWarn[i] = { min, total, short: min - total }
+    })
+  }
+  const warnCount = Object.keys(minWarn).length
 
   const submit = async () => {
     if (!targets.length) return
@@ -239,7 +253,7 @@ export default function TaotaroOrderModal({
             // 4色セットや付属品は、同じSKUの行が並ぶ。SKUだけを鍵にすると
             // Reactが別の行と取り違えて、選んだ色が隣の行に移ることがある
             <Row key={r.sku + '#' + i} r={r} i={i} patch={patch} pickSku={pickSku}
-              changeQty={changeQty} />
+              changeQty={changeQty} minWarn={minWarn[i]} />
           ))}
         </div>
 
@@ -252,6 +266,11 @@ export default function TaotaroOrderModal({
               発注する {targets.length} 件
               {rows && rows.length - targets.length > 0 &&
                 ` ／ 送らない ${rows.length - targets.length} 件`}
+              {warnCount > 0 && (
+                <span style={{ color: C.warn, marginLeft: 8 }}>
+                  ⚠ 1688の最低数に届かない {warnCount} 件（このまま送れます）
+                </span>
+              )}
             </span>
           )}
           <div style={{ marginLeft: 'auto', display: 'flex', gap: 8 }}>
@@ -281,7 +300,7 @@ function Err({ text }) {
   )
 }
 
-function Row({ r, i, patch, pickSku, changeQty }) {
+function Row({ r, i, patch, pickSku, changeQty, minWarn }) {
   const [open, setOpen] = useState(false)
   const ng = !r.ok
   return (
@@ -382,18 +401,21 @@ function Row({ r, i, patch, pickSku, changeQty }) {
             </div>
           )}
 
+          {minWarn && (
+            <div style={{ fontSize: 12, color: C.warn, marginTop: 5 }}>
+              ⚠ 1688の最低数は {minWarn.min} 個。同じページの合計が {minWarn.total} 個で、
+              あと {minWarn.short} 個足りません（注意だけです。このまま送れます）
+              <button onClick={() => changeQty(i, Number(r.qty || 0) + minWarn.short)}
+                style={{ marginLeft: 8, fontSize: 11, padding: '2px 8px',
+                  border: `1px solid ${C.key}`, color: C.key, background: '#fff',
+                  borderRadius: 4, cursor: 'pointer' }}>
+                この行を {Number(r.qty || 0) + minWarn.short} 個にする
+              </button>
+            </div>
+          )}
           {r.error && (
             <div style={{ fontSize: 12, color: ng ? C.bad : C.warn, marginTop: 5 }}>
               {r.error}
-              {/* よくあるのは最小発注数に足りないケース。ワンタッチで合わせる */}
-              {r.min_order_quantity > 1 && Number(r.qty) < r.min_order_quantity && (
-                <button onClick={() => changeQty(i, r.min_order_quantity)}
-                  style={{ marginLeft: 8, fontSize: 11, padding: '2px 8px',
-                    border: `1px solid ${C.key}`, color: C.key, background: '#fff',
-                    borderRadius: 4, cursor: 'pointer' }}>
-                  {r.min_order_quantity} 個にする
-                </button>
-              )}
               {(() => {
                 const s = (r.skus || []).find(x => x.sku_id === r.skuId)
                 return s && s.stock != null && s.stock > 0 && Number(r.qty) > s.stock

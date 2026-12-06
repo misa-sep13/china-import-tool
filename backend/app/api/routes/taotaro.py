@@ -569,8 +569,9 @@ def order_preview(req: PreviewRequest, db: Session = Depends(get_db)):
         row["chosen"] = chosen
         if d.get("status") and d["status"] != "published":
             row["error"] = f"掲載状態が {d['status']} です（購入できない可能性）"
-        elif it.qty < (d["min_order_quantity"] or 1):
-            row["error"] = f"最小発注数 {d['min_order_quantity']} を下回っています"
+        # 1688の最低数は止めない。同じページの色・サイズを合わせた合計で
+        # 比べ、足りなければ画面で注意を出すだけにする（代行経由だと
+        # 最低数より少なくても買えることが多い）
         elif chosen.get("stock") is not None and it.qty > (chosen["stock"] or 0):
             row["error"] = f"在庫 {chosen['stock']} 個を超えています"
         else:

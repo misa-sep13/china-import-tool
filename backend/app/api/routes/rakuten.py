@@ -5936,8 +5936,7 @@ def rakuten_taotaro_preview(body: dict, db: Session = Depends(get_db)):
         row["chosen"] = chosen
         if d.get("status") and d["status"] != "published":
             row["error"] = f"掲載状態が {d['status']} です（購入できない可能性）"
-        elif r["qty"] < (d["min_order_quantity"] or 1):
-            row["error"] = f"最小発注数 {d['min_order_quantity']} を下回っています"
+        # 1688の最低数は止めない。同じページの合計で比べ、画面で注意だけ出す
         elif chosen.get("stock") is not None and r["qty"] > (chosen["stock"] or 0):
             row["error"] = f"在庫 {chosen['stock']} 個を超えています"
         else:
