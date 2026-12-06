@@ -100,7 +100,7 @@ export default function OrderPage() {
   // 機能追加でitemの項目が増えたら、古い形のキャッシュは捨てて取り直す。
   // sessionStorageはハードリロードでも残るため、これが無いと再計算を押すまで
   // 新しい列（成長率・作業中など）が空のままになる。
-  const REQUIRED_FIELDS = ['growth_rate', 'processing', 'needs_order']
+  const REQUIRED_FIELDS = ['growth_rate', 'processing', 'needs_order', 'auto_check']
   // 在庫は売れたり納品されたりで変わるので、これより古い表示は作り直す
   const CACHE_MAX_AGE_MS = 10 * 60 * 1000
 
@@ -128,6 +128,41 @@ export default function OrderPage() {
     return () => stopPolling()
   }, [])
 
+  // 自動の✔。取り直したとき（selected が null）だけ計算どおりに付ける。
+  // その後に人が付けた・外した✔はそのまま。✔は保存しない（毎回作り直す）
+  useEffect(() => {
+    if (selected === null && rawItems.length) {
+      setSelected(new Set(rawItems.filter(i => i.auto_check).map(i => i.product_id)))
+    }
+  }, [rawItems, selected])
+
+  // 「今後✔しない」を付ける・外す。これだけは保存される
+  const toggleNoAuto = async (item) => {
+    const value = !item.no_auto_check
+    try {
+      await api.patch(`/orders/no-auto-check/${item.product_id}`, { value })
+    } catch {
+      setError('「今後✔しない」の保存に失敗しました')
+      return
+    }
+    setRawItems(prev => prev.map(it => {
+      if (it.product_id !== item.product_id) return it
+      const loss = it.profit_check && it.profit_check.profit < 0
+      const reason = !it.needs_order ? null : value ? 'never' : loss ? 'loss' : null
+      return { ...it, no_auto_check: value, skip_reason: reason,
+        auto_check: !!it.needs_order && reason === null }
+    }))
+    setSelected(prev => {
+      const next = new Set(prev ?? [])
+      if (value) next.delete(item.product_id)
+      else if (item.needs_order && !(item.profit_check && item.profit_check.profit < 0)) {
+        next.add(item.product_id)
+      }
+      return next
+    })
+    sessionStorage.removeItem('order_items')
+  }
+
   const allItems = rawItems.map((item) => ({
     ...item,
     qty: qtyOverrides[item.product_id] ?? item.qty,
@@ -146,6 +181,10 @@ export default function OrderPage() {
     .sort((a, b) => (a.sku || '').localeCompare(b.sku || '', 'ja', SORT_OPTIONS))
 
   const recommendedCount = allItems.filter(i => i.needs_order).length
+  // 自動の✔の件数と、外した理由ごとの件数
+  const autoCount = allItems.filter(i => i.auto_check).length
+  const lossCount = allItems.filter(i => i.skip_reason === 'loss').length
+  const neverCount = allItems.filter(i => i.skip_reason === 'never').length
 
   // タオタロウの残高。足りないまま発注すると失敗するので先に見せる。
   // 繋がらないときは黙って出さない（発注そのものは今までどおりできる）
@@ -324,7 +363,7 @@ export default function OrderPage() {
       // Excel出力＝発注済みリストに記録されるので、画面の発注済にも反映する
       applyOrderedLocally(picked.map(t => ({ product_id: t.product_id, qty: t.qty })))
       setQtyOverrides({})
-      setSelected(null)
+      setSelected(new Set())
     } catch {
       setError('Excelの出力に失敗しました')
     } finally {
@@ -350,7 +389,7 @@ export default function OrderPage() {
     qc.invalidateQueries(['orderHistory'])
     applyOrderedLocally(updates)
     setQtyOverrides({})
-    setSelected(null)
+    setSelected(new Set())
   }
 
   const recordOrder = async (item) => {
@@ -445,7 +484,7 @@ export default function OrderPage() {
           <div className="card">
             <p style={{ marginBottom: 14, color: '#555', fontSize: 13 }}>
               Amazon SP-APIから在庫・売上データを取得し、推奨発注数を自動計算します。<br />
-              チェックを入れた商品だけExcelに出力され、発注済みリストに記録されます。<br />
+              チェックを入れた商品だけExcelに出力され、発注済みリストに記録されます。発注数が出た商品には自動で✔が付きます。<br />
               個別に発注する場合は各行の「<b>発注</b>」ボタンを押すと、その商品だけが発注済みリストに記録されます。
             </p>
             <div className="top-actions">
@@ -502,6 +541,22 @@ export default function OrderPage() {
                 value={search} onChange={e => setSearch(e.target.value)}
                 style={{ width: 280 }}
               />
+              {recommendedCount > 0 && (
+                <span style={{ fontSize: 13, color: '#334155' }}>
+                  自動で✔ <b>{autoCount}</b>件
+                  {lossCount > 0 && (
+                    <span style={{ color: '#b91c1c', marginLeft: 10 }}
+                      title="商品利益（広告費・保管料込み）が直近30日でマイナス。30日に売れていなければ90日で判定">
+                      赤字で✔を外した <b>{lossCount}</b>件
+                    </span>
+                  )}
+                  {neverCount > 0 && (
+                    <span style={{ color: '#64748b', marginLeft: 10 }}>
+                      🚫 今後✔しない <b>{neverCount}</b>件
+                    </span>
+                  )}
+                </span>
+              )}
             </div>
           )}
 
@@ -673,7 +728,24 @@ export default function OrderPage() {
                               title="チェックした行がまとめての発注・Excelの対象になります"
                               onChange={() => toggleSelect(item.product_id)}
                               style={{ width: 16, height: 16, cursor: 'pointer' }} />
+                            <button type="button" onClick={() => toggleNoAuto(item)}
+                              title={item.no_auto_check
+                                ? '「今後✔しない」を外す（次から自動で✔が付きます）'
+                                : '今後この商品に自動で✔を付けない（廃盤予定など）。保存されます'}
+                              style={{ border: 'none', background: 'none', cursor: 'pointer',
+                                fontSize: 13, padding: 0,
+                                opacity: item.no_auto_check ? 1 : 0.25 }}>🚫</button>
                           </div>
+                          {item.skip_reason === 'loss' && (
+                            <div style={{ fontSize: 11, color: '#b91c1c', fontWeight: 700 }}
+                              title="商品利益（広告費・保管料込み。Vine・ブランド割引は別）がマイナスなので自動の✔を外しました">
+                              赤字 −¥{Math.abs(item.profit_check.profit).toLocaleString('ja-JP')}
+                              （{item.profit_check.days}日）
+                            </div>
+                          )}
+                          {item.skip_reason === 'never' && (
+                            <div style={{ fontSize: 11, color: '#64748b' }}>🚫 今後✔しない</div>
+                          )}
                         </td>
                       </tr>
                       )
@@ -714,7 +786,8 @@ export default function OrderPage() {
 
           {!isLoading && jobStatus === 'done' && (
             <div style={{ fontSize: 12, color: '#999', marginTop: 8 }}>
-              ※ <span style={{ color: '#ea580c', fontWeight: 700 }}>オレンジ行</span> = 推奨発注数が1以上 → 発注タイミング
+              ※ <span style={{ color: '#ea580c', fontWeight: 700 }}>オレンジ行</span> = 推奨発注数が1以上 → 発注タイミング。
+              発注数が出た商品には自動で✔が付きます。赤字の商品と「🚫 今後✔しない」の商品は✔を付けません（手で付ければ発注できます）
             </div>
           )}
         </>

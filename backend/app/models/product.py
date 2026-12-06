@@ -69,6 +69,8 @@ class Product(Base):
     # 今後は発注しない（売り切ったら終わり）。一覧には残すが推奨発注を0にする。
     # 非表示（is_active=False）だと在庫が残っていても見えなくなるので分けて持つ
     discontinued = Column(Boolean, default=False)
+    # 「今後✔しない」：発注数は出すが、発注画面で自動の✔を付けない（人がボタンで指定）
+    no_auto_check = Column(Boolean, default=False)
     # 仕入先の最小ロット（個）。推奨がロットに届かないとき「あと何個」を出す
     order_lot = Column(Integer, nullable=True)
     # Vineに出すかどうかの判断が済んだ印。空のあいだは「納品されたら

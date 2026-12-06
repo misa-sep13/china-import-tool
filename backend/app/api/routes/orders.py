@@ -254,6 +254,10 @@ def _run_preview_job(job_id: str):
                 "air_threshold_days": plan["air_threshold_days"],
             })
 
+        # 自動の✔と、外した理由（赤字・今後✔しない）
+        from app.services.order_check import annotate
+        result = annotate(db, result)
+
         with _jobs_lock:
             _jobs[job_id]["status"] = "done"
             _jobs[job_id]["result"] = result
@@ -496,6 +500,21 @@ def get_preview_status(job_id: str):
     }
 
 
+class NoAutoCheckReq(BaseModel):
+    value: bool
+
+
+@router.patch("/no-auto-check/{product_id}")
+def set_no_auto_check(product_id: int, req: NoAutoCheckReq, db: Session = Depends(get_db)):
+    """「今後✔しない」を付ける・外す。発注数はそのまま出し、自動の✔だけ付けない。"""
+    p = db.get(Product, product_id)
+    if not p:
+        raise HTTPException(status_code=404, detail="商品が見つかりません")
+    p.no_auto_check = bool(req.value)
+    db.commit()
+    return {"product_id": product_id, "no_auto_check": p.no_auto_check}
+
+
 @router.get("/preview")
 def preview_orders(db: Session = Depends(get_db)):
     """後方互換：同期でSP-APIデータ取得（キャッシュ済みなら高速）"""
@@ -587,7 +606,8 @@ def preview_orders(db: Session = Depends(get_db)):
             "growth_rate": growth_rate_pct(s7, s15, s90),
         })
 
-    return result
+    from app.services.order_check import annotate
+    return annotate(db, result)
 
 
 # 付属品（is_component）は発注画面に出さない。

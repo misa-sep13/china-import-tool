@@ -146,6 +146,7 @@ def _migrate():
         ("order_settings","send_order_states",  "ALTER TABLE order_settings ADD COLUMN send_order_states TEXT"),
         ("order_settings","fba_target_days",   "ALTER TABLE order_settings ADD COLUMN fba_target_days INTEGER DEFAULT 0"),
         ("products",      "discontinued",        "ALTER TABLE products ADD COLUMN discontinued BOOLEAN DEFAULT FALSE"),
+        ("products",      "no_auto_check",       "ALTER TABLE products ADD COLUMN no_auto_check BOOLEAN DEFAULT FALSE"),
         ("products",      "order_lot",           "ALTER TABLE products ADD COLUMN order_lot INTEGER"),
         ("order_settings","exchange_rate",        "ALTER TABLE order_settings ADD COLUMN exchange_rate FLOAT DEFAULT 21.0"),
         ("order_settings","price_adjust_enabled", "ALTER TABLE order_settings ADD COLUMN price_adjust_enabled BOOLEAN DEFAULT FALSE"),
