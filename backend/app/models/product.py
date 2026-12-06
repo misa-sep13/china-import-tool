@@ -75,6 +75,8 @@ class Product(Base):
     order_lot = Column(Integer, nullable=True)
     # 最小ロットを「色ごと」に満たす必要がある（同じ仕入れ先ページの色違いと合算しない）
     order_lot_each = Column(Boolean, default=False)
+    # 季節を見るためのAmazonの検索キーワード（market_trends の keyword）
+    season_keyword = Column(String, nullable=True)
     # Vineに出すかどうかの判断が済んだ印。空のあいだは「納品されたら
     # Vineに出すか決める」の見張りの対象になる（vine_watch.py）
     vine_done_at = Column(DateTime(timezone=True), nullable=True)

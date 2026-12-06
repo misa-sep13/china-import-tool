@@ -83,6 +83,7 @@ from app.models import rakuten_ad as rakuten_ad_models
 from app.models import page_snapshot as page_snapshot_models
 from app.models import secretary as secretary_models
 from app.models import amazon_money as amazon_money_models
+from app.models import market_trend as market_trend_models
 
 def _migrate():
     from sqlalchemy import text, inspect
@@ -149,6 +150,7 @@ def _migrate():
         ("products",      "no_auto_check",       "ALTER TABLE products ADD COLUMN no_auto_check BOOLEAN DEFAULT FALSE"),
         ("products",      "order_lot",           "ALTER TABLE products ADD COLUMN order_lot INTEGER"),
         ("products",      "order_lot_each",      "ALTER TABLE products ADD COLUMN order_lot_each BOOLEAN DEFAULT FALSE"),
+        ("products",      "season_keyword",      "ALTER TABLE products ADD COLUMN season_keyword VARCHAR"),
         ("order_settings","exchange_rate",        "ALTER TABLE order_settings ADD COLUMN exchange_rate FLOAT DEFAULT 21.0"),
         ("order_settings","price_adjust_enabled", "ALTER TABLE order_settings ADD COLUMN price_adjust_enabled BOOLEAN DEFAULT FALSE"),
         ("order_settings","price_drop_threshold", "ALTER TABLE order_settings ADD COLUMN price_drop_threshold FLOAT DEFAULT 0.20"),

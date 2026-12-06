@@ -34,6 +34,19 @@ def annotate(db: Session, items: list) -> list:
     no_auto = {pid for (pid,) in db.query(Product.id)
                .filter(Product.no_auto_check == True).all()}   # noqa: E712
 
+    # 季節（市場の検索数の形）。🍂なら発注数を少ない方にするので、✔の判定より先に
+    try:
+        from app.models.settings import OrderSettings
+        from app.services import market_season
+        row = db.query(OrderSettings).first()
+        lead = int(getattr(row, "lead_days", 60) or 60) if row else 60
+        target = int(getattr(row, "daily_target_days", 70) or 70) if row else 70
+        mo = int(getattr(row, "min_order_qty", 10) or 10) if row else 10
+        products = {p.id: p for p in db.query(Product).all()}
+        market_season.annotate(db, items, products, lead, target, mo)
+    except Exception:
+        pass
+
     for it in items:
         sku = it.get("sku") or ""
         judged = None
@@ -47,7 +60,9 @@ def annotate(db: Session, items: list) -> list:
         it["no_auto_check"] = it.get("product_id") in no_auto
 
         reason = None
-        if it.get("needs_order"):
+        if (it.get("season") or {}).get("zero"):
+            reason = "season0"
+        elif it.get("needs_order"):
             if it["no_auto_check"]:
                 reason = "never"
             elif judged and judged["profit"] < 0:

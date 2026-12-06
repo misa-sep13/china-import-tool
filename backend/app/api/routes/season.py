@@ -82,3 +82,71 @@ def seasonal_candidates(site: str = "rakuten", today: str | None = None,
     out["site"] = site
     out["lead_days"] = lead
     return out
+
+
+# ── Amazonの季節（市場の検索数の形） ──
+
+from pydantic import BaseModel  # noqa: E402
+
+
+class TrendIn(BaseModel):
+    keyword: str
+    term: str | None = None
+    weekly: list
+
+
+class TrendsReq(BaseModel):
+    items: list[TrendIn]
+    # SKU → キーワード。入っていれば商品マスタの season_keyword に入れる
+    sku_map: dict[str, str] = {}
+
+
+@router.post("/market-trends")
+def save_market_trends(req: TrendsReq, db: Session = Depends(get_db)):
+    """tool4sellerのブランド分析から読んだ週ごとの検索数を保存する。"""
+    import json as _json
+    from app.models.market_trend import MarketTrend
+    from app.models.product import Product
+    n = 0
+    for it in req.items:
+        row = db.get(MarketTrend, it.keyword) or MarketTrend(keyword=it.keyword)
+        row.term = it.term or it.keyword
+        row.weekly = _json.dumps(it.weekly, ensure_ascii=False)
+        db.merge(row)
+        n += 1
+    m = 0
+    for sku, kw in (req.sku_map or {}).items():
+        p = db.query(Product).filter(Product.sku == sku).first()
+        if p:
+            p.season_keyword = kw
+            m += 1
+    db.commit()
+    return {"saved": n, "mapped": m}
+
+
+@router.get("/market-trends")
+def list_market_trends(today: str | None = None, db: Session = Depends(get_db)):
+    """保存したキーワードと、今日の季節の比（Amazonの発注設定で）。"""
+    from datetime import timedelta
+    import json as _json
+    from app.models.market_trend import MarketTrend
+    from app.models.product import Product
+    from app.services import market_season
+    day = date.fromisoformat(today) if today else date.today()
+    row = db.query(OrderSettings).first()
+    lead = int(getattr(row, "lead_days", 60) or 60) if row else 60
+    target = int(getattr(row, "daily_target_days", 70) or 70) if row else 70
+    skus = {}
+    for p in db.query(Product).filter(Product.season_keyword != None).all():  # noqa: E711
+        skus.setdefault(p.season_keyword, []).append(p.sku)
+    out = []
+    for t in db.query(MarketTrend).all():
+        weekly = _json.loads(t.weekly or "[]")
+        win_from = day + timedelta(days=lead)
+        r, state = market_season.ratio(weekly, day, win_from, win_from + timedelta(days=target))
+        out.append({"keyword": t.keyword, "term": t.term, "weeks": len(weekly),
+                    "last_week": weekly[-1][0] if weekly else None,
+                    "r": r, "state": state, "label": market_season.label(r),
+                    "skus": skus.get(t.keyword, [])})
+    out.sort(key=lambda x: (x["r"] is None, -(x["r"] or 0)))
+    return {"items": out}

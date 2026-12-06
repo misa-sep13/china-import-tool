@@ -105,7 +105,7 @@ export default function OrderPage() {
   // 機能追加でitemの項目が増えたら、古い形のキャッシュは捨てて取り直す。
   // sessionStorageはハードリロードでも残るため、これが無いと再計算を押すまで
   // 新しい列（成長率・作業中など）が空のままになる。
-  const REQUIRED_FIELDS = ['growth_rate', 'processing', 'needs_order', 'auto_check', 'order_lot_each']
+  const REQUIRED_FIELDS = ['growth_rate', 'processing', 'needs_order', 'auto_check', 'order_lot_each', 'profit_check']
   // 在庫は売れたり納品されたりで変わるので、これより古い表示は作り直す
   const CACHE_MAX_AGE_MS = 10 * 60 * 1000
 
@@ -195,7 +195,8 @@ export default function OrderPage() {
 
   // 発注推奨のみ / 全商品 の切替 ＋ SKU・商品名での絞り込み
   const items = allItems.filter(item => {
-    if (onlyRecommended && !item.needs_order) return false
+    // 🌱季節入りで「今日頼む分」が10個以上の商品も出す（伸び始めに遅れないため）
+    if (onlyRecommended && !item.needs_order && !(item.season && item.season.show)) return false
     if (!search) return true
     const q = normalizeSearch(search)
     return normalizeSearch(item.sku || '').includes(q) || normalizeSearch(item.name || '').includes(q)
@@ -211,6 +212,8 @@ export default function OrderPage() {
   const lossCount = allItems.filter(i => i.skip_reason === 'loss').length
   const neverCount = allItems.filter(i => i.skip_reason === 'never').length
   const lotCount = Object.values(lotShort).filter(v => v.auto).length
+  const seasonDownCount = allItems.filter(i => i.season && i.season.original_qty != null).length
+  const seasonUpCount = allItems.filter(i => i.season && (i.season.label || '').startsWith('🌱')).length
 
   // タオタロウの残高。足りないまま発注すると失敗するので先に見せる。
   // 繋がらないときは黙って出さない（発注そのものは今までどおりできる）
@@ -578,6 +581,18 @@ export default function OrderPage() {
                       ロット未達で✔を外した <b>{lotCount}</b>件
                     </span>
                   )}
+                  {seasonDownCount > 0 && (
+                    <span style={{ color: '#b45309', marginLeft: 10 }}
+                      title="去年の同じ時期の検索数から、これから売れにくくなる商品。発注数を季節の目安に減らしました（戻せます）">
+                      🍂季節で減らした <b>{seasonDownCount}</b>件
+                    </span>
+                  )}
+                  {seasonUpCount > 0 && (
+                    <span style={{ color: '#15803d', marginLeft: 10 }}
+                      title="去年の同じ時期の検索数から、これから売れ始める商品。発注数は変えていません">
+                      🌱季節入り <b>{seasonUpCount}</b>件
+                    </span>
+                  )}
                   {neverCount > 0 && (
                     <span style={{ color: '#64748b', marginLeft: 10 }}>
                       🚫 今後✔しない <b>{neverCount}</b>件
@@ -676,6 +691,28 @@ export default function OrderPage() {
                               <div style={{ fontFamily: 'monospace', fontSize: 11, color: '#999' }}>
                                 {item.sku}
                               </div>
+                              {item.season && item.season.label && (
+                                <div style={{ fontSize: 11, fontWeight: 700,
+                                  color: item.season.label.startsWith('🌱') ? '#15803d' : '#b45309' }}
+                                  title={`検索キーワード「${item.season.keyword}」の去年の同じ時期の検索数から出した比 ${item.season.r}`
+                                    + '（届いてから売る期間 ÷ 直近60日）'}>
+                                  {item.season.label}（{item.season.r}倍）
+                                  {item.season.original_qty != null && (
+                                    <span style={{ fontWeight: 400 }}>
+                                      　計算どおり{item.season.original_qty} → 目安{item.season.zero ? 0 : (rawItems.find(r => r.product_id === item.product_id) || {}).qty}
+                                      <button type="button"
+                                        onClick={() => updateQty(item.product_id, item.season.original_qty)}
+                                        style={{ marginLeft: 6, fontSize: 10, padding: '0 6px', cursor: 'pointer',
+                                          border: '1px solid #b45309', color: '#b45309', background: '#fff', borderRadius: 3 }}>
+                                        計算どおりに戻す
+                                      </button>
+                                    </span>
+                                  )}
+                                  {item.season.today_need != null && (
+                                    <span style={{ fontWeight: 400 }}>　今日頼む分 {item.season.today_need}</span>
+                                  )}
+                                </div>
+                              )}
                             </div>
                           </div>
                         </td>
