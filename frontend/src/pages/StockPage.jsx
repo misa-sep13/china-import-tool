@@ -292,12 +292,20 @@ export default function StockPage() {
   }
 
   const editLot = async (item) => {
+    const NL = String.fromCharCode(10)
     const v = window.prompt(`${item.sku} の最小ロット（個）を入れてください。\n空か0で消します`, item.order_lot || '')
     if (v === null) return
     const n = parseInt(v, 10) || 0
+    // ふつうは同じ仕入れ先ページの色違い・サイズ違いと合わせてロットを満たせばよい。
+    // 仕入先が「色ごとに○個から」と決めている商品だけ、この行だけで比べる
+    const each = n > 0
+      ? window.confirm('仕入先が「色ごと（この行だけ）」で最小ロットを決めていますか？' + NL + NL
+        + 'OK＝この行だけで比べる' + NL
+        + 'キャンセル＝同じ仕入れ先ページの色違い・サイズ違いと合計して比べる（ふつうはこちら）')
+      : false
     try {
-      await api.put(`/products/${item.product_id}`, { order_lot: n })
-      patchItem(item.product_id, { order_lot: n || null })
+      await api.put(`/products/${item.product_id}`, { order_lot: n, order_lot_each: each })
+      patchItem(item.product_id, { order_lot: n || null, order_lot_each: each })
     } catch {
       setError('保存に失敗しました')
     }
@@ -725,7 +733,7 @@ Amazonへの問い合わせ対象から外れます（消さないので、あ�
                       <div style={{ display: 'flex', flexDirection: 'column', gap: 3 }}>
                         <button className="btn btn-sm" style={{ fontSize: 11, padding: '2px 8px' }}
                           onClick={() => editLot(item)}>
-                          {item.order_lot ? `ロット ${item.order_lot}` : 'ロット設定'}
+                          {item.order_lot ? `ロット ${item.order_lot}${item.order_lot_each ? '（色ごと）' : ''}` : 'ロット設定'}
                         </button>
                         <button className="btn btn-sm"
                           style={{ fontSize: 11, padding: '2px 8px',

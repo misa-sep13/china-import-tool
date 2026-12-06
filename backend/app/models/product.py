@@ -73,6 +73,8 @@ class Product(Base):
     no_auto_check = Column(Boolean, default=False)
     # 仕入先の最小ロット（個）。推奨がロットに届かないとき「あと何個」を出す
     order_lot = Column(Integer, nullable=True)
+    # 最小ロットを「色ごと」に満たす必要がある（同じ仕入れ先ページの色違いと合算しない）
+    order_lot_each = Column(Boolean, default=False)
     # Vineに出すかどうかの判断が済んだ印。空のあいだは「納品されたら
     # Vineに出すか決める」の見張りの対象になる（vine_watch.py）
     vine_done_at = Column(DateTime(timezone=True), nullable=True)

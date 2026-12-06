@@ -148,6 +148,7 @@ def _migrate():
         ("products",      "discontinued",        "ALTER TABLE products ADD COLUMN discontinued BOOLEAN DEFAULT FALSE"),
         ("products",      "no_auto_check",       "ALTER TABLE products ADD COLUMN no_auto_check BOOLEAN DEFAULT FALSE"),
         ("products",      "order_lot",           "ALTER TABLE products ADD COLUMN order_lot INTEGER"),
+        ("products",      "order_lot_each",      "ALTER TABLE products ADD COLUMN order_lot_each BOOLEAN DEFAULT FALSE"),
         ("order_settings","exchange_rate",        "ALTER TABLE order_settings ADD COLUMN exchange_rate FLOAT DEFAULT 21.0"),
         ("order_settings","price_adjust_enabled", "ALTER TABLE order_settings ADD COLUMN price_adjust_enabled BOOLEAN DEFAULT FALSE"),
         ("order_settings","price_drop_threshold", "ALTER TABLE order_settings ADD COLUMN price_drop_threshold FLOAT DEFAULT 0.20"),

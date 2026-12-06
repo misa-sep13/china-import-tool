@@ -30,7 +30,11 @@ const shortName = (name) => {
 export default function OrderPage() {
   const qc = useQueryClient()
   const [tab, setTab] = useState('order')
-  const [selected, setSelected] = useState(null)
+  // 人が手で付けた・外した✔（product_id → true/false）。無い行は計算どおりの自動の✔。
+  // ✔は保存しない（取り直すたびに計算から作り直す）
+  const [manual, setManual] = useState({})
+  // 発注した直後は、自動の✔を全部外した状態にする（同じものを続けて頼まないように）
+  const [autoOff, setAutoOff] = useState(false)
   const [exporting, setExporting] = useState(false)
   const [error, setError] = useState('')
   const [qtyOverrides, setQtyOverrides] = useState({})
@@ -63,7 +67,8 @@ export default function OrderPage() {
     setJobStatus('running')
     setError('')
     setRawItems([])
-    setSelected(null)
+    setManual({})
+    setAutoOff(false)
     setQtyOverrides({})
     try {
       const res = await api.post(`/orders/preview/start?force=${force}`)
@@ -100,7 +105,7 @@ export default function OrderPage() {
   // 機能追加でitemの項目が増えたら、古い形のキャッシュは捨てて取り直す。
   // sessionStorageはハードリロードでも残るため、これが無いと再計算を押すまで
   // 新しい列（成長率・作業中など）が空のままになる。
-  const REQUIRED_FIELDS = ['growth_rate', 'processing', 'needs_order', 'auto_check']
+  const REQUIRED_FIELDS = ['growth_rate', 'processing', 'needs_order', 'auto_check', 'order_lot_each']
   // 在庫は売れたり納品されたりで変わるので、これより古い表示は作り直す
   const CACHE_MAX_AGE_MS = 10 * 60 * 1000
 
@@ -128,14 +133,6 @@ export default function OrderPage() {
     return () => stopPolling()
   }, [])
 
-  // 自動の✔。取り直したとき（selected が null）だけ計算どおりに付ける。
-  // その後に人が付けた・外した✔はそのまま。✔は保存しない（毎回作り直す）
-  useEffect(() => {
-    if (selected === null && rawItems.length) {
-      setSelected(new Set(rawItems.filter(i => i.auto_check).map(i => i.product_id)))
-    }
-  }, [rawItems, selected])
-
   // 「今後✔しない」を付ける・外す。これだけは保存される
   const toggleNoAuto = async (item) => {
     const value = !item.no_auto_check
@@ -152,14 +149,8 @@ export default function OrderPage() {
       return { ...it, no_auto_check: value, skip_reason: reason,
         auto_check: !!it.needs_order && reason === null }
     }))
-    setSelected(prev => {
-      const next = new Set(prev ?? [])
-      if (value) next.delete(item.product_id)
-      else if (item.needs_order && !(item.profit_check && item.profit_check.profit < 0)) {
-        next.add(item.product_id)
-      }
-      return next
-    })
+    // 手で触った✔は消して、計算どおりの自動の✔に戻す
+    setManual(prev => { const n = { ...prev }; delete n[item.product_id]; return n })
     sessionStorage.removeItem('order_items')
   }
 
@@ -167,6 +158,40 @@ export default function OrderPage() {
     ...item,
     qty: qtyOverrides[item.product_id] ?? item.qty,
   }))
+
+  // ── 最小ロット ──
+  // 同じ仕入れ先ページ（仕入URL）で✔が入っている行の個数を合計し、商品マスタの
+  // 最小ロット（全在庫一覧の「ロット設定」）と比べる。色違い・サイズ違い・セット数違いも
+  // 個数で合算する。「色ごと」の商品はその行だけで比べる。
+  // 届かなければ自動の✔を外す（手で付けた✔はそのまま）。合計が届けば自動で戻る
+  const wantChecked = (it) => manual[it.product_id] ?? (!autoOff && !!it.auto_check)
+  const lotKey = (it) => it.order_lot_each
+    ? `row:${it.product_id}`
+    : (String(it.buy_url || '').trim().split('?')[0] || `row:${it.product_id}`)
+  const pieces = (it) => Number(it.qty || 0) * Math.max(1, Number(it.set_size || 1))
+  const lotTotal = {}
+  const lotNeed = {}
+  allItems.forEach(it => {
+    const k = lotKey(it)
+    if (wantChecked(it) && Number(it.qty) > 0) lotTotal[k] = (lotTotal[k] || 0) + pieces(it)
+    if (it.order_lot > 0) lotNeed[k] = Math.max(lotNeed[k] || 0, Number(it.order_lot))
+  })
+  // 行ごとのロットの状態。{ lot, total, short, auto }。届いていれば null
+  const lotShort = {}
+  allItems.forEach(it => {
+    const k = lotKey(it)
+    const lot = lotNeed[k]
+    if (!lot || !(Number(it.qty) > 0)) return
+    const total = lotTotal[k] || 0
+    if (total < lot) {
+      lotShort[it.product_id] = { lot, total, short: lot - total,
+        auto: manual[it.product_id] === undefined }
+    }
+  })
+  const currentSelected = new Set(allItems
+    .filter(it => wantChecked(it)
+      && !(lotShort[it.product_id] && lotShort[it.product_id].auto))
+    .map(it => it.product_id))
 
   // 発注推奨のみ / 全商品 の切替 ＋ SKU・商品名での絞り込み
   const items = allItems.filter(item => {
@@ -185,6 +210,7 @@ export default function OrderPage() {
   const autoCount = allItems.filter(i => i.auto_check).length
   const lossCount = allItems.filter(i => i.skip_reason === 'loss').length
   const neverCount = allItems.filter(i => i.skip_reason === 'never').length
+  const lotCount = Object.values(lotShort).filter(v => v.auto).length
 
   // タオタロウの残高。足りないまま発注すると失敗するので先に見せる。
   // 繋がらないときは黙って出さない（発注そのものは今までどおりできる）
@@ -281,30 +307,24 @@ export default function OrderPage() {
     // 数を入れたら、その行を発注の対象にする。
     // チェック欄は表の一番右にあって、横に長い表では画面の外に出ている。
     // 数だけ入れて「発注できない」（0件のまま）ということが起きていた
-    setSelected(prev => {
-      const next = new Set(prev ?? [])
-      if (n > 0) next.add(productId)
-      else next.delete(productId)
-      return next
-    })
+    setManual(prev => ({ ...prev, [productId]: n > 0 }))
   }
 
-  const currentSelected = selected ?? new Set()
-
   const toggleSelect = (productId) => {
-    setSelected(prev => {
-      const base = prev ?? new Set()
-      const next = new Set(base)
-      next.has(productId) ? next.delete(productId) : next.add(productId)
-      return next
-    })
+    const now = currentSelected.has(productId)
+    setManual(prev => ({ ...prev, [productId]: !now }))
   }
 
   // 全選択は「今表示されている行」に対して働く
   const allDisplayedChecked = items.length > 0 && items.every(it => currentSelected.has(it.product_id))
 
   const toggleAll = () => {
-    setSelected(allDisplayedChecked ? new Set() : new Set(items.map(it => it.product_id)))
+    const v = !allDisplayedChecked
+    setManual(prev => {
+      const n = { ...prev }
+      items.forEach(it => { n[it.product_id] = v })
+      return n
+    })
   }
 
   // 発注した分を画面の「発注済」に反映する。
@@ -363,7 +383,8 @@ export default function OrderPage() {
       // Excel出力＝発注済みリストに記録されるので、画面の発注済にも反映する
       applyOrderedLocally(picked.map(t => ({ product_id: t.product_id, qty: t.qty })))
       setQtyOverrides({})
-      setSelected(new Set())
+      setManual({})
+    setAutoOff(true)
     } catch {
       setError('Excelの出力に失敗しました')
     } finally {
@@ -389,7 +410,8 @@ export default function OrderPage() {
     qc.invalidateQueries(['orderHistory'])
     applyOrderedLocally(updates)
     setQtyOverrides({})
-    setSelected(new Set())
+    setManual({})
+    setAutoOff(true)
   }
 
   const recordOrder = async (item) => {
@@ -548,6 +570,12 @@ export default function OrderPage() {
                     <span style={{ color: '#b91c1c', marginLeft: 10 }}
                       title="商品利益（広告費・保管料込み）が直近30日でマイナス。30日に売れていなければ90日で判定">
                       赤字で✔を外した <b>{lossCount}</b>件
+                    </span>
+                  )}
+                  {lotCount > 0 && (
+                    <span style={{ color: '#b91c1c', marginLeft: 10 }}
+                      title="同じ仕入れ先ページの✔の合計が最小ロットに届かないので、自動の✔を外しました">
+                      ロット未達で✔を外した <b>{lotCount}</b>件
                     </span>
                   )}
                   {neverCount > 0 && (
@@ -743,6 +771,15 @@ export default function OrderPage() {
                               （{item.profit_check.days}日）
                             </div>
                           )}
+                          {lotShort[item.product_id] && (
+                            <div style={{ fontSize: 11, fontWeight: 700,
+                              color: lotShort[item.product_id].auto ? '#b91c1c' : '#b45309' }}
+                              title={item.order_lot_each
+                                ? 'この行だけで最小ロットと比べています（色ごと）'
+                                : '同じ仕入れ先ページの✔の行を合計して比べています'}>
+                              ⚠ロット{lotShort[item.product_id].lot}まで あと{lotShort[item.product_id].short}個
+                            </div>
+                          )}
                           {item.skip_reason === 'never' && (
                             <div style={{ fontSize: 11, color: '#64748b' }}>🚫 今後✔しない</div>
                           )}
@@ -787,7 +824,8 @@ export default function OrderPage() {
           {!isLoading && jobStatus === 'done' && (
             <div style={{ fontSize: 12, color: '#999', marginTop: 8 }}>
               ※ <span style={{ color: '#ea580c', fontWeight: 700 }}>オレンジ行</span> = 推奨発注数が1以上 → 発注タイミング。
-              発注数が出た商品には自動で✔が付きます。赤字の商品と「🚫 今後✔しない」の商品は✔を付けません（手で付ければ発注できます）
+              発注数が出た商品には自動で✔が付きます。赤字の商品、「🚫 今後✔しない」の商品、
+              最小ロット（同じ仕入れ先ページの✔の合計）に届かない商品は✔を付けません（手で付ければ発注できます）
             </div>
           )}
         </>

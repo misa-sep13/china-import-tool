@@ -96,6 +96,7 @@ class ProductUpdate(BaseModel):
     taotaro_inspect: Optional[str] = None
     discontinued: Optional[bool] = None
     order_lot: Optional[int] = None
+    order_lot_each: Optional[bool] = None
     # 非表示にした商品を戻す（作り直さずに戻せるように。作り直すと全項目が入れ替わる）
     is_active: Optional[bool] = None
 
@@ -125,6 +126,7 @@ class ProductOut(ProductCreate):
     cost_jpy: Optional[float] = None  # 仕入管理で算出した1個あたり原価（円）
     discontinued: Optional[bool] = False
     order_lot: Optional[int] = None
+    order_lot_each: Optional[bool] = None
     # 梱包後の重さ・サイズ（SP-API。仕入管理の送料の配分に使う）
     unit_weight_kg: Optional[float] = None
     pkg_l_cm: Optional[float] = None

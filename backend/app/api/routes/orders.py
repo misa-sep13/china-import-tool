@@ -245,6 +245,9 @@ def _run_preview_job(job_id: str):
                 "qty": 0 if getattr(p, "discontinued", False) else calc.qty,
                 "needs_order": calc.qty > 0 and not getattr(p, "discontinued", False),
                 "growth_rate": growth_rate_pct(s7, s15, s90),
+                # 仕入先の最小ロット（個）。同じ仕入れ先ページの✔の合計で比べる
+                "order_lot": getattr(p, "order_lot", None) or None,
+                "order_lot_each": bool(getattr(p, "order_lot_each", False)),
                 # 船便・航空便の振り分け（全在庫リストと同じ）
                 "ship_method": ship_method,
                 "air_qty": air_sets,
@@ -410,6 +413,7 @@ def _run_stock_job(job_id: str):
                 "components": len(comps) if isinstance(comps, list) else 0,
                 "discontinued": disc,
                 "order_lot": getattr(p, "order_lot", None) or None,
+                "order_lot_each": bool(getattr(p, "order_lot_each", False)),
                 # 販売可能だけで何日もつか（輸送中・発注済を除く）
                 "fba_days": (int(available / daily) if daily > 0 else None),
                 # 船便・航空便の振り分け
