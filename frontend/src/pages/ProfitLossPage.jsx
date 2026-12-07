@@ -3,7 +3,11 @@ import api from '../api/client'
 
 /**
  * 月ごとの損益表。楽天利益表（Excel）と同じ並びで1か月を1枚に出す。
- *   売上 → 売上原価（仕入・外注）→ 売上総利益 → 変動費・固定費 → 営業利益 → 営業外 → 経常利益
+ *   売上 → 売上原価（仕入・外注）→ 売上総利益 → 変動費 → 限界利益 → 固定費
+ *   → 営業利益 → 営業外 → 経常利益
+ * 変動費は売れれば増えるもの（楽天・Amazonの手数料、広告、送料）。
+ * 固定費は売れても売れなくても出ていくもの（出店料・月会費・家賃・人件費）。
+ * 右の列は売上に対する構成比。
  * 数字は月次サマリー・ヤマト／楽天の請求書・UPSIDERカード・就労支援の作業依頼から自動で集め、
  * 取れないもの（人件費・倉庫代・メルカリなど）だけ手で入れる。
  */
@@ -180,20 +184,28 @@ export default function ProfitLossPage({ share = '' }) {
         color: opts.color && amount != null ? (amount >= 0 ? '#15803d' : '#b91c1c') : undefined,
         whiteSpace: 'nowrap' }}>
         {yen(amount)}
-        {opts.rate != null && <span style={{ fontSize: 11, color: '#64748b' }}>（{opts.rate}%）</span>}
+      </td>
+      <td style={{ padding: '6px 10px', textAlign: 'right', whiteSpace: 'nowrap',
+        fontSize: 11, color: '#64748b', fontWeight: opts.strong ? 700 : 400 }}>
+        {(opts.rate != null ? opts.rate : share_(amount)) == null
+          ? '' : `${opts.rate != null ? opts.rate : share_(amount)}%`}
       </td>
     </tr>
   )
+
+  // 売上に対する構成比。参考にしている損益計算書と同じで、金額の右に必ず出す
+  const share_ = v => (v == null || !pl?.totals?.sales
+    ? null : Math.round((v / pl.totals.sales) * 1000) / 10)
 
   const section = key => {
     const rows = pl.sections[key] || []
     return (
       <>
-        <tr><td colSpan={3} style={{ padding: '10px 10px 2px', fontWeight: 700, color: '#334155' }}>
+        <tr><td colSpan={4} style={{ padding: '10px 10px 2px', fontWeight: 700, color: '#334155' }}>
           {SECTION[key]}
         </td></tr>
         {rows.length === 0 && (
-          <tr><td colSpan={3} style={{ padding: '2px 22px', color: '#94a3b8', fontSize: 12 }}>なし</td></tr>
+          <tr><td colSpan={4} style={{ padding: '2px 22px', color: '#94a3b8', fontSize: 12 }}>なし</td></tr>
         )}
         {rows.map((r, i) => {
           const k = `${key}-${i}`
@@ -212,6 +224,10 @@ export default function ProfitLossPage({ share = '' }) {
                 </td>
                 <td style={{ padding: '4px 10px', fontSize: 11, color: '#94a3b8', whiteSpace: 'nowrap' }}>{r.source}</td>
                 <td style={{ padding: '4px 10px', textAlign: 'right', whiteSpace: 'nowrap' }}>{yen(r.amount)}</td>
+                <td style={{ padding: '4px 10px', textAlign: 'right', whiteSpace: 'nowrap',
+                  fontSize: 11, color: '#94a3b8' }}>
+                  {share_(r.amount) == null ? '' : `${share_(r.amount)}%`}
+                </td>
               </tr>
               {has && isOpen && r.details.map((x, j) => (
                 <tr key={j} style={{ background: '#f8fafc', fontSize: 12,
@@ -222,6 +238,7 @@ export default function ProfitLossPage({ share = '' }) {
                   </td>
                   <td style={{ padding: '2px 10px', textAlign: 'right', whiteSpace: 'nowrap',
                     fontWeight: x.head ? 700 : 400 }}>{yen(x.amount)}</td>
+                  <td />
                 </tr>
               ))}
             </Fragment>
@@ -289,14 +306,16 @@ export default function ProfitLossPage({ share = '' }) {
                 {section('sales')}
                 {section('cogs')}
                 {pl.inventory && (pl.inventory.begin != null || pl.inventory.end != null) && (
-                  <tr><td colSpan={3} style={{ padding: '0 10px 4px 22px', fontSize: 11, color: '#64748b' }}>
+                  <tr><td colSpan={4} style={{ padding: '0 10px 4px 22px', fontSize: 11, color: '#64748b' }}>
                     期首在庫 {yen(pl.inventory.begin)}／期末在庫 {yen(pl.inventory.end)}
                   </td></tr>
                 )}
                 {line('売上総利益（a−b）', pl.gross_profit, { strong: true, color: true, rate: pl.gross_rate })}
                 {section('variable')}
+                {line('限界利益（売上総利益−変動費）', pl.marginal_profit,
+                  { strong: true, color: true, rate: pl.marginal_rate })}
                 {section('fixed')}
-                {line('販売管理費 計', pl.sga)}
+                {line('販売管理費 計（変動費＋固定費）', pl.sga)}
                 {line('営業利益', pl.operating_profit, { strong: true, color: true, rate: pl.operating_rate })}
                 {section('non_op_in')}
                 {section('non_op_out')}

@@ -600,6 +600,36 @@ def monthly_summary(months: int = 12, db: Session = Depends(get_db)):
             m[ym]["duty"] += p.customs_duty or 0
             m[ym]["import_vat"] += (p.consumption_tax or 0) + (p.local_consumption_tax or 0)
 
+    # Amazonの手数料・広告・返金（お金の記録）。
+    #
+    # 損益表にはAmazonの売上しか入っておらず、Amazonへ払った手数料が
+    # 1円も引かれていなかった（売るほど粗利が良く見える状態だった）。
+    # 日ごとの記録はもう持っているので、月で足すだけで埋まる。
+    #
+    # お金の記録は「引かれたものがマイナス」。費用は正で持ちたいので符号を返す。
+    # 広告費だけは元から正（払った額）で入っているのでそのまま。
+    # 新商品特典（incentive）は戻してもらう側なので、費用のマイナスになる。
+    AMZ_KIND = {
+        "commission":   "amz_commission",     # 販売手数料
+        "fba":          "amz_fba",            # FBA配送代行
+        "storage":      "amz_storage",        # 在庫保管料（店全体）
+        "points":       "amz_points",         # Amazonポイント
+        "fee_other":    "amz_fee_other",      # その他各種手数料
+        "refund_sales": "amz_refund",         # 返金（売上の戻し）
+        "refund_promo": "amz_refund",
+        "refund_fees":  "amz_refund_fees",    # 返金関連の手数料調整
+        "incentive":    "amz_incentive",      # 新商品特典（費用のマイナス）
+        "ad_cost":      "amz_ads",            # 広告費（税抜で入っている）
+    }
+    from app.models.amazon_money import AmazonMoneyDaily
+    for r in db.query(AmazonMoneyDaily).all():
+        key = AMZ_KIND.get(r.kind or "")
+        if not key or not r.day:
+            continue
+        ym_ = r.day.strftime("%Y-%m")
+        v_ = r.amount or 0
+        m[ym_][key] += v_ if r.kind == "ad_cost" else -v_
+
     # 月末在庫（楽天＋Amazon）。タオタロウの仕入と突き合わせるのは中国輸入品だけ。
     # 日本メーカー品の仕入はツールに無いので、在庫の増減からは出せない
     inv: dict = defaultdict(float)          # 中国輸入品（楽天）
@@ -914,6 +944,11 @@ def monthly_summary(months: int = 12, db: Session = Depends(get_db)):
                 "fixed": round(v["fixed"]),
             },
             "sga_total": round(sga),
+            # Amazonの手数料・広告・返金（お金の記録から。費用は正）
+            "amazon_fees": {k[4:]: round(v[k]) for k in (
+                "amz_commission", "amz_fba", "amz_storage", "amz_points",
+                "amz_fee_other", "amz_refund", "amz_refund_fees",
+                "amz_incentive", "amz_ads")},
             # invoice … 請求書の実額 / estimate … 率からの見込み / mixed … 混在
             "fee_source": fee_source,
             "sga_source": sga_source,

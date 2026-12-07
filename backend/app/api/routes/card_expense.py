@@ -424,6 +424,15 @@ def profit_and_loss(ym: str, tax: str = "ex", db: Session = Depends(get_db)):
     from app.models.billing_line import BillingLine
     from app.models.taotaro_transaction import TaotaroTransaction
 
+    def bill_sum(source, buckets):
+        """請求書の合計。中身は税抜で入っているので、税込のときだけ戻す。"""
+        tot = 0.0
+        for b in db.query(BillingLine).filter(BillingLine.source == source,
+                                              BillingLine.ym == ym,
+                                              BillingLine.bucket.in_(buckets)):
+            tot += (b.amount or 0) * (R if (inc_mode and b.taxable is not False) else 1)
+        return tot
+
     def bill_details(source, buckets):
         """請求書の行を品目ごとに。楽天・ヤマトとも税抜で入っている。"""
         agg: dict = defaultdict(float)
@@ -479,17 +488,49 @@ def profit_and_loss(ym: str, tax: str = "ex", db: Session = Depends(get_db)):
         src = s.get("sga_source") or {}
         add("variable", "ヤマト送料", from_ex(sga.get("shipping") or 0), "ヤマトの請求書",
             details=bill_details("yamato", ["shipping"]))
-        add("fixed", "楽天 出店料・決済・システム利用料など", from_ex(sga.get("platform_fee") or 0),
-            "楽天の内訳書" if src.get("platform_fee") == "invoice" else "率からの見込み",
-            details=(bill_details("rakuten_rms", ["payment_fee", "system_fee", "rent", "other"])
-                     if src.get("platform_fee") == "invoice" else []))
-        add("fixed", "楽天 広告（RPPなど）", from_ex(sga.get("ad") or 0),
+        # 売上に連れて動くものは変動費、動かないものは固定費に分ける。
+        # 楽天の手数料・広告は「固定費」に入れていたが、売れれば増え
+        # 売れなければ減るものなので変動費。出店料（毎月同じ額）だけ固定費に残す。
+        # Amazonの手数料と同じ扱いにそろえて、販路を同じ土俵で比べられるようにする
+        bill_ok = src.get("platform_fee") == "invoice"
+        rent = bill_sum("rakuten_rms", ["rent"]) if bill_ok else 0.0
+        add("fixed", "楽天 出店料", rent, "楽天の内訳書",
+            details=bill_details("rakuten_rms", ["rent"]))
+        add("variable", "楽天 決済・システム利用料など",
+            from_ex(sga.get("platform_fee") or 0) - rent,
+            "楽天の内訳書" if bill_ok else "率からの見込み",
+            "" if bill_ok else "内訳書が無いので出店料と分けられていません",
+            details=(bill_details("rakuten_rms", ["payment_fee", "system_fee", "other"])
+                     if bill_ok else []))
+        add("variable", "楽天 広告（RPPなど）", from_ex(sga.get("ad") or 0),
             "楽天の内訳書" if src.get("ad") == "invoice" else "広告の実績",
             details=bill_details("rakuten_rms", ["ad"]) if src.get("ad") == "invoice" else [])
         # ポイント原資は消費税がかからない（クーポンも含めて分けられないので非課税として扱う）
-        add("fixed", "楽天 ポイント・クーポン", sga.get("promo") or 0,
+        add("variable", "楽天 ポイント・クーポン", sga.get("promo") or 0,
             "楽天の内訳書" if src.get("promo") == "invoice" else "見込み",
             details=bill_details("rakuten_rms", ["promo"]) if src.get("promo") == "invoice" else [])
+
+        # Amazonの手数料・広告・返金（お金の記録から。発生した月で計上）
+        az = s.get("amazon_fees") or {}
+        add("variable", "Amazon 販売手数料", from_inc(az.get("commission") or 0),
+            "Amazonのお金の記録")
+        add("variable", "Amazon FBA配送代行手数料", from_inc(az.get("fba") or 0),
+            "Amazonのお金の記録")
+        add("variable", "Amazon 在庫保管料", from_inc(az.get("storage") or 0),
+            "Amazonのお金の記録", "10〜12月は繁忙期料金で高くなります")
+        add("variable", "Amazon 広告", from_ex(az.get("ads") or 0),
+            "Amazonの広告API")
+        add("variable", "Amazon ポイント", from_inc(az.get("points") or 0),
+            "Amazonのお金の記録")
+        add("variable", "Amazon その他の手数料", from_inc(az.get("fee_other") or 0),
+            "Amazonのお金の記録", "Vine手数料・返送料など")
+        add("variable", "Amazon 返金（売上の戻し）", from_inc(az.get("refund") or 0),
+            "Amazonのお金の記録")
+        add("variable", "Amazon 返金関連の手数料調整", from_inc(az.get("refund_fees") or 0),
+            "Amazonのお金の記録")
+        add("variable", "Amazon 新商品特典（手数料の割引）",
+            from_inc(az.get("incentive") or 0), "Amazonのお金の記録",
+            "費用のマイナス。特典が切れたらこのぶん増えます")
         # 代行の月会費など（元建て。その月のレートで円に）
         rate = s.get("rate") or 0
         fee_agg: dict = defaultdict(float)
@@ -545,6 +586,9 @@ def profit_and_loss(ym: str, tax: str = "ex", db: Session = Depends(get_db)):
     tot = {k: sum(x["amount"] for x in v) for k, v in sections.items()}
     sales = tot["sales"]
     gross = sales - tot["cogs"]
+    # 限界利益 … 売れたぶんだけ残るお金（粗利 − 変動費）。
+    # 固定費をここから払う。固定費が限界利益を超えた月が赤字
+    marginal = gross - tot["variable"]
     sga_total = tot["variable"] + tot["fixed"]
     operating = gross - sga_total
     ordinary = operating + tot["non_op_in"] - tot["non_op_out"]
@@ -557,6 +601,7 @@ def profit_and_loss(ym: str, tax: str = "ex", db: Session = Depends(get_db)):
         "sections": sections,
         "totals": tot,
         "gross_profit": gross, "gross_rate": pct(gross),
+        "marginal_profit": marginal, "marginal_rate": pct(marginal),
         "sga": sga_total,
         "operating_profit": operating, "operating_rate": pct(operating),
         "ordinary_profit": ordinary,
