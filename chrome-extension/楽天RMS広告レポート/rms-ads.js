@@ -187,6 +187,51 @@
     }
   }
 
+  // ツールで「RPPに入れる・入札を変える」を押したものを、RMSへ入れる。
+  // 保存の口は1商品ずつ（画面でEnterを押したときと同じ）なので、
+  // 1件ずつ送って、通ったものだけ済みにする。
+  //   PUT /rpp/api/items/update  {"itemMngId":"y135","cpc":"20"}
+  // 広告費が動く操作なので、押された分だけ・押された額だけにする
+  async function runBidQueue() {
+    const q = await ask("/api/rakuten/ads/bid-queue");
+    const items = (q && q.items) || [];
+    if (!items.length) return 0;
+    setStatus(`入札を入れています（${items.length}件）…`);
+    const done = [], failed = [];
+    let lastError = "";
+    for (const it of items) {
+      const mn = String(it.manage_number || "");
+      const cpc = String(it.bid || "");
+      if (!mn || !cpc) { failed.push(mn); lastError = "管理番号か入札額がありません"; continue; }
+      try {
+        const res = await fetch(ORIGIN + "/rpp/api/items/update", {
+          method: "PUT", credentials: "include",
+          headers: headers(), body: JSON.stringify({ itemMngId: mn, cpc }),
+        });
+        const json = await res.json().catch(() => null);
+        if (!res.ok || (json && json.errors && json.errors.length)) {
+          throw new Error((json && json.errors && json.errors[0]
+            && String(json.errors[0].message || "").split(String.fromCharCode(10))[0])
+            || `HTTP ${res.status}`);
+        }
+        done.push(mn);
+      } catch (e) {
+        failed.push(mn);
+        lastError = String(e.message || e);
+      }
+      await sleep(400);   // 続けて叩かない
+    }
+    if (done.length) {
+      await toTool("rows", { payload: { done },
+                             path: "/api/rakuten/ads/bid-done" });
+    }
+    if (failed.length) {
+      await toTool("rows", { payload: { failed, error: lastError },
+                             path: "/api/rakuten/ads/bid-done" });
+    }
+    return done.length;
+  }
+
   async function fetchExcluded() {
     const items = [];
     for (let page = 1; page <= 20; page++) {
@@ -249,6 +294,8 @@
       if (resumed) setStatus(`広告を再開しました（${resumed}件）`);
       const stopped = await runExcludeQueue();
       if (stopped) setStatus(`広告を止めました（${stopped}件）`);
+      const bid = await runBidQueue();
+      if (bid) setStatus(`入札を入れました（${bid}件）`);
 
       // 広告を止めている商品の一覧。これが無いと「もう止めている商品」に
       // 「止めろ」と言い続けることになるので、取り込みの間隔とは別に毎回送る
