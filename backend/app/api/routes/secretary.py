@@ -146,6 +146,9 @@ def today_list(
         "today": today.isoformat(),
         "runs": out,
         "overdue_count": sum(1 for x in out if x["overdue"]),
+        # 期限のあるやることとは別に、OK待ち・開始待ちで止まっているもの。
+        # LINEで流れたきり画面のどこにあるか分からなくなるため、ここにも出す
+        "pending": svc.pending_decisions(db),
     }
 
 

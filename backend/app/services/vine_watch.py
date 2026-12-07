@@ -30,7 +30,10 @@ from datetime import datetime, timedelta, timezone
 logger = logging.getLogger(__name__)
 JST = timezone(timedelta(hours=9))
 
-# やることの期限。出せるようになってから何日のうちに決めるか
+# やることの期限。出せるようになってから何日のうちに決めるか。
+# 「何日前から出すか」にも同じ日数を入れる。入れないと、出せるように
+# なった日ではなく期限の当日（＝3日後）に初めて画面と毎朝のLINEに出てしまい、
+# 一番知らせてほしい「今まさに出せる」日に黙ったままになる
 DUE_DAYS = 3
 
 
@@ -148,6 +151,12 @@ def daily_tick(db) -> dict:
             runs.pop(r.source_key, None)
     db.flush()
 
+    # 出すのが遅れる形で立ててしまった分を直す（lead_days が0だと
+    # 期限の当日まで出てこない）。開いているものだけ、その場で直す
+    for r in runs.values():
+        if r is not None and r.status == "open" and (r.lead_days or 0) < DUE_DAYS:
+            r.lead_days = DUE_DAYS
+
     opened, waiting = 0, []
     for key, members in groups.items():
         run_key = f"vine:{key}"
@@ -187,7 +196,7 @@ def daily_tick(db) -> dict:
             area="resale",
             period=now.strftime("%Y-%m"),
             due_date=(now + timedelta(days=DUE_DAYS)).date(),
-            lead_days=0,
+            lead_days=DUE_DAYS,
             status="open",
             source="vine",
             source_key=run_key,

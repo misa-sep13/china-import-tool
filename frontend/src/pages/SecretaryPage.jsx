@@ -184,10 +184,13 @@ export default function SecretaryPage() {
   const [draft, setDraft] = useState({ title: '', area: 'construction', due_date: todayStr() })
   const [fetching, setFetching] = useState(false)
   const [fetchResult, setFetchResult] = useState(null)
+  // 期限のあるやることとは別に、OK待ち・開始待ちで止まっているもの
+  const [pending, setPending] = useState([])
 
   const loadToday = async () => {
     const r = await api.get('/secretary/today', { params: { days: ahead } })
     setRuns(r.data.runs || [])
+    setPending(r.data.pending || [])
   }
   const loadMonth = async (p) => {
     const r = await api.get('/secretary/runs', { params: { period: p } })
@@ -366,6 +369,30 @@ export default function SecretaryPage() {
                 onChange={e => setDraft({ ...draft, due_date: e.target.value })}
                 style={{ fontSize: 13, padding: '5px 6px', border: `1px solid ${C.line}`, borderRadius: 6 }} />
               <button onClick={addRun} disabled={busy} style={btnMain}>足す</button>
+            </div>
+          )}
+
+          {/* LINEで知らせたきり、どの画面で押すのか分からなくなるもの。
+              件数と行き先をここに集めて、押しに行けるようにする */}
+          {pending.length > 0 && (
+            <div style={{ border: `1px solid ${C.warn}55`, background: '#fffbeb',
+              borderRadius: 8, padding: '10px 12px', marginBottom: 12 }}>
+              <div style={{ fontSize: 13, fontWeight: 700, color: '#92400e', marginBottom: 6 }}>
+                判断を待っています
+              </div>
+              {pending.map(p => (
+                <div key={p.key} style={{ display: 'flex', alignItems: 'baseline',
+                  gap: 8, padding: '3px 0', flexWrap: 'wrap' }}>
+                  <a href={`#${p.path}`} style={{ fontSize: 13, color: '#1d4ed8',
+                    textDecoration: 'none', fontWeight: 600 }}>
+                    {p.label}
+                  </a>
+                  <span style={{ fontSize: 13, fontWeight: 700, color: '#92400e' }}>
+                    {p.count}件
+                  </span>
+                  {p.note && <span style={{ fontSize: 11, color: C.sub }}>{p.note}</span>}
+                </div>
+              ))}
             </div>
           )}
 

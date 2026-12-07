@@ -96,7 +96,10 @@ def build_message(db: Session, today: date = None, ahead_days: int = 0) -> str:
             .all())
     limit = today.toordinal() + max(0, ahead_days)
     rows = [r for r in rows if svc.visible_from(r).toordinal() <= limit]
-    if not rows:
+    # OK待ち・開始待ち。やることが無い日でも、これが残っていれば知らせる
+    # （LINEで一度流れたきり、画面のどこにあるか分からなくなるため）
+    pending = svc.pending_decisions(db)
+    if not rows and not pending:
         return ""
 
     late = [r for r in rows if r.due_date < today]
@@ -128,6 +131,15 @@ def build_message(db: Session, today: date = None, ahead_days: int = 0) -> str:
     if rest:
         out.append(f"■ これから（{len(rest)}件）")
         out += [line(r) for r in rest]
+        out.append("")
+    if pending:
+        out.append("■ 判断を待っています")
+        for p in pending:
+            out.append(f"・{p['label']} {p['count']}件")
+            out.append(f"　{p['url']}")
+        out.append("")
+    out.append("▼ やること")
+    out.append(svc.app_link("/secretary"))
     return "\n".join(out).strip()
 
 

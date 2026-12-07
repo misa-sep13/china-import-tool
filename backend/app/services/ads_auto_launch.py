@@ -21,6 +21,11 @@ logger = logging.getLogger(__name__)
 JST = timezone(timedelta(hours=9))
 
 
+# LINEの文面の最後に付ける、画面への行き先。
+# 通知だけ見ても「どこで直すのか」が分からないため
+_WHERE = ("\n\n▼ 広告\nhttps://misa-sep13.github.io/china-import-tool/#/ads")
+
+
 def _now():
     return datetime.now(JST).replace(tzinfo=None)
 
@@ -321,7 +326,7 @@ def _line(text: str):
     if not secretary_line.is_configured():
         return
     try:
-        secretary_line.push(text)
+        secretary_line.push(text + _WHERE)
     except Exception as e:
         logger.warning(f"[ads-auto] LINEに送れません: {e}")
 

@@ -50,6 +50,11 @@ WINDOW_DAYS = 60
 DETAIL_MAX = 15
 
 
+# LINEの文面の最後に付ける、画面への行き先。
+# 通知だけ見ても「どこで直すのか」が分からないため
+_WHERE = ("\n\n▼ 便ごとの送料\nhttps://misa-sep13.github.io/china-import-tool/#/import-permits")
+
+
 def _parse_jst(text: str):
     """「2026-11-17 11:31:00」を日本時間として読む。"""
     t = (text or "").strip().replace("T", " ").replace("Z", "")
@@ -128,7 +133,7 @@ def _notify(text: str) -> None:
         logger.info(f"[delivery-watch] LINE未設定のため送れません: {text}")
         return
     try:
-        secretary_line.push(text)
+        secretary_line.push(text + _WHERE)
     except Exception as e:
         logger.warning(f"[delivery-watch] LINEに送れませんでした: {e}")
         # 送れなかったことが分からないと、知らせが来ないまま気づけない。画面に残す

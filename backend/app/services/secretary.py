@@ -183,3 +183,44 @@ def seed_if_empty(db: Session) -> int:
         db.add(SecretaryTask(**row))
     db.commit()
     return len(SEED)
+# ------------------------------------------------- 判断を待っているもの
+# 「やること」は期限のある決まりごと。それとは別に、ツールが出した案に
+# OKか見送りかを押すまで止まっているものがある。LINEで知らせたきり
+# 画面のどこにあるか分からなくなるので、件数と行き先をここにまとめる。
+APP_URL = "https://misa-sep13.github.io/china-import-tool"
+
+
+def app_link(path: str) -> str:
+    """画面へのリンク。LINEの文面にそのまま貼れる形で返す。"""
+    return f"{APP_URL}/#{path if path.startswith('/') else '/' + path}"
+
+
+def pending_decisions(db: Session) -> list:
+    """OK待ち・開始待ちの塊。[{key,label,count,path,url}] を数の多い順で。"""
+    out = []
+
+    def put(key, label, count, path, note=""):
+        if count:
+            out.append({"key": key, "label": label, "count": int(count),
+                        "path": path, "url": app_link(path), "note": note})
+
+    try:
+        from app.models.rakuten_item_analysis import RakutenAction
+        n = (db.query(RakutenAction)
+             .filter(RakutenAction.status == "proposed").count())
+        put("rakuten_actions", "楽天の見回りの提案", n, "/rakuten/growth",
+            "OKか見送りを押すと、7日後・14日後に効き目を数えます")
+    except Exception:
+        pass
+
+    try:
+        from app.models.ads_auto import AdsLaunch
+        n = (db.query(AdsLaunch)
+             .filter(AdsLaunch.status == "ready",
+                     AdsLaunch.notified_at.isnot(None)).count())
+        put("ads_launch", "Amazon広告の開始待ち（Vineのあと）", n, "/ads")
+    except Exception:
+        pass
+
+    out.sort(key=lambda x: -x["count"])
+    return out
