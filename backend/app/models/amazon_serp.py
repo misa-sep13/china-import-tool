@@ -20,5 +20,6 @@ class AmazonSerp(Base):
     items = Column(Text)
     total = Column(String)          # 「○件以上の結果」の文字
     error = Column(Text)
+    debug = Column(Text)            # 広告・primeの見分けを確かめる手がかり（最初の数件）
     requested_at = Column(DateTime(timezone=True), server_default=func.now())
     fetched_at = Column(DateTime(timezone=True))

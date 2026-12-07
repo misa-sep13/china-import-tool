@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "輸入管理ツール連携（楽天RMS・Amazon）",
-  "version": "1.7",
+  "version": "1.8",
   "description": "楽天RMSの広告実績・R-Karteの商品別日次・検索順位の取り込み、RPPの止め/再開・商品名の付け外し、AmazonのVineレビュー数・検索1ページ目（リサーチの精査用）を、画面を触らずに輸入管理ツールとやり取りする",
   "permissions": [
     "storage",

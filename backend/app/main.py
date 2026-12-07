@@ -154,6 +154,7 @@ def _migrate():
         ("products",      "order_lot",           "ALTER TABLE products ADD COLUMN order_lot INTEGER"),
         ("products",      "order_lot_each",      "ALTER TABLE products ADD COLUMN order_lot_each BOOLEAN DEFAULT FALSE"),
         ("products",      "season_keyword",      "ALTER TABLE products ADD COLUMN season_keyword VARCHAR"),
+        ("amazon_serps",  "debug",               "ALTER TABLE amazon_serps ADD COLUMN debug TEXT"),
         ("order_settings","exchange_rate",        "ALTER TABLE order_settings ADD COLUMN exchange_rate FLOAT DEFAULT 21.0"),
         ("order_settings","price_adjust_enabled", "ALTER TABLE order_settings ADD COLUMN price_adjust_enabled BOOLEAN DEFAULT FALSE"),
         ("order_settings","price_drop_threshold", "ALTER TABLE order_settings ADD COLUMN price_drop_threshold FLOAT DEFAULT 0.20"),

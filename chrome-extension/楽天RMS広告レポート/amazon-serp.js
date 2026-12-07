@@ -55,26 +55,58 @@
     return { items, total };
   }
 
+  // 印つきの検索ページ（/s?k=…&crk_serp=1）を表示し終えてから、その画面をそのまま読む。
+  // 元データだけを取ると、あとから出てくる広告やprimeの印が入らないため
+  function kwOf(url) {
+    try { return new URL(url).searchParams.get("k") || ""; } catch (e) { return ""; }
+  }
+  function nextUrl(kw) {
+    return `/s?k=${encodeURIComponent(kw)}&crk_serp=1`;
+  }
+
+  // 広告・primeの見分けを確かめるための手がかり（最初の数件だけ）
+  function hints(c) {
+    const cls = new Set();
+    c.querySelectorAll("[class]").forEach((e) => {
+      String(e.className || "").split(/\s+/).forEach((x) => {
+        if (/prime|sponsor|adholder|puis-label|ad-/i.test(x)) cls.add(x);
+      });
+    });
+    const labels = [...c.querySelectorAll("[aria-label]")].map((e) => e.getAttribute("aria-label"))
+      .filter((x) => /prime|プライム|スポンサー|広告/i.test(x)).slice(0, 5);
+    return { card: String(c.className || "").slice(0, 200), cls: [...cls].slice(0, 15), labels };
+  }
+
   async function run() {
     const cfg = await cfgGet();
     if (!cfg.token) return;
-    const q = await ask(cfg, "/api/amazon-serp/queue");
-    for (const kw of (q && q.keywords) || []) {
+    const here = kwOf(location.href);
+    if (here && location.pathname === "/s") {
+      await sleep(3500);   // あとから出てくる部分を待つ
+      window.scrollTo(0, document.body.scrollHeight);
+      await sleep(1500);
       try {
-        const res = await fetch(`/s?k=${encodeURIComponent(kw)}`,
-          { credentials: "same-origin", cache: "no-cache" });
-        if (!res.ok) throw new Error(`HTTP ${res.status}`);
-        const html = await res.text();
-        if (/captcha|validateCaptcha/i.test(html) && !/s-search-result/.test(html)) {
+        const html = document.documentElement.outerHTML;
+        if (/validateCaptcha/i.test(html) && !document.querySelector('[data-component-type="s-search-result"]')) {
           throw new Error("Amazonに確認画面（ロボット確認）を出されました。しばらく待ってからやり直します");
         }
         const { items, total } = parse(html);
         if (!items.length) throw new Error("検索結果が読めませんでした（画面の形が変わったかもしれません）");
-        await post(cfg, "/api/amazon-serp/result", { keyword: kw, items, total });
+        const cards = [...document.querySelectorAll('div[data-component-type="s-search-result"][data-asin]')]
+          .filter((c) => c.getAttribute("data-asin"));
+        const debug = cards.slice(0, 6).map(hints);
+        await post(cfg, "/api/amazon-serp/result", { keyword: here, items, total, debug });
       } catch (e) {
-        await post(cfg, "/api/amazon-serp/result", { keyword: kw, items: [], error: String(e).slice(0, 300) });
+        await post(cfg, "/api/amazon-serp/result", { keyword: here, items: [], error: String(e).slice(0, 300) });
       }
+    }
+    // 次のキーワードへ。無ければおしまい
+    const q = await ask(cfg, "/api/amazon-serp/queue");
+    const next = ((q && q.keywords) || []).find((k) => k !== here);
+    if (next) {
       await sleep(4000 + Math.random() * 3000);   // 続けて読みすぎない
+      location.href = nextUrl(next);
+      return;
     }
     chrome.runtime.sendMessage({ type: "serp-finished" }).catch(() => {});
   }

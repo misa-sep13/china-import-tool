@@ -26,6 +26,7 @@ def _out(r: AmazonSerp) -> dict:
         "id": r.id, "keyword": r.keyword, "status": r.status,
         "items": json.loads(r.items) if r.items else None,
         "total": r.total, "error": r.error,
+        "debug": json.loads(r.debug) if r.debug else None,
         "requested_at": r.requested_at.isoformat() if r.requested_at else None,
         "fetched_at": r.fetched_at.isoformat() if r.fetched_at else None,
     }
@@ -71,6 +72,7 @@ class ResultIn(BaseModel):
     items: list = []
     total: Optional[str] = None
     error: Optional[str] = None
+    debug: Optional[list] = None
 
 
 @router.post("/result")
@@ -86,6 +88,7 @@ def result(req: ResultIn, db: Session = Depends(get_db)):
     r.items = json.dumps(req.items, ensure_ascii=False)
     r.total = req.total
     r.error = req.error
+    r.debug = json.dumps(req.debug, ensure_ascii=False) if req.debug else None
     r.fetched_at = datetime.now(timezone.utc)
     db.commit()
     return {"ok": True, "count": len(req.items)}
