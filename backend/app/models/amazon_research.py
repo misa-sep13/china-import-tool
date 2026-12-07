@@ -190,4 +190,6 @@ class AmazonResearchReview(Base):
     checks = Column(Text)           # JSON [{label, value, ok}]  ok: true/false/null
     keywords = Column(Text)         # JSON [{kw, volume, cvr, ppc, rank, competitors}]
     notes = Column(Text)            # JSON [文字列] 気づき（勝てる要素・注意点）
+    photos = Column(Text)           # JSON {keyword, items:[{asin,image,title,price,reviews,rating,pos,sponsored,fast,kind,note}]}
+                                    #   kind: rival（ライバル品）/ same（同じ形として数えた）/ caution（数えないが注意）
     reviewed_at = Column(DateTime(timezone=True), server_default=func.now(), onupdate=func.now())

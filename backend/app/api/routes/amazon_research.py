@@ -1475,6 +1475,7 @@ class ReviewIn(BaseModel):
     checks: list = []
     keywords: list = []
     notes: list = []
+    photos: Optional[dict] = None     # 省略したら前の写真をそのまま残す
 
 
 def _review_out(r):
@@ -1486,6 +1487,7 @@ def _review_out(r):
     return {"research_key": r.research_key, "asin": r.asin, "verdict": r.verdict,
             "summary": r.summary, "checks": j(r.checks), "keywords": j(r.keywords),
             "notes": j(r.notes),
+            "photos": (json.loads(r.photos) if getattr(r, "photos", None) else None),
             "reviewed_at": r.reviewed_at.isoformat() if r.reviewed_at else None}
 
 
@@ -1511,6 +1513,8 @@ def put_review(research_key: str, body: ReviewIn, db: Session = Depends(get_db))
     r.checks = json.dumps(body.checks, ensure_ascii=False)
     r.keywords = json.dumps(body.keywords, ensure_ascii=False)
     r.notes = json.dumps(body.notes, ensure_ascii=False)
+    if body.photos is not None:
+        r.photos = json.dumps(body.photos, ensure_ascii=False)
     r.reviewed_at = datetime.now(timezone.utc)
     db.commit()
     return _review_out(r)
