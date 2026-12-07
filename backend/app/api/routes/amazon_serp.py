@@ -139,3 +139,86 @@ def get_serp(keyword: str, db: Session = Depends(get_db)):
     if not r:
         raise HTTPException(404, "まだ頼んでいません")
     return _out(r)
+
+
+# ── 写真の一覧（精査で「似た形か」を写真で見るため） ──────────────
+_IMG_HOSTS = ("https://m.media-amazon.com/", "https://images-fe.ssl-images-amazon.com/",
+              "https://images-na.ssl-images-amazon.com/")
+
+
+def _thumb_url(u: str) -> str:
+    """商品写真のURLを小さい版にする（._AC_..._. の部分を差し替える）。"""
+    import re
+    u = (u or "").split("?")[0]
+    return re.sub(r"\._[^/]*_\.(jpg|jpeg|png|webp)$", r"._AC_UL200_.\1", u)
+
+
+@router.get("/sheet")
+async def sheet(keyword: str, mark: str = "", organic: int = 0, cols: int = 6,
+                db: Session = Depends(get_db)):
+    """1ページ目の写真を1枚の画像（PNG）に並べて返す。
+
+    各写真の下に「順位 AD(広告) 値段 r(レビュー数) 届き方」を書く。
+      届き方：P＝早く届く（primeと同じ扱い）／x＝海外発送など遅い／?＝案内なし
+    mark にASINを入れるとその枠を赤で囲む（ライバル品）。organic=1 で広告を外す。
+    """
+    import asyncio
+    import io
+    import httpx
+    from fastapi.responses import Response
+    from PIL import Image, ImageDraw, ImageFont
+
+    r = (db.query(AmazonSerp).filter(AmazonSerp.keyword == keyword.strip())
+         .order_by(AmazonSerp.id.desc()).first())
+    if not r or not r.items:
+        raise HTTPException(404, "まだ読めていません")
+    items = _out(r)["items"]
+    if organic:
+        items = [it for it in items if not it.get("sponsored")]
+    items = items[:80]
+    marks = {m.strip() for m in mark.split(",") if m.strip()}
+
+    async def fetch(client, url):
+        url = _thumb_url(url)
+        if not url.startswith(_IMG_HOSTS):
+            return None
+        try:
+            resp = await client.get(url, timeout=15)
+            if resp.status_code != 200:
+                return None
+            im = Image.open(io.BytesIO(resp.content)).convert("RGB")
+            im.thumbnail((200, 200))
+            return im
+        except Exception:
+            return None
+
+    async with httpx.AsyncClient(headers={"User-Agent": "Mozilla/5.0"}) as client:
+        imgs = await asyncio.gather(*[fetch(client, it.get("image") or "") for it in items])
+
+    cols = max(1, min(cols, 10))
+    tw, th, lab = 200, 200, 22
+    rows = (len(items) + cols - 1) // cols or 1
+    out = Image.new("RGB", (cols * tw, rows * (th + lab)), "white")
+    d = ImageDraw.Draw(out)
+    try:
+        font = ImageFont.load_default(size=15)
+    except TypeError:
+        font = ImageFont.load_default()
+    for i, (it, im) in enumerate(zip(items, imgs)):
+        x, y = (i % cols) * tw, (i // cols) * (th + lab)
+        if im:
+            out.paste(im, (x + (tw - im.width) // 2, y + (th - im.height) // 2))
+        else:
+            d.text((x + 70, y + 90), "no image", fill="gray", font=font)
+        price = "".join(ch for ch in (it.get("price") or "") if ch.isdigit())
+        fast = {True: "P", False: "x"}.get(it.get("fast"), "?")
+        label = f"#{it.get('pos')}{' AD' if it.get('sponsored') else ''} {price} r{it.get('reviews') or 0} {fast}"
+        d.rectangle([x, y + th, x + tw - 1, y + th + lab - 1],
+                    fill="#ffe0b2" if it.get("sponsored") else "#eeeeee")
+        d.text((x + 4, y + th + 3), label, fill="black", font=font)
+        d.rectangle([x, y, x + tw - 1, y + th + lab - 1],
+                    outline="red" if it.get("asin") in marks else "#cccccc",
+                    width=5 if it.get("asin") in marks else 1)
+    buf = io.BytesIO()
+    out.save(buf, "PNG", optimize=True)
+    return Response(buf.getvalue(), media_type="image/png")

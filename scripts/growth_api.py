@@ -3,6 +3,7 @@
   python scripts/growth_api.py get  rakuten/growth/brief
   python scripts/growth_api.py post rakuten/growth/proposals  file.json   # 本文はJSONファイルで渡す
   python scripts/growth_api.py post rakuten/growth/line       -          # 本文を標準入力から
+  python scripts/growth_api.py get  "amazon-serp/sheet?keyword=..." --out a.png  # 画像などはファイルに保存
 
 トークンは環境変数 AUTH_SERVICE_TOKEN か backend/.env から読む。画面には出さない。
 """
@@ -31,6 +32,11 @@ def main():
     sys.stdout.reconfigure(encoding="utf-8")
     if len(sys.argv) < 3:
         sys.exit(__doc__)
+    out = None
+    if "--out" in sys.argv:
+        i = sys.argv.index("--out")
+        out = sys.argv[i + 1]
+        del sys.argv[i:i + 2]
     method, path = sys.argv[1].upper(), sys.argv[2]
     body = None
     if method in ("POST", "PATCH", "PUT"):
@@ -42,7 +48,13 @@ def main():
         headers={"Authorization": "Bearer " + _token(), "Content-Type": "application/json"})
     try:
         with urllib.request.urlopen(req, timeout=180) as r:
-            print(r.read().decode("utf-8"))
+            data = r.read()
+            if out:
+                with open(out, "wb") as f:
+                    f.write(data)
+                print(f"保存しました: {out}（{len(data)} バイト）")
+            else:
+                print(data.decode("utf-8"))
     except urllib.error.HTTPError as e:
         print(f"HTTP {e.code}: {e.read().decode('utf-8', 'replace')[:500]}")
         sys.exit(1)
