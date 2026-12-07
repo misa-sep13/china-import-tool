@@ -78,6 +78,21 @@ def ensure_runs(db: Session, today: date = None) -> int:
         .all()
     }
 
+    # 決まりの区分を変えたら、まだ終わっていない実体にも反映する。
+    # 実体は作ったときの区分を持っているので、直さないと絞り込みが
+    # 前の区分のままになる
+    area_of = {t.id: t.area for t in tasks}
+    moved = 0
+    for r in (db.query(SecretaryRun)
+              .filter(SecretaryRun.status == "open",
+                      SecretaryRun.task_id.isnot(None)).all()):
+        want = area_of.get(r.task_id)
+        if want and r.area != want:
+            r.area = want
+            moved += 1
+    if moved:
+        db.commit()
+
     for task in tasks:
         for year, month in months:
             period = period_str(year, month)
