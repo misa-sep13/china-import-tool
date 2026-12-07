@@ -22,6 +22,9 @@ export default function RakutenActionsTab({ reloadKey }) {
   const [rows, setRows] = useState([])
   const [f, setF] = useState({ manage_number: '', kind: 'coupon', detail: '', start_date: today(), end_date: '', note: '' })
   const [msg, setMsg] = useState('')
+  // RPPの提案は、入札額を入れて予約まで画面の中で済ませる
+  const [bids, setBids] = useState({})
+  const [bidMsg, setBidMsg] = useState({})
 
   const load = async () => {
     try { const r = await api.get('/rakuten/growth/actions'); setRows(r.data) }
@@ -40,6 +43,28 @@ export default function RakutenActionsTab({ reloadKey }) {
     await api.patch(`/rakuten/growth/actions/${a.id}`, { ...a, status: 'stopped', end_date: a.end_date || today() })
     load()
   }
+  // 提案の文から入札額を拾う（「入札20円で始める」など）。無ければ下限の20円
+  const bidOf = a => {
+    if (bids[a.id] != null) return bids[a.id]
+    const m = /入札\s*([0-9]+)\s*円/.exec(a.detail || '')
+    return m ? Number(m[1]) : 20
+  }
+
+  // RPPには楽天のAPIが無いので、ここでは予約を置くだけ。
+  // 次にRMSの広告画面が開いたときに拡張機能が実行する
+  const putBid = async (a) => {
+    const bid = Number(bidOf(a))
+    try {
+      await api.post(`/rakuten/ads/bid-request/${encodeURIComponent(a.manage_number)}`,
+        { bid, reason: (a.detail || '').slice(0, 200) })
+      await api.post(`/rakuten/growth/actions/${a.id}/decide`, { decision: 'ok' })
+      setBidMsg(m => ({ ...m, [a.id]: `入札${bid}円で予約しました` }))
+      load()
+    } catch (e) {
+      setBidMsg(m => ({ ...m, [a.id]: e.response?.data?.detail || e.message }))
+    }
+  }
+
   const decide = async (a, decision) => {
     try { await api.post(`/rakuten/growth/actions/${a.id}/decide`, { decision }); load() }
     catch (e) { setMsg(e.response?.data?.detail || e.message) }
@@ -70,6 +95,27 @@ export default function RakutenActionsTab({ reloadKey }) {
               </div>
               {a.status === 'proposed' ? (
                 <div style={{ whiteSpace: 'nowrap' }}>
+                  {a.kind === 'rpp' && a.manage_number && (
+                    <div style={{ marginBottom: 6, display: 'flex', gap: 4,
+                      alignItems: 'center', justifyContent: 'flex-end' }}>
+                      <span style={{ fontSize: 12, color: '#64748b' }}>入札</span>
+                      <input type="number" min={20} max={1000} step={10}
+                        value={bidOf(a)}
+                        onChange={e => setBids(b => ({ ...b, [a.id]: e.target.value }))}
+                        style={{ width: 58, fontSize: 13, padding: '4px 6px',
+                          border: '1px solid #cbd5e1', borderRadius: 6, textAlign: 'right' }} />
+                      <span style={{ fontSize: 12, color: '#64748b' }}>円</span>
+                      <button onClick={() => putBid(a)} style={btnOk}
+                        title="RMSの広告画面が次に開いたときに、拡張機能が入れます">
+                        RPPに入れる
+                      </button>
+                    </div>
+                  )}
+                  {bidMsg[a.id] && (
+                    <div style={{ fontSize: 11, color: '#15803d', marginBottom: 4 }}>
+                      {bidMsg[a.id]}
+                    </div>
+                  )}
                   <button onClick={() => decide(a, 'ok')} style={btnOk}>OK</button>
                   <button onClick={() => decide(a, 'no')}
                     style={{ ...btnGhost, marginLeft: 6 }}>見送り</button>

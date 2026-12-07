@@ -133,3 +133,22 @@ class RakutenAdExcludeRequest(Base):
     reason = Column(String, default="")
     error = Column(String, default="")
     created_at = Column(DateTime(timezone=True), server_default=func.now())
+class RakutenAdBidRequest(Base):
+    """「RPPに入れる・入札を変える」の予約。
+
+    RPPには楽天のAPIが無く、画面の中の口しか無い。触れるのは拡張機能
+    だけなので、止めるときと同じやり方で、ツールでは予約を置いておき、
+    次にRMSの広告画面が開いたときに拡張機能が実行する。
+
+    登録していない商品に入札を付ける＝RPPに追加する、なので
+    「追加」と「入札変更」を分けずに1つの予約にしてある。
+    """
+    __tablename__ = "rakuten_ad_bid_requests"
+
+    id = Column(Integer, primary_key=True)
+    manage_number = Column(String, nullable=False, unique=True, index=True)
+    bid = Column(Integer, nullable=False)       # 入札額（円）。楽天の下限は20円
+    item_name = Column(String, default="")
+    reason = Column(String, default="")
+    error = Column(String, default="")
+    created_at = Column(DateTime(timezone=True), server_default=func.now())

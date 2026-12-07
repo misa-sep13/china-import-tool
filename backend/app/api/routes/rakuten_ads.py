@@ -22,7 +22,8 @@ from fastapi import APIRouter, Depends, File, HTTPException, UploadFile
 from sqlalchemy.orm import Session
 
 from app.core.database import get_db
-from app.models.rakuten_ad import (RakutenAdDaily, RakutenAdExcludeRequest,
+from app.models.rakuten_ad import (RakutenAdBidRequest, RakutenAdDaily,
+                                   RakutenAdExcludeRequest,
                                    RakutenAdItemDaily, RakutenAdProduct)
 from app.services.rakuten_sales_import import read_upload_table, to_float
 
@@ -918,5 +919,90 @@ def exclude_done(payload: dict, db: Session = Depends(get_db)):
                .filter(RakutenAdExcludeRequest.manage_number == mn).first())
         if row:
             row.error = error or "止められませんでした"
+    db.commit()
+    return {"done": len(done), "failed": len(failed)}
+# ============================================================
+# RPPに入れる・入札を変える（拡張機能が実行）
+# ============================================================
+# RPPには楽天のAPIが無い。止めるとき（exclude）と同じく、ここでは
+# 予約を置くだけにして、次にRMSの広告画面が開いたときに拡張機能が実行する。
+# 登録していない商品に入札を付ける＝RPPに追加する、なので口は1つ。
+
+MIN_BID = 20      # 楽天のRPPの下限
+MAX_BID = 1000    # 打ち間違いで桁を増やすと一晩で溶けるので上限を置く
+
+
+@router.post("/bid-request/{manage_number}")
+def ask_bid(manage_number: str, payload: dict = None,
+            db: Session = Depends(get_db)):
+    """「RPPに入れる・入札を変える」を予約する。"""
+    mn = (manage_number or "").strip()
+    if not mn:
+        raise HTTPException(400, "商品管理番号がありません")
+    try:
+        bid = int((payload or {}).get("bid"))
+    except (TypeError, ValueError):
+        raise HTTPException(400, "入札額を数字で入れてください")
+    if bid < MIN_BID:
+        raise HTTPException(400, f"入札額は{MIN_BID}円以上です（楽天の下限）")
+    if bid > MAX_BID:
+        raise HTTPException(400, f"入札額が{MAX_BID}円を超えています。"
+                                 "桁を間違えていないか確かめてください")
+    row = (db.query(RakutenAdBidRequest)
+           .filter(RakutenAdBidRequest.manage_number == mn).first())
+    if not row:
+        row = RakutenAdBidRequest(manage_number=mn, bid=bid)
+        db.add(row)
+    row.bid = bid
+    row.item_name = str((payload or {}).get("item_name") or "")[:500]
+    row.reason = str((payload or {}).get("reason") or "")[:200]
+    row.error = ""
+    db.commit()
+    return {"ok": True, "manage_number": mn, "bid": bid}
+
+
+@router.delete("/bid-request/{manage_number}")
+def cancel_bid(manage_number: str, db: Session = Depends(get_db)):
+    row = (db.query(RakutenAdBidRequest)
+           .filter(RakutenAdBidRequest.manage_number == manage_number).first())
+    if row:
+        db.delete(row)
+        db.commit()
+    return {"ok": True}
+
+
+@router.get("/bid-queue")
+def bid_queue(db: Session = Depends(get_db)):
+    """拡張機能が見る、入札待ちの一覧。"""
+    rows = db.query(RakutenAdBidRequest).all()
+    return {"items": [{"manage_number": r.manage_number, "bid": r.bid,
+                       "item_name": r.item_name or ""} for r in rows]}
+
+
+@router.get("/bid-requests")
+def list_bid_requests(db: Session = Depends(get_db)):
+    """画面に出す、入札待ちの一覧（失敗の理由も）。"""
+    rows = db.query(RakutenAdBidRequest).order_by(RakutenAdBidRequest.id).all()
+    return {"items": [{"manage_number": r.manage_number, "bid": r.bid,
+                       "item_name": r.item_name or "", "reason": r.reason or "",
+                       "error": r.error or ""} for r in rows]}
+
+
+@router.post("/bid-done")
+def bid_done(payload: dict, db: Session = Depends(get_db)):
+    """拡張機能からの報告。入れられたものは予約を消す。"""
+    done = [str(x) for x in (payload.get("done") or [])]
+    failed = [str(x) for x in (payload.get("failed") or [])]
+    error = str(payload.get("error") or "")[:200]
+    for mn in done:
+        row = (db.query(RakutenAdBidRequest)
+               .filter(RakutenAdBidRequest.manage_number == mn).first())
+        if row:
+            db.delete(row)
+    for mn in failed:
+        row = (db.query(RakutenAdBidRequest)
+               .filter(RakutenAdBidRequest.manage_number == mn).first())
+        if row:
+            row.error = error or "入札を入れられませんでした"
     db.commit()
     return {"done": len(done), "failed": len(failed)}
