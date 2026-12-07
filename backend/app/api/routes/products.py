@@ -452,6 +452,7 @@ def refresh_fees(db: Session = Depends(get_db)):
     fee_updated = 0
     price_missing = 0
     fee_missing = 0
+    rate_updated = 0
     price_sources = {}
     fee_sources = {}
     for p in products:
@@ -468,6 +469,14 @@ def refresh_fees(db: Session = Depends(get_db)):
             fee_updated += 1
         else:
             fee_missing += 1
+        # 手数料の内訳が取れたら、商品ごとの本当の販売手数料率とFBA配送代行の
+        # 実額を入れる。これまでは率が取れず 10% の仮置きだったので、
+        # 値下げ提案の最低売価が安く出ていた
+        if info.get("fee_rate"):
+            p.amazon_fee_rate = info["fee_rate"]
+            rate_updated += 1
+        if info.get("fba_ship_fee") is not None:
+            p.fba_ship_fee = info["fba_ship_fee"]
         source = info.get("price_source") or "missing"
         price_sources[source] = price_sources.get(source, 0) + 1
         fee_source = info.get("fee_source") or "missing"
@@ -482,8 +491,41 @@ def refresh_fees(db: Session = Depends(get_db)):
         "fee_updated": fee_updated,
         "price_missing": price_missing,
         "fee_missing": fee_missing,
+        "rate_updated": rate_updated,
         "price_sources": price_sources,
         "fee_sources": fee_sources,
+    }
+
+
+@router.get("/fee-detail")
+def fee_detail(sku: str = "", asin: str = "", db: Session = Depends(get_db)):
+    """手数料の見積もりの中身を、そのまま見る道具。
+
+    合計しか読んでいなかったのを内訳（販売手数料・FBA配送代行）も
+    読むようにしたので、カテゴリによって内訳が入っているかを
+    1商品ずつ確かめられるようにしておく。
+    """
+    from app.services.amazon_api import _fetch_fee_parts
+    p = None
+    if sku:
+        p = db.query(Product).filter(Product.sku == sku).first()
+        if not p:
+            raise HTTPException(404, f"{sku} が見つかりません")
+    ident = (asin or (p.asin if p else "") or "").strip()
+    if not ident:
+        raise HTTPException(400, "SKUかASINを指定してください")
+    price = float((p.selling_price if p else 0) or 0)
+    if price <= 0:
+        raise HTTPException(400, "出品価格が分からないと手数料は出せません")
+    parts = _fetch_fee_parts("A1VC38T7YXB528", ident, price, "asin")
+    rate = (round(parts["referral"] / price, 4)
+            if parts.get("referral") is not None and price > 0 else None)
+    return {
+        "sku": sku, "asin": ident, "selling_price": price,
+        "parts": parts, "fee_rate": rate,
+        "now_rate": (p.amazon_fee_rate if p else None),
+        "note": ("内訳が取れました" if parts.get("referral") is not None
+                 else "内訳が入っていません（合計だけ。率はこれまでどおりの仮置き）"),
     }
 
 

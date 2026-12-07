@@ -112,6 +112,7 @@ def _migrate():
         ("products",      "selling_price",       "ALTER TABLE products ADD COLUMN selling_price FLOAT"),
         ("products",      "fba_fee",             "ALTER TABLE products ADD COLUMN fba_fee FLOAT"),
         ("products",      "amazon_fee_rate",     "ALTER TABLE products ADD COLUMN amazon_fee_rate FLOAT DEFAULT 0.1"),
+        ("products",      "fba_ship_fee",        "ALTER TABLE products ADD COLUMN fba_ship_fee FLOAT"),
         ("products",      "fees_updated_at",     "ALTER TABLE products ADD COLUMN fees_updated_at TIMESTAMP"),
         ("products",      "price_auto_adjust",   "ALTER TABLE products ADD COLUMN price_auto_adjust BOOLEAN DEFAULT TRUE"),
         ("products",      "price_max",           "ALTER TABLE products ADD COLUMN price_max FLOAT"),

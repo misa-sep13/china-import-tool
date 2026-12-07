@@ -50,7 +50,11 @@ class Product(Base):
     is_material = Column(Boolean, default=False)
     # 利益計算用
     selling_price = Column(Float, nullable=True)       # 販売価格（円）
-    fba_fee = Column(Float, nullable=True)             # FBA手数料（円）
+    fba_fee = Column(Float, nullable=True)             # FBA手数料（円・販売手数料込みの合計）
+    # SP-APIの手数料の内訳から取れた FBA配送代行だけの額（円）。
+    # 合計から「出品価格×手数料率」を引いて逆算していたが、率が10%の
+    # 仮置きだったため内訳がずれていた。取れるものは実額を持つ
+    fba_ship_fee = Column(Float, nullable=True)
     amazon_fee_rate = Column(Float, default=0.1)       # Amazon手数料率（例: 0.10 = 10%）
     fees_updated_at = Column(DateTime(timezone=True), nullable=True)  # 最終取得日時
     price_auto_adjust = Column(Boolean, default=True)   # 価格自動調整対象

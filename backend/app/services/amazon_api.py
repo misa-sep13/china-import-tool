@@ -624,20 +624,55 @@ def _fetch_price_from_pricing_api(mp: str, item_type: str, value: str) -> Option
     return None
 
 
+# 手数料の内訳で、FBA配送代行として数える名前。カテゴリや時期で
+# 名前が変わることがあるので、拾えるものを並べておく
+_FBA_FEE_TYPES = ("FBAFees", "FBAPerUnitFulfillmentFee", "FulfillmentFee",
+                  "FBAWeightBasedFee", "FBAPerOrderFulfillmentFee")
+
+
+def _extract_fee_parts(fee_data: dict) -> dict:
+    """手数料の見積もりを、合計と内訳（販売手数料・FBA配送代行）に分けて返す。
+
+    これまでは合計（TotalFeesEstimate）だけ読んでいたので、販売手数料率が
+    分からず 10% の仮置きを使っていた。同じ応答の FeeDetailList に
+    ReferralFee（販売手数料）が単独で入っているので、そこから出す。
+    内訳が無いカテゴリもあるので、取れなければ None（これまでどおり）。
+
+    FinalFee は割引のあとの金額。新商品特典などで引かれていれば、
+    実際に払う額はこちら。
+    """
+    est = (fee_data.get("payload", {})
+           .get("FeesEstimateResult", {})
+           .get("FeesEstimate", {}) or {})
+    out = {"total": _positive_float(est.get("TotalFeesEstimate", {}).get("Amount")),
+           "referral": None, "fba": None}
+    for d in est.get("FeeDetailList") or []:
+        kind = str(d.get("FeeType") or "")
+        amt = _positive_float((d.get("FinalFee") or d.get("FeeAmount") or {}).get("Amount"))
+        if amt is None:
+            continue
+        if kind == "ReferralFee":
+            out["referral"] = (out["referral"] or 0) + amt
+        elif kind in _FBA_FEE_TYPES:
+            out["fba"] = (out["fba"] or 0) + amt
+    return out
+
+
 def _extract_total_fee(fee_data: dict) -> Optional[float]:
-    total_fee = (
-        fee_data.get("payload", {})
-        .get("FeesEstimateResult", {})
-        .get("FeesEstimate", {})
-        .get("TotalFeesEstimate", {})
-        .get("Amount")
-    )
-    return _positive_float(total_fee)
+    return _extract_fee_parts(fee_data)["total"]
 
 
-def _fetch_fba_fee(mp: str, identifier: str, selling_price: float, identifier_type: str) -> Optional[float]:
+def _fetch_fba_fee(mp: str, identifier: str, selling_price: float,
+                   identifier_type: str) -> Optional[float]:
+    """手数料の合計だけ（これまでの呼び出し向け）。"""
+    return _fetch_fee_parts(mp, identifier, selling_price, identifier_type)["total"]
+
+
+def _fetch_fee_parts(mp: str, identifier: str, selling_price: float,
+                     identifier_type: str) -> dict:
+    """手数料の見積もりを、合計と内訳で取る。"""
     if not identifier:
-        return None
+        return {"total": None, "referral": None, "fba": None}
     if identifier_type == "asin":
         path = f"/products/fees/v0/items/{urllib.parse.quote(identifier, safe='')}/feesEstimate"
     else:
@@ -665,14 +700,20 @@ def _fetch_fba_fee(mp: str, identifier: str, selling_price: float, identifier_ty
         }
     )
     with urllib.request.urlopen(req, timeout=15) as res:
-        return _extract_total_fee(json.loads(res.read()))
+        return _extract_fee_parts(json.loads(res.read()))
 
 
 def _fetch_price_and_fee_one(sku: str, asin: str = "", fallback_price: Optional[float] = None) -> tuple:
-    """1SKUの出品価格とFBA手数料を取得。戻り値: (sku, selling_price, fba_fee, price_source, fee_source)"""
+    """1SKUの出品価格とFBA手数料を取得。
+
+    戻り値: (sku, selling_price, fba_fee, price_source, fee_source, parts)
+    parts は手数料の内訳 {"total", "referral", "fba"}。
+    referral（販売手数料）が取れれば、商品ごとの本当の手数料率が出せる。
+    """
     mp = "A1VC38T7YXB528"
     selling_price = None
     fba_fee = None
+    parts = {"total": None, "referral": None, "fba": None}
     price_source = None
     fee_source = None
 
@@ -700,7 +741,8 @@ def _fetch_price_and_fee_one(sku: str, asin: str = "", fallback_price: Optional[
     # FBA手数料取得（出品価格が取れた場合のみ）
     if selling_price is not None:
         try:
-            fba_fee = _fetch_fba_fee(mp, sku, selling_price, "sku")
+            parts = _fetch_fee_parts(mp, sku, selling_price, "sku")
+            fba_fee = parts["total"]
             if fba_fee is not None:
                 fee_source = "sku"
         except Exception:
@@ -708,13 +750,14 @@ def _fetch_price_and_fee_one(sku: str, asin: str = "", fallback_price: Optional[
 
     if selling_price is not None and fba_fee is None and asin:
         try:
-            fba_fee = _fetch_fba_fee(mp, asin, selling_price, "asin")
+            parts = _fetch_fee_parts(mp, asin, selling_price, "asin")
+            fba_fee = parts["total"]
             if fba_fee is not None:
                 fee_source = "asin"
         except Exception:
             pass
 
-    return sku, selling_price, fba_fee, price_source, fee_source
+    return sku, selling_price, fba_fee, price_source, fee_source, parts
 
 
 # ---------- FBA納品（Fulfillment Inbound API） ----------
@@ -1225,12 +1268,20 @@ def fetch_prices_and_fees(
             for sku in sku_list
         }
         for f in as_completed(futures):
-            sku, selling_price, fba_fee, price_source, fee_source = f.result()
+            sku, selling_price, fba_fee, price_source, fee_source, parts = f.result()
+            # 販売手数料が単独で取れたら、出品価格に対する率を出す。
+            # これが商品ごとの本当の手数料率（10%の仮置きの代わり）
+            rate = None
+            if parts.get("referral") is not None and (selling_price or 0) > 0:
+                rate = round(parts["referral"] / selling_price, 4)
             result[sku] = {
                 "selling_price": selling_price,
                 "fba_fee": fba_fee,
                 "price_source": price_source,
                 "fee_source": fee_source,
+                "referral_fee": parts.get("referral"),
+                "fba_ship_fee": parts.get("fba"),
+                "fee_rate": rate,
             }
     return result
 

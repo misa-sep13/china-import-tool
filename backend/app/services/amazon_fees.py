@@ -16,7 +16,14 @@ def fee_rate(p) -> float:
 
 
 def fba_only_fee(p) -> Optional[float]:
-    """1個あたりのFBA配送代行手数料（販売手数料を除いたもの）。分からなければ None"""
+    """1個あたりのFBA配送代行手数料（販売手数料を除いたもの）。分からなければ None
+
+    SP-APIの手数料の内訳から実額が取れていれば、それをそのまま使う。
+    無ければ、これまでどおり合計から逆算する。
+    """
+    real = getattr(p, "fba_ship_fee", None)
+    if real is not None and float(real) > 0:
+        return float(real)
     total = float(getattr(p, "fba_fee", None) or 0)
     if total <= 0:
         return None
