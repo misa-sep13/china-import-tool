@@ -47,10 +47,14 @@
         if (m) reviews = Math.round(Number(m[1]) * (m[2] ? 10000 : 1));
       }
       const price = txt(c.querySelector(".a-price:not(.a-text-price) .a-offscreen"));
+      // お届けの案内（「明日 12月9日 にお届け」など）。検索画面にはprimeの印が
+      // 出ないことがあるので、primeかどうかはこの文から判断する
+      const dl = c.querySelector("[data-cy='delivery-recipe'], .udm-primary-delivery-message, .s-align-children-center");
+      const delivery = txt(dl).slice(0, 120);
       return {
         pos: i + 1, asin: c.getAttribute("data-asin"), title: title.slice(0, 160),
         image: img ? img.getAttribute("src") : "", sponsored, prime,
-        price, rating: rm ? Number(rm[1]) : null, reviews,
+        price, rating: rm ? Number(rm[1]) : null, reviews, delivery,
       };
     });
     const total = txt(doc.querySelector("[data-component-type='s-result-info-bar'] h1 span, .s-desktop-toolbar h1 span"));
