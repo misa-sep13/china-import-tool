@@ -21,10 +21,47 @@ router = APIRouter(prefix="/amazon-serp", tags=["amazon-serp"])
 STALE_HOURS = 24      # これより新しい結果があれば頼み直さない
 
 
+PRIME_DAYS = 4   # 読んだ日からこの日数以内に届く案内があれば「早く届く」（FBA＝primeと同じ扱い）
+
+
+def _prime_like(delivery: str, base) -> Optional[bool]:
+    """お届けの案内の文から、primeと同じように早く届くかを決める。
+
+    検索画面の商品カードにはprimeの印が出ないので、文で判断する。
+      「最も早い 配送 12月11日」「12月9日 水曜日にお届け」→ 一番早い日で見る
+      「2026年12月18日-2027年1月8日にお届け」（海外から）→ 早くない
+      案内が無い → 分からない（None）
+    """
+    import re
+    from datetime import date
+    t = delivery or ""
+    if not t:
+        return None
+    if re.search(r"\d{4}年\d{1,2}月\d{1,2}日\s*-", t):
+        return False
+    days = []
+    for m in re.finditer(r"(\d{1,2})月(\d{1,2})日", t):
+        mo, d = int(m.group(1)), int(m.group(2))
+        y = base.year + (1 if mo < base.month else 0)
+        try:
+            days.append(date(y, mo, d))
+        except ValueError:
+            pass
+    if not days:
+        return None
+    return (min(days) - base).days <= PRIME_DAYS
+
+
 def _out(r: AmazonSerp) -> dict:
+    items = json.loads(r.items) if r.items else None
+    if items and r.fetched_at:
+        from datetime import timedelta as _td
+        base = (r.fetched_at + _td(hours=9)).date()   # 日本の日付
+        for it in items:
+            it["fast"] = _prime_like(it.get("delivery") or "", base)
     return {
         "id": r.id, "keyword": r.keyword, "status": r.status,
-        "items": json.loads(r.items) if r.items else None,
+        "items": items,
         "total": r.total, "error": r.error,
         "debug": json.loads(r.debug) if r.debug else None,
         "requested_at": r.requested_at.isoformat() if r.requested_at else None,
