@@ -227,7 +227,7 @@ export default function ProfitLossPage({ share = '' }) {
               {label}
               {r.note && <div style={{ fontSize: 11, color: '#b45309', marginLeft: 14 }}>{r.note}</div>}
             </td>
-            <td style={{ padding: '4px 10px', fontSize: 11, color: '#94a3b8', whiteSpace: 'nowrap' }}>{r.source}</td>
+            <td style={{ padding: '4px 10px', fontSize: 11, color: '#94a3b8', lineHeight: 1.3 }}>{r.source}</td>
             <td style={{ padding: '4px 10px', textAlign: 'right', whiteSpace: 'nowrap' }}>{yen(r.amount)}</td>
             <td style={{ padding: '4px 10px', textAlign: 'right', whiteSpace: 'nowrap',
               fontSize: 11, color: '#94a3b8' }}>
@@ -337,8 +337,17 @@ export default function ProfitLossPage({ share = '' }) {
               この月のUPSIDERカードの明細がまだありません（「カード明細」タブで入れられます）。
             </div>
           )}
-          <div className="card" style={{ padding: 0, overflowX: 'auto' }}>
-            <table style={{ width: '100%', fontSize: 13, borderCollapse: 'collapse' }}>
+          {/* 画面いっぱいに広げると、項目名と金額が離れすぎて目で追えない。
+              紙の決算書と同じくらいの幅で止める */}
+          <div className="card" style={{ padding: 0, overflowX: 'auto', maxWidth: 820 }}>
+            <table style={{ width: '100%', fontSize: 13, borderCollapse: 'collapse',
+              tableLayout: 'fixed' }}>
+              <colgroup>
+                <col />
+                <col style={{ width: 150 }} />
+                <col style={{ width: 110 }} />
+                <col style={{ width: 52 }} />
+              </colgroup>
               <tbody>
                 {section('sales')}
                 {section('cogs')}
