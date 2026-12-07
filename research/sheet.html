@@ -199,6 +199,22 @@
   .croco-kw th:first-child,.croco-kw td:first-child{text-align:left;}
   .croco-notes{margin:6px 0 0 18px;padding:0;color:#334155;}
   .croco-wait{outline:2px solid #6366f1;}
+  /* クロコが1ページ目から選んだ写真。ライバル品・同じ形として数えた物・注意する物だけ */
+  .croco-ph-title{margin-top:10px;font-weight:700;color:#334155;display:flex;gap:8px;align-items:center;flex-wrap:wrap;}
+  .croco-ph-title button{font-size:11px;padding:1px 8px;border:1px solid #c7d2fe;background:#fff;border-radius:6px;cursor:pointer;}
+  .croco-phs{display:flex;flex-wrap:wrap;gap:8px;margin-top:6px;}
+  .croco-ph{width:132px;border:2px solid #e2e8f0;border-radius:8px;background:#fff;overflow:hidden;text-decoration:none;color:#1e293b;display:block;}
+  .croco-ph img{width:128px;height:128px;object-fit:contain;display:block;margin:2px auto 0;}
+  .croco-ph .t{padding:3px 6px 5px;font-size:11px;line-height:1.45;}
+  .croco-ph .k{display:inline-block;font-weight:700;font-size:10.5px;padding:0 6px;border-radius:999px;color:#fff;margin-bottom:2px;}
+  .croco-ph.rival{border-color:#dc2626;} .croco-ph.rival .k{background:#dc2626;}
+  .croco-ph.same{border-color:#f59e0b;} .croco-ph.same .k{background:#d97706;}
+  .croco-ph.caution{border-color:#94a3b8;border-style:dashed;} .croco-ph.caution .k{background:#64748b;}
+  .croco-ph .n{color:#64748b;}
+  .croco-all{display:flex;flex-wrap:wrap;gap:4px;margin-top:6px;}
+  .croco-all a{width:84px;font-size:10px;color:#475569;text-decoration:none;border:1px solid #e2e8f0;border-radius:6px;background:#fff;}
+  .croco-all a.ad{background:#fff7ed;}
+  .croco-all img{width:80px;height:80px;object-fit:contain;display:block;margin:1px auto;}
   .research-head{display:flex;flex-wrap:wrap;gap:10px;align-items:center;margin-bottom:12px;}
   /* 画像外注へ渡す情報。採用したものだけ、枠の一番上に出す */
   .brief{border:1px solid var(--key-bd,#93b4e8);border-radius:var(--r);
@@ -10756,12 +10772,69 @@ if(FIREBASE_CONFIG.databaseURL){
       });
       box.appendChild(t);
     }
+    if(c.photos && (c.photos.items || []).length) box.appendChild(buildCrocoPhotos(c.photos));
     if((c.notes || []).length){
       const ul = el('ul', 'croco-notes');
       c.notes.forEach(n => ul.appendChild(el('li', null, n)));
       box.appendChild(ul);
     }
     return box;
+  }
+  // 1ページ目の写真。クロコが選んだ物だけ大きく出し、全部はボタンで開く
+  const CROCO_PH_KIND = {rival:'ライバル品', same:'同じ形（数えた）', caution:'注意（数えない）'};
+  const crocoFast = f => f === true ? '早く届く' : f === false ? '海外発送など' : '届く日不明';
+  function crocoPhCard(it){
+    const a = document.createElement('a');
+    a.className = 'croco-ph ' + (it.kind || '');
+    a.href = 'https://www.amazon.co.jp/dp/' + encodeURIComponent(it.asin || '');
+    a.target = '_blank'; a.rel = 'noopener noreferrer';
+    a.title = it.title || '';
+    const img = document.createElement('img');
+    img.src = it.image || ''; img.loading = 'lazy'; img.referrerPolicy = 'no-referrer';
+    a.appendChild(img);
+    const t = el('div', 't');
+    t.appendChild(el('span', 'k', CROCO_PH_KIND[it.kind] || it.kind || ''));
+    t.appendChild(el('div', null, (it.price || '-') + '・レビュー' + (it.reviews == null ? '0' : it.reviews)));
+    t.appendChild(el('div', 'n', (it.pos ? it.pos + '位' : '') + (it.sponsored ? '（広告）' : '') + '・' + crocoFast(it.fast)));
+    if(it.note) t.appendChild(el('div', 'n', it.note));
+    a.appendChild(t);
+    return a;
+  }
+  function buildCrocoPhotos(ph){
+    const wrap = el('div');
+    const head = el('div', 'croco-ph-title', '📷 1ページ目（「' + (ph.keyword || '') + '」で検索）でクロコが見た物');
+    const btn = el('button', null, '1ページ目を全部見る');
+    head.appendChild(btn);
+    wrap.appendChild(head);
+    const row = el('div', 'croco-phs');
+    const order = {rival:0, same:1, caution:2};
+    ph.items.slice().sort((a, b) => (order[a.kind] ?? 9) - (order[b.kind] ?? 9))
+      .forEach(it => row.appendChild(crocoPhCard(it)));
+    wrap.appendChild(row);
+    let all = null;
+    btn.onclick = async () => {
+      if(all){ all.remove(); all = null; btn.textContent = '1ページ目を全部見る'; return; }
+      btn.textContent = '読み込み中…';
+      try{
+        const r = await fetch(API_BASE + '/amazon-serp?keyword=' + encodeURIComponent(ph.keyword || ''), {headers: apiHeaders()});
+        const d = await r.json();
+        all = el('div', 'croco-all');
+        (d.items || []).forEach(it => {
+          const a = document.createElement('a');
+          if(it.sponsored) a.className = 'ad';
+          a.href = 'https://www.amazon.co.jp/dp/' + encodeURIComponent(it.asin || '');
+          a.target = '_blank'; a.rel = 'noopener noreferrer'; a.title = it.title || '';
+          const img = document.createElement('img');
+          img.src = it.image || ''; img.loading = 'lazy'; img.referrerPolicy = 'no-referrer';
+          a.appendChild(img);
+          a.appendChild(el('div', null, (it.pos || '') + '位' + (it.sponsored ? ' 広告' : '') + ' ' + (it.price || '')));
+          all.appendChild(a);
+        });
+        wrap.appendChild(all);
+        btn.textContent = '閉じる';
+      }catch(e){ btn.textContent = '読めませんでした'; }
+    };
+    return wrap;
   }
   async function loadCroco(){
     if(!API_BASE) return;
