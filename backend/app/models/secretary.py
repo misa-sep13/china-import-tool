@@ -20,9 +20,13 @@ from app.core.database import Base
 
 
 # どちらの仕事か
+# 物販は楽天とAmazonで仕事が別物なので分ける。どちらにも関わるもの
+# （カードの明細・締めなど）は resale＝物販共通に残す
 AREA_LABELS = {
     "construction": "建設",
-    "resale": "物販",
+    "rakuten": "楽天",
+    "amazon": "Amazon",
+    "resale": "物販共通",
     "money": "お金まわり",
 }
 

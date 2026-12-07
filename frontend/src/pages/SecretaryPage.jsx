@@ -20,9 +20,19 @@ const C = {
 
 const AREA_COLOR = {
   construction: '#0f766e',
+  rakuten: '#be123c',
+  amazon: '#c2410c',
   resale: '#7c3aed',
   money: '#b45309',
 }
+// 絞り込みと「都度の仕事を足す」で使う区分。並びは左メニューと同じ
+const AREAS = [
+  ['construction', '建設'],
+  ['rakuten', '楽天'],
+  ['amazon', 'Amazon'],
+  ['resale', '物販共通'],
+  ['money', 'お金まわり'],
+]
 
 const th = { padding: '8px 10px', textAlign: 'left', fontSize: 12, color: C.sub, background: '#f8fafc', whiteSpace: 'nowrap' }
 const td = { padding: '8px 10px', borderTop: `1px solid ${C.line}`, fontSize: 13, verticalAlign: 'top' }
@@ -186,6 +196,14 @@ export default function SecretaryPage() {
   const [fetchResult, setFetchResult] = useState(null)
   // 期限のあるやることとは別に、OK待ち・開始待ちで止まっているもの
   const [pending, setPending] = useState([])
+  // 区分の絞り込み。空は全部。前に選んだものを覚えておく
+  const [area, setArea] = useState(() => {
+    try { return localStorage.getItem('secretaryArea') || '' } catch { return '' }
+  })
+  const pickArea = (v) => {
+    setArea(v)
+    try { localStorage.setItem('secretaryArea', v) } catch { /* 保存できなくても動く */ }
+  }
 
   const loadToday = async () => {
     const r = await api.get('/secretary/today', { params: { days: ahead } })
@@ -279,8 +297,13 @@ export default function SecretaryPage() {
     }
   }
 
-  const overdue = useMemo(() => runs.filter(r => r.overdue), [runs])
-  const rest = useMemo(() => runs.filter(r => !r.overdue), [runs])
+  // 区分で絞る。件数は絞る前の数も出すので、両方を持っておく
+  const shown = useMemo(
+    () => (area ? runs.filter(r => r.area === area) : runs), [runs, area])
+  const shownPending = useMemo(
+    () => (area ? pending.filter(p => p.area === area) : pending), [pending, area])
+  const overdue = useMemo(() => shown.filter(r => r.overdue), [shown])
+  const rest = useMemo(() => shown.filter(r => !r.overdue), [shown])
 
   const Tab = ({ id, label }) => (
     <button onClick={() => setTab(id)} style={{
@@ -324,6 +347,21 @@ export default function SecretaryPage() {
                 <option value={30}>1か月先まで</option>
               </select>
             </label>
+            <div style={{ display: 'flex', gap: 4, flexWrap: 'wrap' }}>
+              {[['', 'ぜんぶ'], ...AREAS].map(([k, l]) => {
+                const n = k ? runs.filter(r => r.area === k).length : runs.length
+                const on = area === k
+                return (
+                  <button key={k || 'all'} onClick={() => pickArea(k)} style={{
+                    fontSize: 12, fontWeight: 600, padding: '4px 10px', borderRadius: 999,
+                    cursor: 'pointer', fontFamily: 'inherit',
+                    border: `1px solid ${on ? (AREA_COLOR[k] || '#334155') : C.line}`,
+                    background: on ? (AREA_COLOR[k] || '#334155') : '#fff',
+                    color: on ? '#fff' : (n ? C.sub : '#cbd5e1'),
+                  }}>{l}{n ? ` ${n}` : ''}</button>
+                )
+              })}
+            </div>
             <div style={{ flex: 1 }} />
             <button onClick={fetchMail} disabled={fetching} style={btnGhost}>
               {fetching ? 'メールを見ています…' : '📥 請求メールを取り込む'}
@@ -361,9 +399,7 @@ export default function SecretaryPage() {
                   border: `1px solid ${C.line}`, borderRadius: 6 }} />
               <select value={draft.area} onChange={e => setDraft({ ...draft, area: e.target.value })}
                 style={{ fontSize: 13, padding: '6px' }}>
-                <option value="construction">建設</option>
-                <option value="resale">物販</option>
-                <option value="money">お金まわり</option>
+                {AREAS.map(([k, l]) => <option key={k} value={k}>{l}</option>)}
               </select>
               <input type="date" value={draft.due_date}
                 onChange={e => setDraft({ ...draft, due_date: e.target.value })}
@@ -374,13 +410,13 @@ export default function SecretaryPage() {
 
           {/* LINEで知らせたきり、どの画面で押すのか分からなくなるもの。
               件数と行き先をここに集めて、押しに行けるようにする */}
-          {pending.length > 0 && (
+          {shownPending.length > 0 && (
             <div style={{ border: `1px solid ${C.warn}55`, background: '#fffbeb',
               borderRadius: 8, padding: '10px 12px', marginBottom: 12 }}>
               <div style={{ fontSize: 13, fontWeight: 700, color: '#92400e', marginBottom: 6 }}>
                 判断を待っています
               </div>
-              {pending.map(p => (
+              {shownPending.map(p => (
                 <div key={p.key} style={{ display: 'flex', alignItems: 'baseline',
                   gap: 8, padding: '3px 0', flexWrap: 'wrap' }}>
                   <a href={`#${p.path}`} style={{ fontSize: 13, color: '#1d4ed8',
@@ -396,9 +432,9 @@ export default function SecretaryPage() {
             </div>
           )}
 
-          {runs.length === 0 ? (
+          {shown.length === 0 ? (
             <div style={{ padding: 40, textAlign: 'center', color: C.sub, fontSize: 14 }}>
-              今やることはありません。
+              {area ? 'この区分でやることはありません。' : '今やることはありません。'}
             </div>
           ) : (
             <>

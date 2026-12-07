@@ -156,6 +156,9 @@ def daily_tick(db) -> dict:
     for r in runs.values():
         if r is not None and r.status == "open" and (r.lead_days or 0) < DUE_DAYS:
             r.lead_days = DUE_DAYS
+        # 物販ひとまとめで立てていた分を、Amazonの仕事として付け直す
+        if r is not None and r.area != "amazon":
+            r.area = "amazon"
 
     opened, waiting = 0, []
     for key, members in groups.items():
@@ -193,7 +196,7 @@ def daily_tick(db) -> dict:
 
         db.add(SecretaryRun(
             title=f"Vineに出すか決める：{name}",
-            area="resale",
+            area="amazon",
             period=now.strftime("%Y-%m"),
             due_date=(now + timedelta(days=DUE_DAYS)).date(),
             lead_days=DUE_DAYS,

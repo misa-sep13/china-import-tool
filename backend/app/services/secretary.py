@@ -25,7 +25,8 @@ def now_jst() -> datetime:
     """
     return datetime.now(JST).replace(tzinfo=None)
 
-from app.models.secretary import SecretaryTask, SecretaryRun, month_last_day
+from app.models.secretary import (AREA_LABELS, SecretaryTask, SecretaryRun,
+                                  month_last_day)
 
 
 def period_str(year: int, month: int) -> str:
@@ -157,7 +158,7 @@ SEED = [
          note="法人カード。明細はマネーフォワードから毎日自動で入るので、"
               "落として入れる必要はない。CSVを入れると決済ID・通貨・外貨の"
               "金額まで入って内訳が濃くなる（入れた月はCSVが優先される）"),
-    dict(area="resale", sort_order=130,
+    dict(area="rakuten", sort_order=130,
          title="マレフィオーレの請求書が月次管理表に入っているか見る",
          cadence="monthly", day_of_month=15, lead_days=3, target_month_offset=-1,
          link_url="#/accounting",
@@ -199,17 +200,20 @@ def pending_decisions(db: Session) -> list:
     """OK待ち・開始待ちの塊。[{key,label,count,path,url}] を数の多い順で。"""
     out = []
 
-    def put(key, label, count, path, note=""):
+    def put(key, label, count, path, area="", note=""):
         if count:
             out.append({"key": key, "label": label, "count": int(count),
-                        "path": path, "url": app_link(path), "note": note})
+                        "path": path, "url": app_link(path),
+                        "area": area, "area_label": AREA_LABELS.get(area, ""),
+                        "note": note})
 
     try:
         from app.models.rakuten_item_analysis import RakutenAction
         n = (db.query(RakutenAction)
              .filter(RakutenAction.status == "proposed").count())
         put("rakuten_actions", "楽天の見回りの提案", n, "/rakuten/growth",
-            "OKか見送りを押すと、7日後・14日後に効き目を数えます")
+            area="rakuten",
+            note="OKか見送りを押すと、7日後・14日後に効き目を数えます")
     except Exception:
         pass
 
@@ -218,7 +222,8 @@ def pending_decisions(db: Session) -> list:
         n = (db.query(AdsLaunch)
              .filter(AdsLaunch.status == "ready",
                      AdsLaunch.notified_at.isnot(None)).count())
-        put("ads_launch", "Amazon広告の開始待ち（Vineのあと）", n, "/ads")
+        put("ads_launch", "Amazon広告の開始待ち（Vineのあと）", n, "/ads",
+            area="amazon")
     except Exception:
         pass
 
