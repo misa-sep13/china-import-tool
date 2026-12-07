@@ -406,10 +406,20 @@ def send_check(db, oids: list, pages: int = 5) -> dict:
                 f"［注文{o.get('oid')}］")
 
     sel = [(o, k, s) for (o, k, s) in arrived if o.get("oid") in picked]
-    body_pcs, have = {}, {}
+    body_pcs, have, undecided = {}, {}, {}
     for o, k, s in sel:
         q = int(o.get("quantity") or 0)
         if k == "body":
+            # Amazonと楽天で同じ管理番号を使っている商品は、注文にFBAの印が
+            # 無いとどちらへ行くか決められない（channel が "both"）。
+            # そういう注文までAmazonの入数でセット数に直すと、楽天ぶんまで
+            # 「10枚セット」として数えて付属品が足りないことになる
+            # （y127 の母乳パッド：Amazonは10枚セット・楽天は単品。印の無い
+            #  90個を混ぜたせいで、袋が50枚あるのに59枚要ると出ていた）。
+            # 決まっていないものは必要数から外し、確認として出すだけにする。
+            if (kinds.get(o.get("oid")) or {}).get("channel") == "both"                     and comps_of.get(s):
+                undecided.setdefault(s, []).append((o.get("oid"), q))
+                continue
             body_pcs[s] = body_pcs.get(s, 0) + q
         elif k == "component":
             have[s] = have.get(s, 0) + q * pack.get(s, 1)
@@ -460,6 +470,18 @@ def send_check(db, oids: list, pages: int = 5) -> dict:
         problems.append({"level": "error", "add_oids": add if more >= n else add,
                          "text": text})
 
+    # 行き先が決まっていない本体。付属品の必要数には数えていないので、
+    # 黙って外さずに知らせる
+    for b, lst in undecided.items():
+        tot = sum(q for _oid, q in lst)
+        cs = "・".join(c for c, _q in comps_of.get(b, []))
+        problems.append({"level": "warn", "add_oids": [], "text":
+            f"{b} の" + "、".join(f"注文{oid} {q}個" for oid, q in lst)
+            + f"（計{tot}個）は、Amazonと楽天のどちらへ行くか決まっていません"
+              f"（FBAの印が無い注文）。セット組みの付属品（{cs}）の必要数には"
+              "数えていません。Amazonへ送るなら、タオタロウでFBAの指定を"
+              "入れてから計算し直してください"})
+
     # 付属品だけ選んで、使う本体が入っていない
     for c, h in have.items():
         if c in need:
@@ -487,6 +509,13 @@ def set_check(db, pages: int = 5) -> list:
     if not comps_of:
         return []
     pack = pack_sizes(db)   # 届いた付属品の数量を「個」に直すための入数
+    # Amazonと楽天で同じ管理番号を使っている商品。FBAの印が無い注文は
+    # どちらへ行くか決められないので、付属品の必要数には数えない
+    # （配送依頼の画面と同じ扱い。y127 の母乳パッドで起きた）
+    both = {r.sku for r in db.query(RakutenProduct)
+            .filter(RakutenProduct.is_active == True).all()                  # noqa: E712
+            if (r.sku or "").strip() in comps_of}
+    undecided = {}
 
     body_pcs, have, coming, wrongs = {}, {}, {}, {}
     for page in range(1, max(1, pages) + 1):
@@ -515,6 +544,13 @@ def set_check(db, pages: int = 5) -> list:
                 continue
             sku = str(o.get("out_id") or "").strip()
             if st == 4 and sku in comps_of:
+                marked = bool(str(o.get("fba") or "").strip().lower()
+                              not in ("", "0", "false", "none")
+                              or str(o.get("asin") or "").strip()
+                              or str(o.get("fnsku") or "").strip())
+                if sku in both and not marked:
+                    undecided[sku] = undecided.get(sku, 0) + qty
+                    continue
                 body_pcs[sku] = body_pcs.get(sku, 0) + qty
         if not d.get("has_more_pages"):
             break
@@ -542,6 +578,9 @@ def set_check(db, pages: int = 5) -> list:
             "need": n, "have": h, "short": n - h,
             "parents": parents.get(c, []),
             "coming": coming.get(c, []),
+            # 行き先が決まっていない本体（FBAの印が無く、楽天にも同じ番号がある）
+            "undecided": {b: n for b, n in undecided.items()
+                          if any(x[0] == c for x in comps_of.get(b, []))},
             # 管理番号が付属品のSKUと違う注文。取り込みや照合で迷子になるので知らせる
             "wrong_out_id": wrong,
         })
