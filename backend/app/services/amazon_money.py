@@ -11,6 +11,15 @@
   返金はその期間に計上された実績、保管料は在庫×体積×単価の推定。
 ・原価は補充原価（いちばん新しい仕入れの1個あたり原価。送料・税込み）。
 ・新商品特典（保管料の免除・手数料の戻しなど）は戻した「特典なし」が土台。
+
+【PL（月次）と商品の実力を分ける】
+　profit　　　 … 商品の実力。保管料は年平均の料率で推定し、
+　　　　　　　　　ブランド割引・Vine・新商品特典は入れない。
+　　　　　　　　　「年間を通してこの商品は儲かるのか」を見る数字。
+　　　　　　　　　発注の自動✔・値下げ提案・船便の判断はこちらを見る。
+　actual_profit … その期間の実績（PL寄り）。保管料は実請求を配ったもの
+　　　　　　　　　（まだ実請求が無ければその月の料率の推定）、特典と
+　　　　　　　　　ブランド割引を含む。月次管理表と突き合わせる数字。
   特典込みの実績は actual_profit として併記する。
 ・船便：原価だけ船便の原価に置き換えた利益。船便の実績が2便以上ある商品は
   その平均、無い商品は航空便の送料を船便の運賃に置き換えた推定（est=True）。
@@ -38,6 +47,16 @@ JST = timezone(timedelta(hours=9))
 STORAGE_RATE = {
     "標準": {"normal": 5.160, "peak": 9.170},
     "大型": {"normal": 4.370, "peak": 7.760},
+}
+
+# 商品の「実力」を見るときの料率。
+# 10〜12月だけ繁忙期料金なので、その月の料率で計算すると
+# 同じ商品の利益率が季節で上下してしまう。発注画面の自動✔を
+# 赤字で外す判定もここを見ているので、繁忙期だけ赤字に見える
+# 商品が出てしまう。年平均（通夸9か月＋繁忙3か月）の料率を「実力」に使い、
+# その月の実際の料率は「実績」の側で使う。
+STORAGE_RATE_AVG = {
+    k: (v["normal"] * 9 + v["peak"] * 3) / 12 for k, v in STORAGE_RATE.items()
 }
 TAX = 1.10  # 広告費は税抜きで来るので、税込みにする
 FEE_WINDOW_DAYS = 60
@@ -267,8 +286,11 @@ def daily_sync(db: Session, back_days: int = 14) -> dict:
 
 # ---------------- 商品利益 ----------------
 
-def _storage_rate(category: str, d: date) -> float:
-    r = STORAGE_RATE["大型" if (category or "") == "大型" else "標準"]
+def _storage_rate(category: str, d: date, leveled: bool = False) -> float:
+    key = "大型" if (category or "") == "大型" else "標準"
+    if leveled:
+        return STORAGE_RATE_AVG[key]
+    r = STORAGE_RATE[key]
     return r["peak"] if d.month >= 10 else r["normal"]
 
 
@@ -417,7 +439,8 @@ def compute_profit(db: Session, start: date, end: date) -> dict:
         cost = cost_unit * paid
         vine_cost = (cost_unit + fba_unit) * v["vine"]
 
-        storage = 0.0
+        storage = 0.0          # 実力：年平均の料率
+        storage_season = 0.0   # 実績：その月の料率（10〜12月は繁忙期）
         vol = 0.0
         if p and p.pkg_l_cm and p.pkg_w_cm and p.pkg_h_cm:
             vol = p.pkg_l_cm * p.pkg_w_cm * p.pkg_h_cm / 1000.0
@@ -425,7 +448,8 @@ def compute_profit(db: Session, start: date, end: date) -> dict:
             for d in days:
                 oh = v["onhand"].get(d, fallback)
                 dim = calendar.monthrange(d.year, d.month)[1]
-                storage += oh * vol * _storage_rate(p.category, d) / dim
+                storage += oh * vol * _storage_rate(p.category, d, True) / dim
+                storage_season += oh * vol * _storage_rate(p.category, d) / dim
 
         net_sales = net - refund_sales
         total_cost = (cost + commission + fba + other_fee + ads + storage
@@ -440,7 +464,8 @@ def compute_profit(db: Session, start: date, end: date) -> dict:
             "cost": round(cost), "cost_unit": round(cost_unit, 1),
             "commission": round(commission), "fba": round(fba),
             "fee_other": round(other_fee), "ads": round(ads),
-            "storage_est": round(storage), "points": round(points),
+            "storage_est": round(storage),
+            "storage_season": round(storage_season), "points": round(points),
             "refund_fees": round(refund_fees), "total_cost": round(total_cost),
             "profit": round(profit),
             "profit_rate": round(profit / net_sales * 100, 1) if net_sales > 0 else None,
@@ -466,14 +491,23 @@ def compute_profit(db: Session, start: date, end: date) -> dict:
     actual_storage = -shop.get("storage", 0)
     for i in items:
         share = (i["storage_est"] / est_total) if est_total else 0
-        i["actual_profit"] = round(i["profit"] + i["storage_est"]
-                                   - actual_storage * share + i["incentive"]
-                                   + i["brand_discount"])
+        # 実績の保管料。店全体の実請求があればそれを配り、まだ無ければ
+        # その月の料率で出した推定を使う（0にすると実績が良く見えてしまう）
+        if actual_storage > 0:
+            real = actual_storage * share
+            i["storage_src"] = "実額"
+        else:
+            real = float(i["storage_season"])
+            i["storage_src"] = "季節料率の推定"
+        i["storage_real"] = round(real)
+        i["actual_profit"] = round(i["profit"] + i["storage_est"] - real
+                                   + i["incentive"] + i["brand_discount"])
     items.sort(key=lambda x: x["net_sales"], reverse=True)
 
     keys = ["units", "vine_units", "paid_units", "revenue", "promo", "refund", "vine_cost",
             "net_sales", "cost", "commission", "fba", "fee_other", "ads",
-            "storage_est", "points", "refund_fees", "total_cost", "profit",
+            "storage_est", "storage_season", "storage_real",
+            "points", "refund_fees", "total_cost", "profit",
             "actual_profit", "incentive", "brand_discount"]
     tot = {k: sum(i.get(k) or 0 for i in items) for k in keys}
     tot["profit_rate"] = (round(tot["profit"] / tot["net_sales"] * 100, 1)
