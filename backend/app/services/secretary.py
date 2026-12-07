@@ -149,13 +149,6 @@ SEED = [
          cadence="monthly", day_of_month=15, lead_days=0, target_month_offset=-2,
          checklist="RMS店舗別内訳書を入れる\nヤマトの請求書を入れる\nアップサイダーの明細を入れる\n月次管理表の「書類」で欠けが無いか見る",
          link_url="#/accounting"),
-    dict(area="resale", sort_order=115, title="ヤマトの請求書を入れる",
-         cadence="monthly", day_of_month=5, lead_days=3, target_month_offset=-1,
-         checklist="ヤマトのWeb請求書から落とす\n月次管理表の「書類」に入れる",
-         link_url="#/accounting",
-         note="ログインが要るのでここだけ手作業。入れたあとの読み込みは"
-              "週1回の自動巡回がやる。入れ忘れると送料（売上の11〜12%）が"
-              "丸ごと抜けて、利益が実際より多く出る"),
     dict(area="resale", sort_order=120,
          title="アップサイダーの明細を月次管理表に入れる",
          cadence="monthly", day_of_month=15, lead_days=3, target_month_offset=-1,
