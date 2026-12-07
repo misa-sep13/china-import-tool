@@ -573,14 +573,24 @@ async def import_sales_month(
     order_names = []
     api_fields = None
     if keep_manual_ads in ("1", "true", "on"):
-        # 自動取込用。手で入れたクーポン広告・アフィリエイトのCSVがある月は
-        # 触らない（受注だけ入れ直すと、その広告費が丸ごと消えてしまう）
+        # 自動取込用。その月の取込が「月が終わったあとに、広告のCSVまで
+        # 入れて」済んでいるなら触らない。手で入れたクーポン広告・
+        # アフィリエイトを受注だけの取込で上書きすると、その広告費が消える。
+        #
+        # 月の途中で様子を見るために入れたものは置き換える。売上が途中の
+        # 数字で止まっているほうが害が大きい（2026-12は12/7の時点で
+        # 794,656円で、月末の実績とは別物）。成果報酬は内訳書にも載るので
+        # 損益表には後から実額で入る
         cur = (db.query(RakutenSalesImport)
                .filter(RakutenSalesImport.period == period).first())
         if cur and (cur.coupon_ad_file_name or cur.affiliate_file_name):
-            return {"skipped": True,
-                    "reason": "手で入れた広告のCSVがあるので触りません",
-                    "import": _sales_import_out(cur)}
+            y, mo = int(period[:4]), int(period[5:7])
+            month_end = date(y + (mo == 12), (mo % 12) + 1, 1)
+            done_at = cur.updated_at or cur.created_at
+            if done_at and done_at.date() >= month_end:
+                return {"skipped": True,
+                        "reason": "月が終わってから広告のCSVまで入れてあるので触りません",
+                        "import": _sales_import_out(cur)}
     if order_rows_json:
         try:
             order_rows = json.loads(order_rows_json)
@@ -713,6 +723,8 @@ async def import_sales_month(
             info.message += rpp_short
         elif not rpp_rows:
             info.message += " / RPPの広告費がゼロです"
+        if order_rows_json and not affiliate_rows:
+            info.message += " / アフィリエイトのCSVが入っていません（成果報酬が抜けています）"
         if api_fields:
             miss = [k for k, v in api_fields.items() if not v]
             if miss:
