@@ -670,6 +670,30 @@ def monthly_summary(months: int = 12, db: Session = Depends(get_db)):
         if b.source == "rakuten_rms":
             has_invoice.add(b.ym)
 
+    # ヤマト送料は請求書だけが入り口。カードの引き落ちは二重計上になるので
+    # 費用にしていない（card_statement の yamato_paid は skip）。ところが
+    # 請求書を入れ忘れると、どちらからも計上されず丸ごと抜ける
+    # （2026年11月の668,972円＝売上の11.4%が抜けていて、限界利益率が
+    #   28.3%に見えていた。実際は15.6%）。
+    #
+    # 引き落ちは毎月7日、前月の請求額×1.1（税込）でぴったり合う。
+    #   7/7  955,000 ÷1.1 = 868,182 ＝ 2026-06の請求 868,182
+    #   11/7 727,916 ÷1.1 = 661,742 ＝ 2026-10の請求 661,742
+    # 請求書が無い月だけ、ここから立てる。請求書が入れば実額（品目つき）に戻る
+    from app.models.card_expense import CardTransaction
+    shipping_from_card: set = set()
+    paid_by_month: dict = defaultdict(float)
+    for t in db.query(CardTransaction).filter(
+            CardTransaction.category == "yamato_paid"):
+        if not t.ym or not t.amount:
+            continue
+        paid_by_month[_prev_ym(t.ym)] += float(t.amount) / 1.1
+    for ym_, amt in paid_by_month.items():
+        if amt > 0 and not bill[ym_].get("shipping"):
+            bill[ym_]["shipping"] = amt
+            bill_tx[ym_]["shipping"] = amt
+            shipping_from_card.add(ym_)
+
     # メーカー品の仕入。届いた日で計上する（発注日でも支払日でもない）。
     # 分納があるので、入荷履歴を1行ずつ足す
     # メーカー品の仕入は取引先ごとに決める。
@@ -858,9 +882,12 @@ def monthly_summary(months: int = 12, db: Session = Depends(get_db)):
             "ad": "invoice" if b.get("ad") else "estimate",
             "promo": "invoice" if b.get("promo") else "estimate",
             "platform_fee": "invoice" if rakuten_fee_bill else "estimate",
+            "shipping": ("card" if ym in shipping_from_card
+                         else "invoice" if b.get("shipping") else "none"),
         }
-        fee_source = ("invoice" if all(x == "invoice" for x in sga_source.values())
-                      else "estimate" if all(x == "estimate" for x in sga_source.values())
+        _fee_srcs = [sga_source[k] for k in ("ad", "promo", "platform_fee")]
+        fee_source = ("invoice" if all(x == "invoice" for x in _fee_srcs)
+                      else "estimate" if all(x == "estimate" for x in _fee_srcs)
                       else "mixed")
         shipping_jpy = b.get("shipping", 0.0)      # ヤマトの請求書
 

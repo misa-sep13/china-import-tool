@@ -495,7 +495,12 @@ def profit_and_loss(ym: str, tax: str = "ex", db: Session = Depends(get_db)):
                 details=det)
         sga = s.get("sga") or {}
         src = s.get("sga_source") or {}
-        add("variable", "ヤマト送料", from_ex(sga.get("shipping") or 0), "ヤマトの請求書",
+        from_card = src.get("shipping") == "card"
+        add("variable", "ヤマト送料", from_ex(sga.get("shipping") or 0),
+            "カードの引き落ち" if from_card else "ヤマトの請求書",
+            ("請求書がまだ入っていません。カードの引き落ち（翌月7日・税込）を"
+             "÷1.1して立てています。請求書を書類タブに入れると実額に変わります"
+             if from_card else ""),
             details=bill_details("yamato", ["shipping"]))
         # 売上に連れて動くものは変動費、動かないものは固定費に分ける。
         # 楽天の手数料・広告は「固定費」に入れていたが、売れれば増え

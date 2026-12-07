@@ -32,6 +32,10 @@ CATEGORIES = {
     # その支払いなので、ここで費用にすると二重になる
     "yamato_paid": ("ヤマト請求の支払い（請求書で計上済み）", "skip"),
     "balance":     ("カード残高の利用（支払い手段）", "skip"),
+    # カードのポイント値引き。マイナスで入るので、費用に混ぜると変動費が
+    # その額だけ減ってしまう（2026-12-01の-7,264円が未分類で入っていた）。
+    # 支払い手段の調整なので、カード残高の利用と同じ扱いにする
+    "card_point":  ("カードのポイント値引き（支払い手段）", "skip"),
     "excluded":    ("対象外（工事部門・個人など）", "skip"),
     "unknown":     ("未分類", "variable"),
 }
@@ -40,6 +44,7 @@ CATEGORIES = {
 RULES = [
     (("ヤマトウンユ", "YAMATOUNYU", "YAMATO"), "yamato_paid"),
     (("カード残高利用",), "balance"),
+    (("ポイントニヨルワリビキ", "ポイントによる割引"), "card_point"),
     (("LANCERS", "ランサーズ", "CROWDWORKS", "クラウドワークス"), "outsourcing"),
     (("MODEGI", "モデギ"), "consulting"),
     (("AMAZONPAY", "AMZ*CLICKPOST"), "postage"),   # クリックポストのAmazon Pay払い

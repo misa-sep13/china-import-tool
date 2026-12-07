@@ -150,11 +150,13 @@ SEED = [
          checklist="RMS店舗別内訳書を入れる\nヤマトの請求書を入れる\nアップサイダーの明細を入れる\n月次管理表の「書類」で欠けが無いか見る",
          link_url="#/accounting"),
     dict(area="resale", sort_order=120,
-         title="アップサイダーの明細を月次管理表に入れる",
+         title="アップサイダーの明細を見て不正利用が無いか確かめる",
          cadence="monthly", day_of_month=15, lead_days=3, target_month_offset=-1,
-         checklist="明細を落とす\n身に覚えのない加盟店が無いか見る\n月次管理表の「書類」に入れる",
+         checklist="身に覚えのない加盟店が無いか見る\n金額が飛んでいないか・同じ店で二重に引かれていないか\n費目が「未分類」の明細に費目を付ける",
          link_url="#/accounting",
-         note="法人カード。不正利用の確認もここで行う"),
+         note="法人カード。明細はマネーフォワードから毎日自動で入るので、"
+              "落として入れる必要はない。CSVを入れると決済ID・通貨・外貨の"
+              "金額まで入って内訳が濃くなる（入れた月はCSVが優先される）"),
     dict(area="resale", sort_order=130,
          title="マレフィオーレの請求書が月次管理表に入っているか見る",
          cadence="monthly", day_of_month=15, lead_days=3, target_month_offset=-1,
