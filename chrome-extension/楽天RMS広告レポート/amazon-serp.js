@@ -35,7 +35,9 @@
       const sponsored = !!(c.querySelector(".puis-sponsored-label-text, .s-sponsored-label-text,"
         + " [aria-label='スポンサー広告'], [data-component-type='sp-sponsored-result']")
         || /AdHolder/.test(c.className) || /スポンサー/.test(txt(c.querySelector(".a-row.a-spacing-micro"))));
-      const prime = !!c.querySelector("i.a-icon-prime, [aria-label*='プライム'], [aria-label*='Prime']");
+      // 日本のAmazonは a-icon-prime-jp など名前が少し違う。印の名前の一部で探す
+      const prime = !!c.querySelector("[class*='a-icon-prime'], [class*='prime-logo'], [class*='s-prime'],"
+        + " [aria-label*='プライム'], [aria-label*='Prime'], [aria-label*='prime'], img[alt*='prime'], img[alt*='Prime']");
       const starAlt = txt(c.querySelector("i[class*='a-star'] span.a-icon-alt, span.a-icon-alt"));
       const rm = starAlt.match(/([\d.]+)\s*$/) || starAlt.match(/うち\s*([\d.]+)/);
       let reviews = null;
@@ -95,6 +97,7 @@
         const cards = [...document.querySelectorAll('div[data-component-type="s-search-result"][data-asin]')]
           .filter((c) => c.getAttribute("data-asin"));
         const debug = cards.slice(0, 6).map(hints);
+        debug.forEach((h, i) => { if (items[i]) items[i].hints = h; });
         await post(cfg, "/api/amazon-serp/result", { keyword: here, items, total, debug });
       } catch (e) {
         await post(cfg, "/api/amazon-serp/result", { keyword: here, items: [], error: String(e).slice(0, 300) });
