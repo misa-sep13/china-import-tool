@@ -7,6 +7,15 @@ import api from '../api/client'
 const KIND = { coupon: 'クーポン', rpp: 'RPP広告', price: '価格', review: 'レビュー施策',
   image: '画像', title: '商品名・キーワード', stock: '在庫', other: 'その他' }
 const card = { background: '#fff', border: '1px solid #e2e8f0', borderRadius: 10, padding: 16, marginBottom: 16 }
+
+// OKと見送りは並べて押すので、形をそろえる（片方だけブラウザ既定の
+// ボタンだと、背が違って別物に見えるし、押し間違えやすい）
+const btnBase = {
+  fontSize: 13, fontWeight: 600, lineHeight: '18px', padding: '5px 14px',
+  borderRadius: 6, cursor: 'pointer', fontFamily: 'inherit',
+}
+const btnOk = { ...btnBase, background: '#2563eb', color: '#fff', border: '1px solid #2563eb' }
+const btnGhost = { ...btnBase, background: '#fff', color: '#475569', border: '1px solid #cbd5e1' }
 const today = () => new Date(Date.now() + 9 * 3600e3).toISOString().slice(0, 10)
 
 export default function RakutenActionsTab({ reloadKey }) {
@@ -61,13 +70,15 @@ export default function RakutenActionsTab({ reloadKey }) {
               </div>
               {a.status === 'proposed' ? (
                 <div style={{ whiteSpace: 'nowrap' }}>
-                  <button onClick={() => decide(a, 'ok')} style={{ background: '#2563eb', color: '#fff', border: 0, borderRadius: 6, padding: '4px 12px' }}>OK</button>
-                  <button onClick={() => decide(a, 'no')} style={{ marginLeft: 6 }}>見送り</button>
+                  <button onClick={() => decide(a, 'ok')} style={btnOk}>OK</button>
+                  <button onClick={() => decide(a, 'no')}
+                    style={{ ...btnGhost, marginLeft: 6 }}>見送り</button>
                 </div>
               ) : (
                 <div style={{ whiteSpace: 'nowrap', fontSize: 12, color: '#15803d' }}>
                   OK済み・実行待ち
-                  <button onClick={() => decide(a, 'done')} style={{ marginLeft: 6 }} title="自分でやったとき">やった</button>
+                  <button onClick={() => decide(a, 'done')}
+                    style={{ ...btnGhost, marginLeft: 6 }} title="自分でやったとき">やった</button>
                 </div>
               )}
             </div>
