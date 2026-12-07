@@ -97,7 +97,7 @@ export default function StockPage() {
   const [sortKey, setSortKey] = useState('days_left')
   const [sortAsc, setSortAsc] = useState(true)
   const [search, setSearch] = useState('')
-  // 商品利益（教わったやり方）。期間を選んで「📊 商品利益を取得」で取る
+  // 商品利益。期間を選んで「📊 商品利益を取得」で取る
   const [pfMode, setPfMode] = useState('30')
   const [pfStart, setPfStart] = useState('')
   const [pfEnd, setPfEnd] = useState('')

@@ -137,7 +137,7 @@ def _empty_totals() -> dict:
             "profit_rate": 0, "cost_rate": 0}
 
 
-# ============ 商品利益（教わったやり方） ============
+# ============ 商品利益 ============
 
 @router.get("/profit")
 def profit(days: Optional[int] = None, period: Optional[str] = None,

@@ -4,7 +4,7 @@ import api from '../api/client'
 import { normalizeSearch } from '../searchUtil'
 
 /**
- * Amazonの商品利益（教わったやり方）。
+ * Amazonの商品利益。
  * 「実力」と「実績（その月）」を分けて出す。
  *   実力   … 保管料は年平均の料率。ブランド割引・Vine・新商品特典は入れない。
  *            年間を通して儲かる商品かを見る数字で、発注の✔・値下げ・船便もこれを見る
@@ -88,7 +88,7 @@ export default function AmazonProductProfit({ period }) {
     <div className="card" style={{ padding: 0, marginBottom: 16 }}>
       <div style={{ padding: 10, display: 'flex', gap: 10, alignItems: 'center',
         flexWrap: 'wrap' }}>
-        <b style={{ fontSize: 14 }}>💴 商品利益（教わったやり方）</b>
+        <b style={{ fontSize: 14 }}>💴 商品利益</b>
         {[['30', '直近30日'], ['7', '直近7日'], ['period', `${period}（月）`]].map(([v, l]) => (
           <button key={v} onClick={() => setMode(v)}
             style={{ fontSize: 12, padding: '3px 10px',
@@ -141,6 +141,7 @@ export default function AmazonProductProfit({ period }) {
           <table style={{ width: '100%', borderCollapse: 'collapse' }}>
             <thead>
               <tr>
+                <th style={th}></th>
                 <th style={{ ...th, textAlign: 'left' }}>SKU</th>
                 <th style={{ ...th, textAlign: 'left' }}>商品名</th>
                 <th style={th}>販売数</th>
@@ -154,6 +155,14 @@ export default function AmazonProductProfit({ period }) {
             <tbody>
               {rows.map(i => (
                 <tr key={i.sku}>
+                  <td style={{ ...td, padding: '3px 6px', width: 40 }}>
+                    {i.photo_url
+                      ? <img src={i.photo_url} alt="" loading="lazy" referrerPolicy="no-referrer"
+                        style={{ width: 32, height: 32, objectFit: 'cover', borderRadius: 4,
+                          display: 'block' }} />
+                      : <div style={{ width: 32, height: 32, borderRadius: 4,
+                        background: '#f1f5f9' }} />}
+                  </td>
                   <td style={{ ...td, textAlign: 'left', fontFamily: 'monospace', fontSize: 11 }}>{i.sku}</td>
                   <td style={{ ...td, textAlign: 'left', maxWidth: 240, overflow: 'hidden',
                     textOverflow: 'ellipsis' }} title={i.name}>{i.name}</td>

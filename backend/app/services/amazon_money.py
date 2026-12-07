@@ -1,4 +1,4 @@
-"""Amazonの商品利益（教わったやり方）。
+"""Amazonの商品利益。
 
   純売上高   = 売上高(税込) − プロモ割引 − 返金
   総コスト   = 原価 + 販売手数料 + FBA配送代行 + 広告(税込) + 推定保管料
@@ -457,6 +457,7 @@ def compute_profit(db: Session, start: date, end: date) -> dict:
         profit = net_sales - total_cost
         item = {
             "sku": sku, "name": (p.name if p else "") or "",
+            "photo_url": (p.photo_url if p else "") or "",
             "units": v["units"], "vine_units": v["vine"], "paid_units": paid,
             "revenue": round(revenue), "promo": round(promo),
             "vine_cost": round(vine_cost),
