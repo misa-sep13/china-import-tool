@@ -479,6 +479,89 @@ def get_sheet(workspace: str = "default", db: Session = Depends(get_db)):
     }
 
 
+# ── 粗利（シートの画面と同じ計算） ─────────────────────────────
+# 画面（frontend/public/research/sheet.html の computeCost / computeProfit）と
+# 同じ式。クラウドで動く精査は画面を開けないので、ここで出す。
+# 画面の式を変えたら、ここも合わせること。
+_AGENT_OPTIONS = {
+    "商品ラベル貼り付け作業": 0.50, "全量開封検品": 0.50, "アパレル検品・詳細検品": 2.00,
+    "写真撮影": 3.00, "ネームタグ取り外し": 1.00, "ネームタグ縫い付け": 2.00,
+    "品質表示タグ取り外し": 1.00, "品質表示タグ取り付け": 2.00,
+    "OPP袋入替（タオタロウ支給）": 0.50, "OPP袋入替（自社支給）": 0.30,
+    "おもちゃ年齢表示シール": 0.20, "Made in Chinaシール": 0.20,
+    "説明書・チラシのセット": 0.50, "圧縮梱包": 4.00,
+}
+
+
+def _num(v):
+    try:
+        n = float(v)
+        return n if n == n and n not in (float("inf"), float("-inf")) else 0.0
+    except (TypeError, ValueError):
+        return 0.0
+
+
+def _has(v):
+    return v not in ("", None)
+
+
+def calc_row_profit(row: dict, settings: dict) -> dict:
+    """1行の原価・粗利・粗利率。足りない入力があれば missing に入れて粗利は None。"""
+    s = settings or {}
+    rate = _num(s.get("exchangeRate")) * (1 + _num(s.get("rateAdjust")) / 100)
+    dims_ok = all(_has(row.get(k)) for k in ("lenA", "lenB", "lenC", "weight"))
+    pack = (_num(row.get("packFactor")) if _has(row.get("packFactor")) else 100.0) / 100 or 1
+    goods = 0.0
+    for part in row.get("parts") or []:
+        if not isinstance(part, dict):
+            continue
+        qty = _num(part.get("qty")) if _has(part.get("qty")) else 1
+        goods += _num(part.get("price")) * (qty or 1)
+    missing = []
+    if not all(_has(row.get(k)) for k in ("lenA", "lenB", "lenC")):
+        missing.append("三辺")
+    if not _has(row.get("weight")):
+        missing.append("実重量")
+    if not goods:
+        missing.append("1688単価")
+    if not rate:
+        missing.append("為替")
+    out = {"missing": missing, "cost": None, "profit": None, "profit_rate": None}
+    if missing:
+        return out
+    vol = _num(row["lenA"]) * _num(row["lenB"]) * _num(row["lenC"]) / 6000 * pack
+    kg = max(vol, _num(row["weight"]))
+    sel = row.get("optSel") if isinstance(row.get("optSel"), list) else []
+    opts = sum(p for k, p in _AGENT_OPTIONS.items() if k in sel) + _num(row.get("extra"))
+    china_yen = (goods + _num(s.get("chinaFixed")) + opts) * rate
+    ship_jpy = kg * _num(s.get("shipYuan")) * rate
+    cost = (china_yen + ship_jpy) * (1 + _num(s.get("tariffRate")) / 100)
+    out.update(cost=round(cost), billable_kg=round(kg, 3))
+    if not _has(row.get("price")):
+        out["missing"] = ["売価"]
+        return out
+    price = _num(row["price"])
+    amount = price - _num(row.get("points")) - cost - _num(row.get("fee"))
+    out.update(profit=round(amount), profit_rate=round(amount / price * 100, 1) if price else 0)
+    return out
+
+
+@router.get("/sheet/profit")
+def sheet_profit(workspace: str = "default", db: Session = Depends(get_db)):
+    """枠ごと・行ごとの粗利率（画面と同じ計算）。{枠id: [{asin, cost, profit, profit_rate, missing}]}"""
+    row = db.query(AmazonResearchSheet).filter(
+        AmazonResearchSheet.workspace == workspace).first()
+    if row is None or not row.data:
+        raise HTTPException(404, "シートがありません")
+    data = json.loads(row.data)
+    settings = data.get("settings") or {}
+    out = {}
+    for r in data.get("researches") or []:
+        out[r.get("id")] = [dict(asin=x.get("asin"), **calc_row_profit(x, settings))
+                            for x in r.get("rows") or []]
+    return out
+
+
 @router.put("/sheet")
 def put_sheet(body: SheetIn, workspace: str = "default", db: Session = Depends(get_db)):
     """シート全体を保存する。丸ごと上書きなので、間隔を空けて世代も残す。"""
