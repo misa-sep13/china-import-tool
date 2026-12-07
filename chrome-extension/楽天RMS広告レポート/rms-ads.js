@@ -187,25 +187,49 @@
     }
   }
 
+  // いまRPPに載っている商品と、その入札。入れるのか変えるのかを決めるのに使う
+  async function fetchRppItems() {
+    const out = [];
+    for (let page = 1; page <= 20; page++) {
+      const data = (await (await get(`/rpp/api/items?page=${page}`)).json()).data || {};
+      const got = data.items || [];
+      out.push(...got);
+      const total = Number(data.totalItemTableCount || 0);
+      if (!got.length || out.length >= total) break;
+      await sleep(400);
+    }
+    return out;
+  }
+
   // ツールで「RPPに入れる・入札を変える」を押したものを、RMSへ入れる。
   // 保存の口は1商品ずつ（画面でEnterを押したときと同じ）なので、
-  // 1件ずつ送って、通ったものだけ済みにする。
-  //   PUT /rpp/api/items/update  {"itemMngId":"y135","cpc":"20"}
+  // 1件ずつ送って、通ったものだけ済みにする。中身は同じ形で、
+  // 載っていない商品は add、載っている商品は update と口が分かれる。
+  //   POST /rpp/api/items/add     {"itemMngId":"y141","cpc":"20"}
+  //   PUT  /rpp/api/items/update  {"itemMngId":"y135","cpc":"20"}
   // 広告費が動く操作なので、押された分だけ・押された額だけにする
   async function runBidQueue() {
     const q = await ask("/api/rakuten/ads/bid-queue");
     const items = (q && q.items) || [];
     if (!items.length) return 0;
     setStatus(`入札を入れています（${items.length}件）…`);
+    // いま載っているものを先に引く。引けなければ update として送り、
+    // 「載っていない」と断られたら add でやり直す
+    let listed = null;
+    try {
+      listed = new Set((await fetchRppItems()).map((x) => String(x.itemMngId)));
+    } catch (e) { listed = null; }
     const done = [], failed = [];
     let lastError = "";
     for (const it of items) {
       const mn = String(it.manage_number || "");
       const cpc = String(it.bid || "");
       if (!mn || !cpc) { failed.push(mn); lastError = "管理番号か入札額がありません"; continue; }
+      const isNew = listed ? !listed.has(mn) : false;
       try {
-        const res = await fetch(ORIGIN + "/rpp/api/items/update", {
-          method: "PUT", credentials: "include",
+        const res = await fetch(
+          ORIGIN + (isNew ? "/rpp/api/items/add" : "/rpp/api/items/update"), {
+          method: isNew ? "POST" : "PUT", credentials: "include",
           headers: headers(), body: JSON.stringify({ itemMngId: mn, cpc }),
         });
         const json = await res.json().catch(() => null);
