@@ -518,13 +518,15 @@ def fee_detail(sku: str = "", asin: str = "", db: Session = Depends(get_db)):
     if price <= 0:
         raise HTTPException(400, "出品価格が分からないと手数料は出せません")
     parts = _fetch_fee_parts("A1VC38T7YXB528", ident, price, "asin")
-    rate = (round(parts["referral"] / price, 4)
-            if parts.get("referral") is not None and price > 0 else None)
+    def _r(v):
+        return round(v / price, 4) if v is not None and price > 0 else None
     return {
         "sku": sku, "asin": ident, "selling_price": price,
-        "parts": parts, "fee_rate": rate,
+        "parts": parts,
+        "fee_rate": _r(parts.get("referral")),              # 割引前（これを持つ）
+        "fee_rate_now": _r(parts.get("referral_final")),    # いま実際に引かれている率
         "now_rate": (p.amazon_fee_rate if p else None),
-        "note": ("内訳が取れました" if parts.get("referral") is not None
+        "note": ("内訳が取れました" if parts.get("detail")
                  else "内訳が入っていません（合計だけ。率はこれまでどおりの仮置き）"),
     }
 

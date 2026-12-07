@@ -630,31 +630,52 @@ _FBA_FEE_TYPES = ("FBAFees", "FBAPerUnitFulfillmentFee", "FulfillmentFee",
                   "FBAWeightBasedFee", "FBAPerOrderFulfillmentFee")
 
 
+def _fee_num(d, key) -> Optional[float]:
+    """手数料の金額。0円（全額割引）も意味のある値なので、0を捨てない。"""
+    try:
+        v = ((d or {}).get(key) or {}).get("Amount")
+        return None if v is None else float(v)
+    except (TypeError, ValueError):
+        return None
+
+
 def _extract_fee_parts(fee_data: dict) -> dict:
     """手数料の見積もりを、合計と内訳（販売手数料・FBA配送代行）に分けて返す。
 
     これまでは合計（TotalFeesEstimate）だけ読んでいたので、販売手数料率が
     分からず 10% の仮置きを使っていた。同じ応答の FeeDetailList に
     ReferralFee（販売手数料）が単独で入っているので、そこから出す。
-    内訳が無いカテゴリもあるので、取れなければ None（これまでどおり）。
 
-    FinalFee は割引のあとの金額。新商品特典などで引かれていれば、
-    実際に払う額はこちら。
+    割引前と割引後の2つを返す。
+      FeeAmount … 割引前。新商品特典が切れたら払う額。商品の「実力」はこちら
+      FinalFee  … 割引後。いま実際に引かれている額
+    新商品特典の最中は販売手数料が大きく引かれていて（a015_silver は
+    1,399円に対し 割引後75円＝5.4%）、これを率として持つと、特典が
+    切れたときに利益が急に落ちる。率は割引前で持つ。
+    内訳が無いカテゴリもあるので、取れなければ None（これまでどおり）。
     """
     est = (fee_data.get("payload", {})
            .get("FeesEstimateResult", {})
            .get("FeesEstimate", {}) or {})
     out = {"total": _positive_float(est.get("TotalFeesEstimate", {}).get("Amount")),
-           "referral": None, "fba": None}
+           "referral": None, "referral_final": None,
+           "fba": None, "fba_final": None, "detail": []}
     for d in est.get("FeeDetailList") or []:
         kind = str(d.get("FeeType") or "")
-        amt = _positive_float((d.get("FinalFee") or d.get("FeeAmount") or {}).get("Amount"))
-        if amt is None:
+        pre, fin = _fee_num(d, "FeeAmount"), _fee_num(d, "FinalFee")
+        out["detail"].append({"type": kind, "before": pre, "after": fin})
+        if pre is None and fin is None:
             continue
+        if pre is None:
+            pre = fin
+        if fin is None:
+            fin = pre
         if kind == "ReferralFee":
-            out["referral"] = (out["referral"] or 0) + amt
+            out["referral"] = (out["referral"] or 0) + pre
+            out["referral_final"] = (out["referral_final"] or 0) + fin
         elif kind in _FBA_FEE_TYPES:
-            out["fba"] = (out["fba"] or 0) + amt
+            out["fba"] = (out["fba"] or 0) + pre
+            out["fba_final"] = (out["fba_final"] or 0) + fin
     return out
 
 
@@ -672,7 +693,8 @@ def _fetch_fee_parts(mp: str, identifier: str, selling_price: float,
                      identifier_type: str) -> dict:
     """手数料の見積もりを、合計と内訳で取る。"""
     if not identifier:
-        return {"total": None, "referral": None, "fba": None}
+        return {"total": None, "referral": None, "referral_final": None,
+                "fba": None, "fba_final": None, "detail": []}
     if identifier_type == "asin":
         path = f"/products/fees/v0/items/{urllib.parse.quote(identifier, safe='')}/feesEstimate"
     else:
@@ -713,7 +735,8 @@ def _fetch_price_and_fee_one(sku: str, asin: str = "", fallback_price: Optional[
     mp = "A1VC38T7YXB528"
     selling_price = None
     fba_fee = None
-    parts = {"total": None, "referral": None, "fba": None}
+    parts = {"total": None, "referral": None, "referral_final": None,
+             "fba": None, "fba_final": None, "detail": []}
     price_source = None
     fee_source = None
 
@@ -1270,7 +1293,8 @@ def fetch_prices_and_fees(
         for f in as_completed(futures):
             sku, selling_price, fba_fee, price_source, fee_source, parts = f.result()
             # 販売手数料が単独で取れたら、出品価格に対する率を出す。
-            # これが商品ごとの本当の手数料率（10%の仮置きの代わり）
+            # これが商品ごとの本当の手数料率（10%の仮置きの代わり）。
+            # 新商品特典で引かれる前の額で出す（特典が切れても動かない率）
             rate = None
             if parts.get("referral") is not None and (selling_price or 0) > 0:
                 rate = round(parts["referral"] / selling_price, 4)
