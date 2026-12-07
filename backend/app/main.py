@@ -1976,6 +1976,60 @@ async def _card_from_mf():
                   f"カードの利用を取り込めませんでした：{e}", status="error")
 
 
+async def _billing_parse_tick():
+    """書類タブの請求書を読み直す。週1回。
+
+    楽天の内訳書もヤマトの請求書も、書類タブに入れるだけでは
+    計上されない。読み込みのボタンが画面に無かったため、誰も
+    走らせていなかった（2026年11月のヤマト送料668,972円が抜けていた）。
+    """
+    def _run():
+        from app.core.database import SessionLocal
+        from app.services.accounting_tick import billing_tick
+        db = SessionLocal()
+        try:
+            return billing_tick(db)
+        finally:
+            db.close()
+    try:
+        out = await asyncio.to_thread(_run)
+        if out and not out.get("skipped"):
+            logger.info(f"[scheduler] 請求書の読み込み: {out}")
+            _log_auto("billing_parse", "both",
+                      f"請求書を読み直しました（楽天・ヤマト {out.get('billing_lines', 0)}行／"
+                      f"卸 {out.get('wholesale_lines', 0)}行）")
+    except Exception as e:
+        logger.warning(f"[scheduler] 請求書の読み込みでエラー: {e}")
+        _log_auto("billing_parse", "both",
+                  f"請求書を読めませんでした：{e}", status="error")
+
+
+async def _manual_carry_tick():
+    """「毎月」印を付けた固定費を、前月から写す。1日1回。
+
+    家賃・人件費・法定福利費は毎月同じ額なので手で入れ直す意味がない。
+    金額が変わるもの（KANATA外注費・切手代）は印が付いていないので写らない。
+    """
+    def _run():
+        from app.core.database import SessionLocal
+        from app.services.accounting_tick import carry_tick
+        db = SessionLocal()
+        try:
+            return carry_tick(db)
+        finally:
+            db.close()
+    try:
+        out = await asyncio.to_thread(_run)
+        if out and out.get("copied"):
+            logger.info(f"[scheduler] 固定費の写し: {out}")
+            _log_auto("manual_carry", "both",
+                      f"「毎月」の固定費を{out['copied']}行入れました")
+    except Exception as e:
+        logger.warning(f"[scheduler] 固定費の写しでエラー: {e}")
+        _log_auto("manual_carry", "both",
+                  f"固定費を写せませんでした：{e}", status="error")
+
+
 async def _taotaro_videos():
     """タオタロウから届いた動画を、チャットワークの北田しずくさんへ流す。
 
@@ -2168,6 +2222,14 @@ async def _scheduler_loop():
         if tick % 60 == 50:
             await _job("Vineのあとの広告", _ads_after_vine())
             await _job("Vineの出し忘れ見張り", _vine_watch())
+        # 1時間ごとに見に行き、前回から160時間（約1週間）経っていたら走る。
+        # 書類タブの請求書を読み直す。請求書は月1回しか来ないので週1で足りる
+        if tick % 60 == 25:
+            await _job("請求書の読み込み", _billing_parse_tick())
+        # 1時間ごとに見に行き、前回から20時間経っていたら走る。
+        # 「毎月」印の固定費を前月から写す
+        if tick % 60 == 30:
+            await _job("固定費の写し", _manual_carry_tick())
         # 1時間ごと: 楽天のSSクーポン自動作成と、RPPの見張り。
         # RPPは日予算が無いので、在庫0の商品に広告が当たり続けないようにする
         if tick % 60 == 55:

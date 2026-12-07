@@ -1,0 +1,30 @@
+name: Monthly Rakuten Sales Import
+
+on:
+  schedule:
+    # 毎月4日 18:00 UTC（= JST 5日 3:00）。前月ぶんを取り込む。
+    # 月初すぐだと返品・キャンセルの確定が追いつかないので数日おく
+    - cron: '0 18 4 * *'
+  workflow_dispatch:
+    inputs:
+      period:
+        description: '取り込む月（YYYY-MM）。空なら前月'
+        required: false
+        default: ''
+
+jobs:
+  import:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.12'
+      - name: Install deps
+        run: pip install httpx
+      - name: 前月の売上を受注APIから取り込む
+        env:
+          BACKEND_URL: ${{ secrets.BACKEND_URL }}
+          AUTH_SERVICE_TOKEN: ${{ secrets.AUTH_SERVICE_TOKEN }}
+          PERIOD: ${{ inputs.period }}
+        run: python scripts/sync_rakuten_monthly_sales.py

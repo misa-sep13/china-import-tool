@@ -557,6 +557,10 @@ async def import_sales_month(
     period: str = Form(...),
     order_file: list[UploadFile] = File(None),
     use_api: Optional[str] = Form(None),
+    # GitHub Actionsから受注の明細行をそのまま送るとき。
+    # 受注APIの取得はメモリを食い、Render(512MB)ではOOMするので外で取る
+    order_rows_json: Optional[str] = Form(None),
+    keep_manual_ads: Optional[str] = Form(None),
     # RPPは通常枠・拡張枠(RPP-EXP)でファイルが分かれるので複数受け取る。
     # 1つしか入らないと、入れなかったぶんの広告費が丸ごと抜けて利益が多く出る
     rpp_file: list[UploadFile] = File(None),
@@ -568,7 +572,24 @@ async def import_sales_month(
     order_rows = []
     order_names = []
     api_fields = None
-    if use_api in ("1", "true", "on"):
+    if keep_manual_ads in ("1", "true", "on"):
+        # 自動取込用。手で入れたクーポン広告・アフィリエイトのCSVがある月は
+        # 触らない（受注だけ入れ直すと、その広告費が丸ごと消えてしまう）
+        cur = (db.query(RakutenSalesImport)
+               .filter(RakutenSalesImport.period == period).first())
+        if cur and (cur.coupon_ad_file_name or cur.affiliate_file_name):
+            return {"skipped": True,
+                    "reason": "手で入れた広告のCSVがあるので触りません",
+                    "import": _sales_import_out(cur)}
+    if order_rows_json:
+        try:
+            order_rows = json.loads(order_rows_json)
+        except Exception:
+            raise HTTPException(400, "受注データ（JSON）が読めません")
+        if not isinstance(order_rows, list) or not order_rows:
+            raise HTTPException(400, "受注データ（JSON）が空です")
+        order_names.append(f"受注API（{len(order_rows)}行）")
+    elif use_api in ("1", "true", "on"):
         # 受注データはRMSから落とさず、受注APIから作る。列の形はCSVと同じ
         from app.services import rakuten_rms
         st = _get_or_create_settings(db)
