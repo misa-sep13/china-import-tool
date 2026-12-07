@@ -75,3 +75,9 @@
   （`GET /api/rakuten/growth/item-daily/missing`、前日まで最大35日）を聞いて、その日の
   `/access/item/get-item-list/` を読み `/api/rakuten/growth/item-daily` へ送る。読むだけ。
 - 商品ごとのアクセス人数・転換率・売上・客単価・お気に入り・在庫・滞在時間が1日単位で貯まる。
+
+## 1.7：Amazonの検索1ページ目（amazon-serp.js）
+- リサーチの精査で「1ページ目に似た商品が何個あるか」を見るため。Claude in ChromeではAmazonを開けなくなったので、この拡張が代わりに読む。
+- 5分ごとにツールの `/api/amazon-serp/queue` を見て、頼まれたキーワードがあれば `https://www.amazon.co.jp/?crk_serp=1` を裏で開く。
+- その画面から `/s?k=キーワード` を読み、商品ごとに「順位・ASIN・商品名・写真・広告か・primeか・価格・星・レビュー数」を `/api/amazon-serp/result` へ送る。終わったら画面を閉じる（20分で強制的に閉じる）。
+- 読むだけで、何も押さない・買わない。印（crk_serp）の無いAmazonの画面では何もしない。

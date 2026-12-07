@@ -244,3 +244,52 @@ chrome.runtime.onMessage.addListener((msg, sender) => {
     if (list.includes(sender.tab.id)) closeTab(sender.tab.id);
   });
 });
+
+// ---- Amazonの検索1ページ目（リサーチの精査用） ----
+// ツールに「このキーワードの1ページ目を見たい」が入っていたら、裏でAmazonを開いて
+// amazon-serp.js に読ませる。精査の途中で待たせないよう、5分ごとに見に行く。
+const SERP_URL = "https://www.amazon.co.jp/?crk_serp=1";
+const SERP_EVERY_MIN = 5;
+const SERP_CLOSE_MIN = 20;
+
+function ensureSerpAlarm() {
+  chrome.alarms.get("serp-check", (a) => {
+    if (!a) chrome.alarms.create("serp-check", { delayInMinutes: 1, periodInMinutes: SERP_EVERY_MIN });
+  });
+}
+chrome.runtime.onInstalled.addListener(ensureSerpAlarm);
+chrome.runtime.onStartup.addListener(ensureSerpAlarm);
+ensureSerpAlarm();
+
+async function closeSerp() {
+  const { serp_tab } = await chrome.storage.local.get(["serp_tab"]);
+  if (serp_tab) await chrome.tabs.remove(serp_tab).catch(() => {});
+  await chrome.storage.local.remove("serp_tab");
+}
+
+chrome.alarms.onAlarm.addListener(async (alarm) => {
+  if (alarm.name === "serp-close") { closeSerp(); return; }
+  if (alarm.name !== "serp-check") return;
+  try {
+    const cfg = await chrome.storage.local.get(["token", "auto", "backend"]);
+    if (!cfg.token || cfg.auto === false) return;
+    const { serp_tab } = await chrome.storage.local.get(["serp_tab"]);
+    if (serp_tab && await chrome.tabs.get(serp_tab).catch(() => null)) return;  // 読んでいる途中
+    const base = cfg.backend || DEFAULT_BACKEND_BG;
+    const res = await fetch(`${base}/api/amazon-serp/queue`,
+      { headers: { Authorization: `Bearer ${cfg.token}` } });
+    const q = res.ok ? await res.json() : null;
+    if (!q || !(q.keywords || []).length) return;
+    const tab = await chrome.tabs.create({ url: SERP_URL, active: false });
+    await chrome.storage.local.set({ serp_tab: tab.id });
+    chrome.alarms.create("serp-close", { delayInMinutes: SERP_CLOSE_MIN });
+  } catch (e) { /* 次の回にやる */ }
+});
+
+chrome.runtime.onMessage.addListener((msg, sender) => {
+  if (msg && msg.type === "serp-finished" && sender.tab) {
+    chrome.storage.local.get(["serp_tab"]).then(({ serp_tab }) => {
+      if (serp_tab === sender.tab.id) closeSerp();
+    });
+  }
+});

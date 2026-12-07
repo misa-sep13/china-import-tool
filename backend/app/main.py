@@ -16,6 +16,7 @@ from app.api.routes import card_expense
 from app.api.routes import rakuten_shipping_daily
 from app.api.routes import amazon_sales
 from app.api.routes import season as season_routes
+from app.api.routes import amazon_serp as amazon_serp_routes
 from app.api.routes import rakuten_ads
 from app.api.routes import inventory_snapshots
 from app.api.routes import material_costs
@@ -84,6 +85,7 @@ from app.models import page_snapshot as page_snapshot_models
 from app.models import secretary as secretary_models
 from app.models import amazon_money as amazon_money_models
 from app.models import market_trend as market_trend_models
+from app.models import amazon_serp as amazon_serp_models
 
 def _migrate():
     from sqlalchemy import text, inspect
@@ -2541,6 +2543,7 @@ app.include_router(card_expense.router, prefix="/api")
 app.include_router(rakuten_shipping_daily.router, prefix="/api")
 app.include_router(amazon_sales.router, prefix="/api")
 app.include_router(season_routes.router, prefix="/api")
+app.include_router(amazon_serp_routes.router, prefix="/api")
 app.include_router(rakuten_ads.router, prefix="/api")
 from app.api.routes import rakuten_growth
 app.include_router(rakuten_growth.router, prefix="/api")
