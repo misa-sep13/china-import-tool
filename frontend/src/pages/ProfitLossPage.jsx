@@ -198,8 +198,58 @@ export default function ProfitLossPage({ share = '' }) {
   const share_ = v => (v == null || !pl?.totals?.sales
     ? null : Math.round((v / pl.totals.sales) * 1000) / 10)
 
+  // 販路ごとにまとめる。楽天とAmazonの行が混ざって並ぶと、
+  // どちらの販路の費用なのか見ただけでは分からなくなるため。
+  // 片方しか無い月はまとめずにそのまま並べる（余計な見出しを出さない）
+  const CH_LABEL = { rakuten: '楽天', amazon: 'Amazon', '': '共通（出荷・その他）' }
+  const CH_ORDER = ['rakuten', 'amazon', '']
+
   const section = key => {
     const rows = pl.sections[key] || []
+    const chs = CH_ORDER.filter(c => rows.some(r => (r.ch || '') === c))
+    const grouped = chs.length > 1 && rows.length > 2
+
+    const row = (r, i) => {
+      const k = `${key}-${i}`
+      const has = (r.details || []).length > 0
+      const isOpen = allOpen || open[k]
+      // まとめた中では「楽天 広告」ではなく「広告」でよい
+      const label = grouped && r.ch
+        ? r.label.replace(/^(楽天|Amazon)\s*/, '') : r.label
+      return (
+        <Fragment key={k}>
+          <tr style={{ borderBottom: '1px solid #f1f5f9', cursor: has ? 'pointer' : undefined }}
+            onClick={() => has && setOpen(o => ({ ...o, [k]: !isOpen }))}>
+            <td style={{ padding: `4px 10px 4px ${grouped ? 36 : 22}px` }}>
+              <span style={{ display: 'inline-block', width: 14, color: '#64748b', fontSize: 11 }}>
+                {has ? (isOpen ? '▼' : '▶') : ''}
+              </span>
+              {label}
+              {r.note && <div style={{ fontSize: 11, color: '#b45309', marginLeft: 14 }}>{r.note}</div>}
+            </td>
+            <td style={{ padding: '4px 10px', fontSize: 11, color: '#94a3b8', whiteSpace: 'nowrap' }}>{r.source}</td>
+            <td style={{ padding: '4px 10px', textAlign: 'right', whiteSpace: 'nowrap' }}>{yen(r.amount)}</td>
+            <td style={{ padding: '4px 10px', textAlign: 'right', whiteSpace: 'nowrap',
+              fontSize: 11, color: '#94a3b8' }}>
+              {share_(r.amount) == null ? '' : `${share_(r.amount)}%`}
+            </td>
+          </tr>
+          {has && isOpen && r.details.map((x, j) => (
+            <tr key={j} style={{ background: '#f8fafc', fontSize: 12,
+              color: x.head ? '#334155' : '#475569' }}>
+              <td style={{ padding: `2px 10px 2px ${grouped ? 64 : 50}px`, fontWeight: x.head ? 700 : 400 }} colSpan={2}>
+                {x.label}
+                {x.note && <span style={{ marginLeft: 8, fontSize: 11, color: '#94a3b8' }}>{x.note}</span>}
+              </td>
+              <td style={{ padding: '2px 10px', textAlign: 'right', whiteSpace: 'nowrap',
+                fontWeight: x.head ? 700 : 400 }}>{yen(x.amount)}</td>
+              <td />
+            </tr>
+          ))}
+        </Fragment>
+      )
+    }
+
     return (
       <>
         <tr><td colSpan={4} style={{ padding: '10px 10px 2px', fontWeight: 700, color: '#334155' }}>
@@ -208,40 +258,26 @@ export default function ProfitLossPage({ share = '' }) {
         {rows.length === 0 && (
           <tr><td colSpan={4} style={{ padding: '2px 22px', color: '#94a3b8', fontSize: 12 }}>なし</td></tr>
         )}
-        {rows.map((r, i) => {
-          const k = `${key}-${i}`
-          const has = (r.details || []).length > 0
-          const isOpen = allOpen || open[k]
+        {!grouped && rows.map((r, i) => row(r, i))}
+        {grouped && chs.map(c => {
+          const mine = rows.map((r, i) => [r, i]).filter(([r]) => (r.ch || '') === c)
+          const sub = mine.reduce((a, [r]) => a + (r.amount || 0), 0)
           return (
-            <Fragment key={k}>
-              <tr style={{ borderBottom: '1px solid #f1f5f9', cursor: has ? 'pointer' : undefined }}
-                onClick={() => has && setOpen(o => ({ ...o, [k]: !isOpen }))}>
-                <td style={{ padding: '4px 10px 4px 22px' }}>
-                  <span style={{ display: 'inline-block', width: 14, color: '#64748b', fontSize: 11 }}>
-                    {has ? (isOpen ? '▼' : '▶') : ''}
-                  </span>
-                  {r.label}
-                  {r.note && <div style={{ fontSize: 11, color: '#b45309', marginLeft: 14 }}>{r.note}</div>}
+            <Fragment key={`${key}-ch-${c || 'common'}`}>
+              <tr style={{ background: '#f8fafc', borderTop: '1px solid #e2e8f0' }}>
+                <td style={{ padding: '4px 10px 4px 22px', fontWeight: 600, color: '#475569' }}>
+                  {CH_LABEL[c]}
+                  <span style={{ marginLeft: 6, fontSize: 11, color: '#94a3b8' }}>{mine.length}</span>
                 </td>
-                <td style={{ padding: '4px 10px', fontSize: 11, color: '#94a3b8', whiteSpace: 'nowrap' }}>{r.source}</td>
-                <td style={{ padding: '4px 10px', textAlign: 'right', whiteSpace: 'nowrap' }}>{yen(r.amount)}</td>
+                <td />
                 <td style={{ padding: '4px 10px', textAlign: 'right', whiteSpace: 'nowrap',
-                  fontSize: 11, color: '#94a3b8' }}>
-                  {share_(r.amount) == null ? '' : `${share_(r.amount)}%`}
+                  fontWeight: 600, color: '#475569' }}>{yen(sub)}</td>
+                <td style={{ padding: '4px 10px', textAlign: 'right', whiteSpace: 'nowrap',
+                  fontSize: 11, color: '#94a3b8', fontWeight: 600 }}>
+                  {share_(sub) == null ? '' : `${share_(sub)}%`}
                 </td>
               </tr>
-              {has && isOpen && r.details.map((x, j) => (
-                <tr key={j} style={{ background: '#f8fafc', fontSize: 12,
-                  color: x.head ? '#334155' : '#475569' }}>
-                  <td style={{ padding: '2px 10px 2px 50px', fontWeight: x.head ? 700 : 400 }} colSpan={2}>
-                    {x.label}
-                    {x.note && <span style={{ marginLeft: 8, fontSize: 11, color: '#94a3b8' }}>{x.note}</span>}
-                  </td>
-                  <td style={{ padding: '2px 10px', textAlign: 'right', whiteSpace: 'nowrap',
-                    fontWeight: x.head ? 700 : 400 }}>{yen(x.amount)}</td>
-                  <td />
-                </tr>
-              ))}
+              {mine.map(([r, i]) => row(r, i))}
             </Fragment>
           )
         })}

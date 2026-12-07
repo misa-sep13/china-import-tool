@@ -419,8 +419,12 @@ def profit_and_loss(ym: str, tax: str = "ex", db: Session = Depends(get_db)):
     def add(sec, label, amount, source, note="", details=None):
         if amount is None or round(amount) == 0:
             return
+        # 販路ごとにまとめて見せるための印。行の名前から決める
+        # （「楽天 広告」「Amazon 広告」のように頭に販路が付いている）
+        ch = ("rakuten" if label.startswith("楽天") else
+              "amazon" if label.startswith("Amazon") else "")
         sections[sec].append({"label": label, "amount": round(amount),
-                              "source": source, "note": note,
+                              "source": source, "note": note, "ch": ch,
                               # ▼で開く内訳。合計と同じ基準（税抜／税込）に揃えてある
                               "details": [x for x in (details or [])
                                           if x.get("head") or x.get("amount") is None
