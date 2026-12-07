@@ -842,7 +842,16 @@ export default function CreateSendOrder({ onCreated, channel = 'amazon' } = {}) 
                     </div>
                   </div>
                 </td>
-                <td style={{ ...td, textAlign: 'right', fontSize: 13, fontWeight: 600 }}>{r.quantity}</td>
+                <td style={{ ...td, textAlign: 'right', fontSize: 13, fontWeight: 600 }}>
+                  {r.quantity}
+                  {/* 付属品の注文の数量は仕入先の単位（10巻で1つ など）。
+                      セット組みに使えるのは掛け算したあとの数なので、併記する */}
+                  {k?.pack_size > 1 && (
+                    <div style={{ fontSize: 10, fontWeight: 400, color: C.sub }}>
+                      ×{k.pack_size}入＝{r.quantity * k.pack_size}個
+                    </div>
+                  )}
+                </td>
                 <td style={{ ...td, whiteSpace: 'nowrap', color: d !== null && d >= 70 ? C.bad : C.sub }}>
                   {d === null ? '—' : `${d}日`}
                   {d !== null && d >= 70 && <div style={{ fontSize: 10 }}>無料保管あと{Math.max(0, 90 - d)}日</div>}

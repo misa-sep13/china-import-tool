@@ -112,6 +112,39 @@ def _norm(s: str) -> str:
 _ON_THE_WAY = {1, 2, 3, 7, 9}
 
 
+def pack_sizes(db) -> dict:
+    """付属品ごとの入数（仕入先の1つに何個入っているか）。{付属品SKU: 入数}
+
+    タオタロウの注文の「数量」は仕入先のページの単位で入っている。
+    a030 の替えロールは「10巻で1つ」のページなので、10個の注文は
+    10巻ではなく100巻。必要数（本体1つに2巻）は巻で数えているため、
+    そのまま比べると足りないことになり、配送依頼が止まっていた。
+    発注のときは accessories.order_qty が入数で割っている。
+    こちらは逆に、届いた数に入数を掛けて巻に直す。
+    """
+    import json as _json
+    out = {}
+    rows = list(db.query(Product).filter(Product.is_active == True).all())   # noqa: E712
+    rows += list(db.query(RakutenProduct)
+                 .filter(RakutenProduct.is_active == True).all())            # noqa: E712
+    for p in rows:
+        try:
+            lst = _json.loads(getattr(p, "purchase_components", None) or "[]") or []
+        except (ValueError, TypeError):
+            continue
+        for x in lst if isinstance(lst, list) else []:
+            c = str((x or {}).get("sku") or "").strip()
+            if not c:
+                continue
+            try:
+                n = int(float((x or {}).get("pack_size") or 1))
+            except (TypeError, ValueError):
+                n = 1
+            if n > 1:
+                out[c] = max(out.get(c, 1), n)
+    return out
+
+
 def set_tables(db):
     """セット組みを見るための表。
 
@@ -182,6 +215,7 @@ def make_classifier(db):
             k = (k or "").strip()
             if k:
                 rk.setdefault(k, r)
+    packs = pack_sizes(db)   # 付属品の入数（仕入先の1つに何個入っているか）
     # 付属品 → 使う本体（画面で本体のすぐ下に並べるため）
     parent_of = {}
     for b, lst in comps_of.items():
@@ -296,6 +330,9 @@ def make_classifier(db):
                         else channel(parent_of.get(key, key), o) or "amazon"),
             # 付属品は本体のすぐ下に並べる
             "group": parent_of.get(key, key) if kind == "component" else key,
+            # 仕入先の1つに何個入っているか。注文の数量は仕入先の単位なので、
+            # 画面では「10（10個入り＝100個）」と出して取り違えを防ぐ
+            "pack_size": packs.get(key, 1) if kind == "component" else 1,
         }
         return kind, key, info
 
@@ -334,6 +371,9 @@ def send_check(db, oids: list, pages: int = 5) -> dict:
       problems [{level: error/warn, text, add_oids}]
     """
     prods, comps, comps_of, classify = make_classifier(db)
+    # 付属品の注文の数量は仕入先の単位（10巻で1つ など）。必要数は個で
+    # 数えているので、届いた数に入数を掛けてそろえる
+    pack = pack_sizes(db)
     picked = {int(x) for x in (oids or [])}
 
     kinds, arrived, coming = {}, [], {}
@@ -349,7 +389,9 @@ def send_check(db, oids: list, pages: int = 5) -> dict:
                 arrived.append((o, kind, key))
             elif st in _ON_THE_WAY and kind == "component":
                 coming.setdefault(key, []).append(
-                    f"注文{o.get('oid')} {int(o.get('quantity') or 0)}個（{o.get('state_label') or ''}）")
+                    f"注文{o.get('oid')} "
+                    f"{int(o.get('quantity') or 0) * pack.get(key, 1)}個"
+                    f"（{o.get('state_label') or ''}）")
         if not d.get("has_more_pages"):
             break
 
@@ -370,7 +412,7 @@ def send_check(db, oids: list, pages: int = 5) -> dict:
         if k == "body":
             body_pcs[s] = body_pcs.get(s, 0) + q
         elif k == "component":
-            have[s] = have.get(s, 0) + q
+            have[s] = have.get(s, 0) + q * pack.get(s, 1)
         elif k == "unknown":
             problems.append({"level": "warn", "add_oids": [], "text":
                 f"{_what(o)}：管理番号「{s}」が商品マスタにありません。"
@@ -406,7 +448,7 @@ def send_check(db, oids: list, pages: int = 5) -> dict:
         for o, k, s in arrived:
             if k == "component" and s == c and o.get("oid") not in picked and more < n:
                 add.append(o.get("oid"))
-                more += int(o.get("quantity") or 0)
+                more += int(o.get("quantity") or 0) * pack.get(c, 1)
         text = (f"セット組みの付属品 {label} が足りません：{h}/{n}個"
                 f"（使う本体：{'、'.join(users[c])}）。")
         if more >= n:
@@ -444,6 +486,7 @@ def set_check(db, pages: int = 5) -> list:
     prods, comps, comps_of, as_component = set_tables(db)
     if not comps_of:
         return []
+    pack = pack_sizes(db)   # 届いた付属品の数量を「個」に直すための入数
 
     body_pcs, have, coming, wrongs = {}, {}, {}, {}
     for page in range(1, max(1, pages) + 1):
@@ -462,10 +505,10 @@ def set_check(db, pages: int = 5) -> list:
                     wrongs.setdefault(c, []).append(
                         {"oid": o.get("oid"), "out_id": oid_sku, "qty": qty})
                 if st == 4:
-                    have[c] = have.get(c, 0) + qty
+                    have[c] = have.get(c, 0) + qty * pack.get(c, 1)
                 elif st in _ON_THE_WAY:
                     coming.setdefault(c, []).append({
-                        "oid": o.get("oid"), "qty": qty,
+                        "oid": o.get("oid"), "qty": qty * pack.get(c, 1),
                         "state": o.get("state_label") or "",
                         "out_id": str(o.get("out_id") or "").strip(),
                     })
