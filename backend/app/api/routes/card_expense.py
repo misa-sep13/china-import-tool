@@ -26,19 +26,27 @@ MANUAL_GROUPS = {
     "fixed": "固定費",
     "non_op_in": "営業外収益",
     "non_op_out": "営業外費用",
+    # 経常利益の下。6月決算なので月次は概算でよい
+    "tax": "法人税等",
 }
 
 # 利益表で使っていた行。手入力の候補として画面に出す
 MANUAL_SUGGEST = [
     ("sales", "メルカリ"),
     ("cogs", "KANATA外注費"), ("fixed", "家賃（就労支援倉庫）"),
-    ("variable", "人件費"), ("variable", "通勤手当"), ("variable", "社保・雇保"),
+    # 人件費・社保は、売れても売れなくても同じだけ出ていくので固定費。
+    # 変動費に入れておくと限界利益（固定費をまかなえているか）が読めない
+    ("fixed", "人件費"), ("fixed", "役員報酬"), ("fixed", "通勤手当"),
+    ("fixed", "社保・雇保"), ("fixed", "法定福利費"),
     ("variable", "振込手数料"), ("variable", "別納送料"), ("variable", "EMS通関料"),
     ("variable", "郵便書簡"), ("variable", "送料用切手代"), ("variable", "材料費"),
-    ("variable", "廃棄損（商品の不良）"), ("variable", "雑費"),
+    ("variable", "雑費"),
+    # 在庫評価減・廃棄は、売った物の原価と同じ性質なので売上原価に入れる
+    ("cogs", "在庫評価減（廃棄・値引処分）"), ("cogs", "廃棄損（商品の不良）"),
     ("fixed", "その他固定費"),
     ("non_op_in", "ヤマト補填"), ("non_op_in", "雑収入"),
     ("non_op_out", "支払利息"),
+    ("tax", "法人税等（概算）"),
 ]
 
 
@@ -405,7 +413,8 @@ def profit_and_loss(ym: str, tax: str = "ex", db: Session = Depends(get_db)):
 
     s = next((x for x in monthly_summary(months=36, db=db)["months"] if x["ym"] == ym), None)
 
-    sections = {k: [] for k in ("sales", "cogs", "variable", "fixed", "non_op_in", "non_op_out")}
+    sections = {k: [] for k in ("sales", "cogs", "variable", "fixed",
+                                "non_op_in", "non_op_out", "tax")}
 
     def add(sec, label, amount, source, note="", details=None):
         if amount is None or round(amount) == 0:
@@ -592,6 +601,8 @@ def profit_and_loss(ym: str, tax: str = "ex", db: Session = Depends(get_db)):
     sga_total = tot["variable"] + tot["fixed"]
     operating = gross - sga_total
     ordinary = operating + tot["non_op_in"] - tot["non_op_out"]
+    # 税引後当期純利益。法人税等は手入力（6月決算なので月次は概算）
+    net = ordinary - tot["tax"]
     pct = (lambda v: round(v / sales * 100, 1) if sales else None)
     return {
         "ym": ym,
@@ -604,7 +615,8 @@ def profit_and_loss(ym: str, tax: str = "ex", db: Session = Depends(get_db)):
         "marginal_profit": marginal, "marginal_rate": pct(marginal),
         "sga": sga_total,
         "operating_profit": operating, "operating_rate": pct(operating),
-        "ordinary_profit": ordinary,
+        "ordinary_profit": ordinary, "ordinary_rate": pct(ordinary),
+        "net_profit": net, "net_rate": pct(net),
         "inventory": ({"begin": s.get("inventory_begin"), "end": s.get("inventory_end")}
                       if s else None),
     }

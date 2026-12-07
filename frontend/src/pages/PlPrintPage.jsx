@@ -26,6 +26,7 @@ const SECTION = {
   fixed: '固定費',
   non_op_in: '営業外収益',
   non_op_out: '営業外費用',
+  tax: '法人税等',
 }
 
 function monthRange(from, to) {
@@ -221,6 +222,12 @@ export default function PlPrintPage() {
           {rateRow('　売上総利益率', ym => data[ym]?.gross_profit, 'gross_rate')}
 
           {section('variable')}
+          <tr className="big">
+            <td>限界利益（売上総利益−変動費）</td>
+            {cells(ym => data[ym]?.marginal_profit)}
+          </tr>
+          {rateRow('　限界利益率', ym => data[ym]?.marginal_profit, 'marginal_rate')}
+
           {section('fixed')}
           <tr className="sub">
             <td>販売管理費 計（変動費＋固定費）</td>
@@ -240,6 +247,13 @@ export default function PlPrintPage() {
             <td>経常利益</td>
             {cells(ym => data[ym]?.ordinary_profit)}
           </tr>
+
+          {section('tax')}
+          <tr className="big">
+            <td>税引後当期純利益</td>
+            {cells(ym => data[ym]?.net_profit)}
+          </tr>
+          {rateRow('　当期純利益率', ym => data[ym]?.net_profit, 'net_rate')}
         </tbody>
       </table>
 

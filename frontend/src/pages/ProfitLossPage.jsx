@@ -21,6 +21,7 @@ const SECTION = {
   fixed: '固定費',
   non_op_in: '営業外収益',
   non_op_out: '営業外費用',
+  tax: '法人税等',
 }
 
 function recentMonths(n = 18) {
@@ -319,7 +320,9 @@ export default function ProfitLossPage({ share = '' }) {
                 {line('営業利益', pl.operating_profit, { strong: true, color: true, rate: pl.operating_rate })}
                 {section('non_op_in')}
                 {section('non_op_out')}
-                {line('経常利益', pl.ordinary_profit, { strong: true, color: true })}
+                {line('経常利益', pl.ordinary_profit, { strong: true, color: true, rate: pl.ordinary_rate })}
+                {section('tax')}
+                {line('税引後当期純利益', pl.net_profit, { strong: true, color: true, rate: pl.net_rate })}
               </tbody>
             </table>
           </div>
