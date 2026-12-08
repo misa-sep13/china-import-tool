@@ -143,6 +143,13 @@ export default function AdsOpsPanel() {
         <button style={{ ...btn('#475569'), marginLeft: 8 }} onClick={pull}>60日分を取り込む</button>
         {s.weekly_pause_until && <span style={{ color: '#b91c1c' }}>　毎週の調整は {s.weekly_pause_until} まで休み</span>}
       </div>
+      {Object.keys(s.serving_alert?.statuses || {}).length > 0 && (
+        <div style={{ background: '#fee2e2', color: '#991b1b', padding: 10, borderRadius: 6, fontSize: 13, marginBottom: 10, fontWeight: 600 }}>
+          🚨 広告が出ていません：{Object.entries(s.serving_alert.statuses).map(([k, n]) =>
+            `${s.serving_ja?.[k] || k}（${n}件）`).join('・')}
+          <span style={{ fontWeight: 400 }}>（{when(s.serving_alert.at)} 時点）</span>
+        </div>
+      )}
       {msg && <div style={{ background: '#f1f5f9', padding: 8, borderRadius: 6, fontSize: 13, marginBottom: 10 }}>{msg}</div>}
 
       <table style={{ width: '100%', borderCollapse: 'collapse' }}>

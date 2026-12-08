@@ -1569,6 +1569,8 @@ def ads_ops_status():
             "runs": [{"run_id": r[0], "job": r[1], "mode": r[2],
                       "at": r[3].isoformat() if r[3] else None, "count": r[4]} for r in runs],
             "bg": _OPS_JOBS,
+            "serving_alert": ads_ops._get(db, "serving_alert"),
+            "serving_ja": ads_ops._SERVING_JA,
         }
     finally:
         db.close()

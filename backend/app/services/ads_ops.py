@@ -1349,6 +1349,36 @@ def tick(db: Session) -> dict:
     return done
 
 
+_SERVING_JA = {
+    "ADVERTISER_PAYMENT_FAILURE": "広告の支払いに失敗しています（広告コンソールの「お支払い」でカードを直してください）",
+    "ADVERTISER_EXCEED_SPENDS_LIMIT": "広告費の上限に届いています",
+    "ADVERTISER_ACCOUNT_OUT_OF_BUDGET": "アカウントの予算を使い切っています",
+    "ADVERTISER_POLICING_SUSPENDED": "広告アカウントが停止されています",
+}
+
+
+def check_serving(ctx) -> dict:
+    """広告が出ていない理由（支払いの失敗など）を見張る。全部の広告が止まるので1日1回LINEで知らせる。"""
+    bad = defaultdict(int)
+    for a in ctx.pads:
+        if a.get("state") != "ENABLED":
+            continue
+        st = ((a.get("extendedData") or {}).get("servingStatus") or "").upper()
+        if st.startswith("ADVERTISER_"):
+            bad[st] += 1
+    info = {"day": ctx.today.isoformat(), "at": ctx.now.isoformat(), "statuses": dict(bad)}
+    prev = _get(ctx.db, "serving_alert") or {}
+    _set(ctx.db, "serving_alert", info)
+    if bad and prev.get("notified") != ctx.today.isoformat():
+        why = "・".join(_SERVING_JA.get(k, k) for k in bad)
+        _line(f"🚨 Amazon広告が止まっています（{sum(bad.values())}件）：{why}")
+        info["notified"] = ctx.today.isoformat()
+        _set(ctx.db, "serving_alert", info)
+    elif not bad and prev.get("statuses"):
+        _line("✅ Amazon広告がまた出るようになりました。")
+    return dict(bad)
+
+
 def hourly(db: Session) -> dict:
     """7〜23時、毎時1回：予算の使い具合の記録・セール中の継ぎ足し・見張り。"""
     now = now_jst()
@@ -1359,7 +1389,7 @@ def hourly(db: Session) -> dict:
         return {}
     _set(db, "hourly_last", key)
     ctx = Ctx(db)
-    out = {"usage": record_usage(ctx)}
+    out = {"usage": record_usage(ctx), "serving": check_serving(ctx)}
     sw = switches(db)
     if sw.get("sale") != "off":
         try:
