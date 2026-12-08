@@ -68,6 +68,9 @@ class OrderSettings(Base):
     # UPSIDERカードの利用明細を、マネーフォワードから自動で取り込むか。
     # 止めると月ごとにCSV（ZIP）を手で落として入れることになる
     auto_card_from_mf = Column(Boolean, default=True)
+    # ツールの原価を tool4seller のコストセンターへ自動で入れるか。
+    # 止めると商品マスタからExcelを落として手で入れることになる
+    auto_t4s_cost = Column(Boolean, default=True)
     # 配達済のまま入荷されない便に催促を出すまでの日数
     receive_remind_days = Column(Integer, default=2)
     # FBAに何日分の在庫を持たせるか。0なら無料保管日数から自動で出す

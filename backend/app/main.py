@@ -137,6 +137,7 @@ def _migrate():
         ("order_settings","auto_receive_on_delivery", "ALTER TABLE order_settings ADD COLUMN auto_receive_on_delivery BOOLEAN DEFAULT TRUE"),
         ("order_settings","auto_bank_from_mf", "ALTER TABLE order_settings ADD COLUMN auto_bank_from_mf BOOLEAN DEFAULT TRUE"),
         ("order_settings","auto_card_from_mf", "ALTER TABLE order_settings ADD COLUMN auto_card_from_mf BOOLEAN DEFAULT TRUE"),
+        ("order_settings","auto_t4s_cost", "ALTER TABLE order_settings ADD COLUMN auto_t4s_cost BOOLEAN DEFAULT TRUE"),
         ("card_transactions","source", "ALTER TABLE card_transactions ADD COLUMN source VARCHAR DEFAULT 'csv'"),
         ("card_transactions","non_taxable", "ALTER TABLE card_transactions ADD COLUMN non_taxable BOOLEAN DEFAULT FALSE"),
         ("manual_expenses","source", "ALTER TABLE manual_expenses ADD COLUMN source VARCHAR DEFAULT 'manual'"),
@@ -1915,6 +1916,33 @@ async def _freight_sync():
                   f"便の費用を取り込めませんでした：{e}", status="error")
 
 
+async def _t4s_cost_sync():
+    """ツールの原価を tool4seller のコストセンターへ入れる。1時間ごと。
+
+    違うものだけ送るので、毎回呼んでも同じ値は送らない。
+    便が届いて原価が変わったら、次の1時間で tool4seller に入る。
+    """
+    def _run():
+        from app.core.database import SessionLocal
+        from app.services.t4s_cost_sync import tick
+        db = SessionLocal()
+        try:
+            return tick(db)
+        finally:
+            db.close()
+    try:
+        out = await asyncio.to_thread(_run)
+        if out and not out.get("skipped") and out.get("sent"):
+            names = "・".join(c["sku"] for c in out["changes"][:5])
+            more = f" ほか{out['sent'] - 5}件" if out["sent"] > 5 else ""
+            _log_auto("t4s_cost", "amazon",
+                      f"tool4sellerの原価を{out['sent']}件入れました（{names}{more}）")
+    except Exception as e:
+        logger.warning(f"[scheduler] tool4sellerの原価でエラー: {e}")
+        _log_auto("t4s_cost", "amazon",
+                  f"tool4sellerに原価を入れられませんでした：{e}", status="error")
+
+
 async def _freight_watch():
     """商品ごとの原価に配れていない便を、やることへ立てる。1日1回。"""
     def _run():
@@ -2298,6 +2326,10 @@ async def _scheduler_loop():
         # RPPは日予算が無いので、在庫0の商品に広告が当たり続けないようにする
         if tick % 60 == 55:
             await _job("楽天RPPの見張り", _rakuten_growth_hourly())
+        # 1時間ごと: ツールの原価を tool4seller のコストセンターへ。
+        # 違うものだけ送る。0円のままだと tool4seller の粗利が売上と同じになる
+        if tick % 60 == 15:
+            await _job("tool4sellerの原価", _t4s_cost_sync())
 
 
 @asynccontextmanager

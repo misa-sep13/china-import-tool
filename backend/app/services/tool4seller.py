@@ -7,6 +7,8 @@ from datetime import datetime, timedelta
 
 from app.core.config import settings
 
+AQUALIORA_SHOP_ID = "127648"
+
 _token_cache = {"token": None, "shop_id": None, "expires_at": 0}
 _CACHE_TTL = 3600  # JWT 1時間
 
@@ -53,20 +55,22 @@ def _login() -> Tuple[str, str]:
     if not token:
         raise Exception(f"Tool4Seller: tokenが取得できません: {content}")
 
-    shop_id = getattr(settings, "TOOL4SELLER_SHOP_ID", None) or ""
+    # 店舗を指定しないと、どの店舗に書き込むか分からない。
+    # 127648 は Aqualiora（Japan）。旧店舗 ThreeSky+ には絶対に向けない
+    shop_id = getattr(settings, "TOOL4SELLER_SHOP_ID", None) or AQUALIORA_SHOP_ID
     _token_cache["token"] = token
     _token_cache["shop_id"] = shop_id
     _token_cache["expires_at"] = time.time() + _CACHE_TTL
     return token, shop_id
 
 
-def _call_t4s(path: str, body: dict) -> dict:
+def _call_t4s(path: str, body=None, method: str = "POST") -> dict:
     token, shop_id = _login()
-    data = json.dumps(body).encode()
+    data = json.dumps(body).encode() if body is not None else None
     req = urllib.request.Request(
         f"https://das-server.tool4seller.com{path}",
         data=data,
-        method="POST",
+        method=method,
         headers={
             "Content-Type": "application/json;charset=UTF-8",
             "Accept": "application/json, text/plain, */*",

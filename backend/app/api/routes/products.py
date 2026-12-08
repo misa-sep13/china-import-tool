@@ -680,7 +680,7 @@ def export_t4s_cost(db: Session = Depends(get_db)):
     from app.models.amazon_research import AmazonResearchSettings
 
     st = db.query(AmazonResearchSettings).first()
-    SELLER_ACCOUNT = (st.brand_name if st and st.brand_name else "") or "ThreeSky Plus"
+    SELLER_ACCOUNT = (st.brand_name if st and st.brand_name else "") or "Aqualiora"
     SHOP_NAME = "Japan"
     SELLER_ID = cfg.SP_API_SELLER_ID or ""
     MARKETPLACE_ID = "A1VC38T7YXB528"   # Amazon.co.jp。国が変わらない限り固定
@@ -710,6 +710,28 @@ def export_t4s_cost(db: Session = Depends(get_db)):
         media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
         headers={"Content-Disposition": "attachment; filename=t4s_cost.xlsx"}
     )
+
+
+@router.get("/t4s-cost/plan")
+def t4s_cost_plan(db: Session = Depends(get_db)):
+    """tool4seller のコストセンターへ送るものを数える（まだ送らない）。"""
+    from app.services import t4s_cost_sync
+    try:
+        return t4s_cost_sync.plan(db)
+    except Exception as e:
+        raise HTTPException(status_code=502, detail=str(e))
+
+
+@router.post("/t4s-cost/sync")
+def t4s_cost_sync_now(db: Session = Depends(get_db)):
+    """tool4seller のコストセンターへ、違うものだけいま送る。"""
+    from app.services import t4s_cost_sync
+    try:
+        p = t4s_cost_sync.plan(db)
+        p["sent"] = t4s_cost_sync.push(p["changes"])
+        return p
+    except Exception as e:
+        raise HTTPException(status_code=502, detail=str(e))
 
 
 @router.post("/reset-amazon-ids")
