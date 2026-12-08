@@ -59,6 +59,7 @@ from app.models import processed_order as processed_order_models
 from app.models import welfare as welfare_models
 from app.models import ads as ads_models
 from app.models import ads_auto as ads_auto_models
+from app.models import ads_ops as ads_ops_models
 from app.models import rakuten_item_analysis as rakuten_item_analysis_models
 from app.models import review as review_models
 from app.models import keyword_analysis as keyword_analysis_models
@@ -138,6 +139,7 @@ def _migrate():
         ("order_settings","auto_bank_from_mf", "ALTER TABLE order_settings ADD COLUMN auto_bank_from_mf BOOLEAN DEFAULT TRUE"),
         ("order_settings","auto_card_from_mf", "ALTER TABLE order_settings ADD COLUMN auto_card_from_mf BOOLEAN DEFAULT TRUE"),
         ("order_settings","auto_t4s_cost", "ALTER TABLE order_settings ADD COLUMN auto_t4s_cost BOOLEAN DEFAULT TRUE"),
+        ("sale_windows","ads_participate", "ALTER TABLE sale_windows ADD COLUMN ads_participate BOOLEAN DEFAULT TRUE"),
         ("card_transactions","source", "ALTER TABLE card_transactions ADD COLUMN source VARCHAR DEFAULT 'csv'"),
         ("card_transactions","non_taxable", "ALTER TABLE card_transactions ADD COLUMN non_taxable BOOLEAN DEFAULT FALSE"),
         ("manual_expenses","source", "ALTER TABLE manual_expenses ADD COLUMN source VARCHAR DEFAULT 'manual'"),
@@ -1943,6 +1945,42 @@ async def _t4s_cost_sync():
                   f"tool4sellerに原価を入れられませんでした：{e}", status="error")
 
 
+_ads_ops_thread = None
+
+
+async def _ads_ops():
+    """Amazon広告の自動運用。5分ごとに呼び、時刻が来ている処理だけ動く（中で判断）。"""
+    def _run():
+        from app.core.database import SessionLocal
+        from app.services import ads_ops
+        db = SessionLocal()
+        try:
+            out = ads_ops.tick(db)
+            try:
+                out["hourly"] = ads_ops.hourly(db)
+            except Exception as e:
+                out["hourly"] = {"error": str(e)[:200]}
+            return out
+        finally:
+            db.close()
+    # レポートの取り込みは数分かかることがある。待つと在庫同期（1分ごと）が
+    # 止まるので、別の糸で動かして待たない。前の回が動いている間は重ねない
+    import threading
+    global _ads_ops_thread
+    if _ads_ops_thread is not None and _ads_ops_thread.is_alive():
+        return
+
+    def _bg():
+        try:
+            out = _run()
+            if out:
+                logger.info(f"[scheduler] Amazon広告の自動運用: {out}")
+        except Exception as e:
+            logger.warning(f"[scheduler] Amazon広告の自動運用でエラー: {e}")
+    _ads_ops_thread = threading.Thread(target=_bg, daemon=True)
+    _ads_ops_thread.start()
+
+
 async def _freight_watch():
     """商品ごとの原価に配れていない便を、やることへ立てる。1日1回。"""
     def _run():
@@ -2330,6 +2368,10 @@ async def _scheduler_loop():
         # 違うものだけ送る。0円のままだと tool4seller の粗利が売上と同じになる
         if tick % 60 == 15:
             await _job("tool4sellerの原価", _t4s_cost_sync())
+        # 5分ごと: Amazon広告の自動運用（レポート7時・各処理8:45〜9:45・毎時の見張り）。
+        # 時刻と「今日もう動いたか」は中で見る
+        if tick % 5 == 2:
+            await _job("Amazon広告の自動運用", _ads_ops())
 
 
 @asynccontextmanager

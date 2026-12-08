@@ -1496,3 +1496,246 @@ def ads_auto_set_status(asin: str, status: str = Query(...)):
         return _ads_auto_status(db)
     finally:
         db.close()
+
+
+# ===================== 自動運用（ads_ops） =====================
+# 友人の店の運用をもとにした毎日の自動調整。処理ごとに
+# 止める（off）/ 送らない試し（dry）/ 送る（live）。初めは全部 dry。
+
+_OPS_JOBS: dict = {}
+
+
+def _ops_bg(key: str, fn):
+    """時間のかかるもの（レポートの取り込み）を裏で動かす。"""
+    def run():
+        _OPS_JOBS[key] = {"status": "running", "started": datetime.now(timezone.utc).isoformat()}
+        db = SessionLocal()
+        try:
+            _OPS_JOBS[key] = {"status": "done", "result": fn(db)}
+        except Exception as e:
+            logger.exception("ads ops bg failed")
+            _OPS_JOBS[key] = {"status": "error", "error": str(e)[:500]}
+        finally:
+            db.close()
+    threading.Thread(target=run, daemon=True).start()
+
+
+def _ops_change(r):
+    return {"id": r.id, "run_id": r.run_id, "job": r.job, "rule": r.rule, "entity": r.entity,
+            "entity_id": r.entity_id, "campaign_id": r.campaign_id, "product": r.product,
+            "text": r.text, "before": r.before, "after": r.after, "why": r.why, "mode": r.mode,
+            "status": r.status, "error": r.error,
+            "at": r.created_at.isoformat() if r.created_at else None,
+            "reverted_at": r.reverted_at.isoformat() if r.reverted_at else None}
+
+
+@router.get("/ops")
+def ads_ops_status():
+    from app.services import ads_ops
+    from app.models.ads_ops import AdsChange, AdsControl, AdsReportDaily
+    from app.models.daily_sales import SaleWindow
+    from sqlalchemy import func as F
+    db = SessionLocal()
+    try:
+        rng = db.query(F.min(AdsReportDaily.day), F.max(AdsReportDaily.day)).first()
+        runs = (db.query(AdsChange.run_id, AdsChange.job, AdsChange.mode,
+                         F.min(AdsChange.created_at), F.count(AdsChange.id))
+                .group_by(AdsChange.run_id, AdsChange.job, AdsChange.mode)
+                .order_by(F.min(AdsChange.created_at).desc()).limit(40).all())
+        tacos = None
+        try:
+            ctx = ads_ops.Ctx(db, live_lists=False)
+            tacos = ads_ops.shop_tacos(ctx)
+        except Exception as e:
+            tacos = {"error": str(e)[:200]}
+        return {
+            "jobs": [{"id": k, "name": v["name"],
+                      "at": f"{v['at'][0]}:{v['at'][1]:02d}" if v["at"] else "毎時"}
+                     for k, v in ads_ops.JOBS.items()],
+            "switches": ads_ops.switches(db),
+            "params": ads_ops.params(db),
+            "defaults": ads_ops.PARAMS,
+            "last_run": ads_ops._get(db, "last_run", {}),
+            "weekly_pause_until": ads_ops._get(db, "weekly_pause_until"),
+            "reports": {"from": rng[0].isoformat() if rng and rng[0] else None,
+                        "to": rng[1].isoformat() if rng and rng[1] else None},
+            "tacos": tacos,
+            "control": [{"product": c.product, "is_control": c.is_control, "pair": c.pair_no,
+                         "spend": c.spend_at_assign} for c in db.query(AdsControl).all()],
+            "sales": [{"id": w.id, "name": w.name, "start": w.start_date.isoformat(),
+                       "end": w.end_date.isoformat(),
+                       "participate": bool(getattr(w, "ads_participate", True))}
+                      for w in db.query(SaleWindow).order_by(SaleWindow.start_date.desc()).limit(10).all()],
+            "runs": [{"run_id": r[0], "job": r[1], "mode": r[2],
+                      "at": r[3].isoformat() if r[3] else None, "count": r[4]} for r in runs],
+            "bg": _OPS_JOBS,
+        }
+    finally:
+        db.close()
+
+
+class OpsSwitchIn(BaseModel):
+    job: str
+    mode: str
+
+
+@router.put("/ops/switch")
+def ads_ops_switch(body: OpsSwitchIn):
+    from app.services import ads_ops
+    if body.job not in ads_ops.JOBS or body.mode not in ("off", "dry", "live"):
+        raise HTTPException(400, "job か mode が違います（mode は off / dry / live）")
+    db = SessionLocal()
+    try:
+        s = ads_ops._get(db, "switches", {}) or {}
+        s[body.job] = body.mode
+        ads_ops._set(db, "switches", s)
+        return ads_ops.switches(db)
+    finally:
+        db.close()
+
+
+@router.put("/ops/params")
+def ads_ops_params(body: dict):
+    from app.services import ads_ops
+    db = SessionLocal()
+    try:
+        cur = ads_ops._get(db, "params", {}) or {}
+        for k, v in body.items():
+            if k not in ads_ops.PARAMS:
+                raise HTTPException(400, f"{k} というつまみはありません")
+            try:
+                cur[k] = float(v)
+            except (TypeError, ValueError):
+                raise HTTPException(400, f"{k} は数字で入れてください")
+        ads_ops._set(db, "params", cur)
+        return ads_ops.params(db)
+    finally:
+        db.close()
+
+
+@router.post("/ops/run/{job}")
+def ads_ops_run(job: str, mode: str = Query(default="dry")):
+    """手で1回動かす。既定は送らない試し（dry）。live は画面で確かめてから。"""
+    from app.services import ads_ops
+    from app.models.ads_ops import AdsChange
+    if job not in ads_ops.JOBS or job == "watch":
+        raise HTTPException(400, "その処理は手で動かせません")
+    if mode not in ("dry", "live"):
+        raise HTTPException(400, "mode は dry か live です")
+    db = SessionLocal()
+    try:
+        out = ads_ops.run_job(db, job, mode=mode, force=True)
+        rows = db.query(AdsChange).filter(AdsChange.run_id == out["run_id"]).all()
+        out["changes"] = [_ops_change(r) for r in rows]
+        return out
+    except RuntimeError as e:
+        raise HTTPException(400, str(e))
+    finally:
+        db.close()
+
+
+@router.post("/ops/reports")
+def ads_ops_reports(days: int = Query(default=60, ge=1, le=90)):
+    from app.services import ads_reports, ads_ops
+    today = ads_ops.now_jst().date()
+    _ops_bg("reports", lambda db: ads_reports.sync(db, today - timedelta(days=days),
+                                                   today - timedelta(days=1)))
+    return {"started": True}
+
+
+@router.get("/ops/changes")
+def ads_ops_changes(run_id: str = None, limit: int = Query(default=300, le=2000)):
+    from app.models.ads_ops import AdsChange
+    db = SessionLocal()
+    try:
+        q = db.query(AdsChange)
+        if run_id:
+            q = q.filter(AdsChange.run_id == run_id)
+        return [_ops_change(r) for r in q.order_by(AdsChange.id.desc()).limit(limit).all()]
+    finally:
+        db.close()
+
+
+@router.post("/ops/revert/{run_id}")
+def ads_ops_revert(run_id: str):
+    from app.services import ads_ops
+    from app.models.ads_ops import AdsChange
+    db = SessionLocal()
+    try:
+        rows = db.query(AdsChange).filter(AdsChange.run_id == run_id).all()
+        if not rows:
+            raise HTTPException(404, "その回が見つかりません")
+        ctx = ads_ops.Ctx(db)
+        n = ads_ops.revert_rows(ctx, rows, why="画面から戻した")
+        return {"reverted": n}
+    finally:
+        db.close()
+
+
+@router.post("/ops/control/assign")
+def ads_ops_control_assign():
+    from app.services import ads_ops
+    db = SessionLocal()
+    try:
+        ctx = ads_ops.Ctx(db)
+        ads_ops.assign_control(ctx, force=True)
+        return ads_ops_status()["control"]
+    finally:
+        db.close()
+
+
+@router.put("/ops/sale/{sale_id}")
+def ads_ops_sale(sale_id: int, participate: bool = Query(...)):
+    from app.models.daily_sales import SaleWindow
+    db = SessionLocal()
+    try:
+        w = db.query(SaleWindow).get(sale_id)
+        if not w:
+            raise HTTPException(404, "そのセールがありません")
+        w.ads_participate = participate
+        db.commit()
+        return {"ok": True}
+    finally:
+        db.close()
+
+
+@router.get("/ops/baseline")
+def ads_ops_baseline(days: int = Query(default=60, ge=7, le=90)):
+    """今の基準：語を「強い／黒字／赤字（注文あり）／注文0」に分け、広告費と広告経由売上の割合を出す。"""
+    from app.services import ads_ops
+    db = SessionLocal()
+    try:
+        ctx = ads_ops.Ctx(db)
+        prof = ctx.profit()
+        agg = ads_ops._agg(ctx.rows("target", days), lambda r: r.target_id)
+        cat = {k: {"n": 0, "cost": 0.0, "sales": 0.0, "orders": 0} for k in ("強い", "黒字", "赤字", "注文0", "クリックなし")}
+        for tid, v in agg.items():
+            row = next((r for r in ctx.rows("target", days) if r.target_id == tid), None)
+            prod = ctx.cproduct.get(row.campaign_id) if row else None
+            rate = (prof.get(prod) or {}).get("rate") or 0
+            ac = ads_ops._acos(v["cost"], v["sales"])
+            if v["clicks"] == 0:
+                k = "クリックなし"
+            elif v["orders"] == 0:
+                k = "注文0"
+            elif ac is not None and ac <= rate / 2 and v["orders"] >= ctx.p["strong_orders"]:
+                k = "強い"
+            elif ac is not None and ac <= rate:
+                k = "黒字"
+            else:
+                k = "赤字"
+            c = cat[k]
+            c["n"] += 1
+            c["cost"] += v["cost"] * ads_ops.TAX
+            c["sales"] += v["sales"]
+            c["orders"] += v["orders"]
+        tot_c = sum(c["cost"] for c in cat.values()) or 1
+        tot_s = sum(c["sales"] for c in cat.values()) or 1
+        for c in cat.values():
+            c["cost_share"] = round(c["cost"] / tot_c * 100, 1)
+            c["sales_share"] = round(c["sales"] / tot_s * 100, 1)
+        return {"days": days, "categories": cat, "tacos": ads_ops.shop_tacos(ctx),
+                "profit": {k: {"rate": round(v["rate"] * 100, 1), "unit": round(v["unit"]), "src": v["src"]}
+                           for k, v in prof.items()}}
+    finally:
+        db.close()

@@ -1,6 +1,7 @@
 import { useState, useEffect, useRef } from 'react'
 import api from '../api/client'
 import AdsAfterVinePanel from './AdsAfterVinePanel'
+import AdsOpsPanel from './AdsOpsPanel'
 
 const POLL_INTERVAL = 2000
 const TABS = ['campaigns', 'keywords', 'search-terms', 'proposals']
@@ -227,6 +228,7 @@ export default function AdsPage() {
 
   return (
     <div style={{ padding: 24 }}>
+      <AdsOpsPanel />
       <AdsAfterVinePanel />
       {/* ヘッダー */}
       <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 16 }}>

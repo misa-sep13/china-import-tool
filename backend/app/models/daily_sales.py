@@ -77,6 +77,10 @@ class SaleWindow(Base):
     manual_target = Column(Float, nullable=True)
     manual_other = Column(Float, nullable=True)
 
+    # Amazon広告の自動運用で「参加するセール」として扱うか。
+    # 参加するセールの間と後3日は、広告を下げる動きを止める（セール後の反動で誤るため）
+    ads_participate = Column(Boolean, default=True)
+
     created_at = Column(DateTime(timezone=True), server_default=func.now())
     updated_at = Column(DateTime(timezone=True), onupdate=func.now())
 
