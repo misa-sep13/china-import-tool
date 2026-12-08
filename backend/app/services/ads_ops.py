@@ -319,7 +319,7 @@ def _expr_text(t):
 
 # ---------------------------------------------------------------- 決まり
 
-def job_newprod(ctx) -> list:
+def job_newprod(ctx, notes: list = None) -> list:
     """新商品：クリック0なら入札×1.1（上限＝1個の広告前利益×率）、
     3件分のクリックで注文0なら毎日×0.9。足りない P/G/E を作る。"""
     p, acts = ctx.p, []
@@ -331,6 +331,8 @@ def job_newprod(ctx) -> list:
     yest = _agg([r for r in ctx.rows("target", 1, day)], lambda r: r.ad_group_id)
     since = _agg(ctx.rows("target", int(p["new_days"])), lambda r: r.ad_group_id)
     used = _usage_out(ctx, day)
+    if notes is not None:
+        notes.append({"day": str(day), "new_products": {k: str(v) for k, v in news.items()}})
     for prod, started in news.items():
         cid = ctx.pcamp.get(prod, {}).get("A")
         if not cid:
@@ -354,6 +356,9 @@ def job_newprod(ctx) -> list:
                     acts.append(a)
                 continue
             if y["clicks"] > 0:
+                if notes is not None:
+                    notes.append({"product": prod, "ad_group": gid, "bid": bid,
+                                  "skip": [f"{day.month}/{day.day} にクリック{y['clicks']}回"]})
                 continue
             why = []
             if (str(c.get("startDate") or "") == ctx.today.isoformat()):
@@ -365,6 +370,8 @@ def job_newprod(ctx) -> list:
             if loss > p["new_loss_limit"]:
                 why.append(f"広告の赤字が{int(loss):,}円で上限超え")
             if why:
+                if notes is not None:
+                    notes.append({"product": prod, "ad_group": gid, "bid": bid, "skip": why})
                 continue
             new = max(bid + 1, bid * 1.1)
             if cap is not None:
@@ -657,6 +664,14 @@ def job_archive(ctx) -> list:
     return acts
 
 
+def _paid_rev(r) -> float:
+    """その日の売上からVine（無料配布）の分を除く。Vineの注文にも価格が入っているため。"""
+    u, v = r.units or 0, r.vine_units or 0
+    if not u or not r.revenue:
+        return 0.0
+    return r.revenue * max(u - v, 0) / u
+
+
 def shop_tacos(ctx, days=7):
     """直近 days 日の店全体TACOS（税込・Vine除く・参加するセール中と後3日は除く）。"""
     from app.models.daily_sales import DailySales, SaleWindow
@@ -676,7 +691,7 @@ def shop_tacos(ctx, days=7):
         return None
     cost = sum(r.cost for r in ctx.db.query(AdsReportDaily).filter(
         AdsReportDaily.kind == "campaign", AdsReportDaily.day.in_(use)).all())
-    sales = sum(r.revenue or 0 for r in ctx.db.query(DailySales).filter(DailySales.day.in_(use)).all())
+    sales = sum(_paid_rev(r) for r in ctx.db.query(DailySales).filter(DailySales.day.in_(use)).all())
     return {"tacos": (cost * TAX / sales * 100) if sales else None, "cost": cost * TAX,
             "sales": sales, "from": min(use).isoformat(), "to": max(use).isoformat()}
 
@@ -837,7 +852,7 @@ def rollback_check(ctx) -> list:
             for k in prods:
                 skus |= ctx.skus.get(k, set())
             def s(a, b):
-                return sum(x.revenue or 0 for x in ctx.db.query(DailySales).filter(
+                return sum(_paid_rev(x) for x in ctx.db.query(DailySales).filter(
                     DailySales.sku.in_(skus), DailySales.day >= a, DailySales.day < b).all())
             before = s(d0 - timedelta(days=14), d0)
             after = s(d0, d0 + timedelta(days=14))

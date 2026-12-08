@@ -1739,3 +1739,21 @@ def ads_ops_baseline(days: int = Query(default=60, ge=7, le=90)):
                            for k, v in prof.items()}}
     finally:
         db.close()
+
+
+@router.get("/ops/why/newprod")
+def ads_ops_why_newprod():
+    """新商品の入札を上げなかった理由（商品ごと）。"""
+    from app.services import ads_ops
+    db = SessionLocal()
+    try:
+        ctx = ads_ops.Ctx(db)
+        notes = []
+        acts = ads_ops.job_newprod(ctx, notes)
+        serving = [{"sku": a.get("sku"), "campaign": ctx.cproduct.get(str(a.get("campaignId"))),
+                    "state": a.get("state"), "serving": (a.get("extendedData") or {}).get("servingStatus")}
+                   for a in ctx.pads]
+        return {"notes": notes, "bids": [a for a in acts if a["entity"] != "campaign_create"],
+                "product_ads": serving}
+    finally:
+        db.close()
