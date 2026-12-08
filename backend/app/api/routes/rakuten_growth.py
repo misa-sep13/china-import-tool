@@ -1121,6 +1121,35 @@ def add_proposals(body: list[ProposalIn], db: Session = Depends(get_db)):
     return [_action_out(db, a) for a in made]
 
 
+def _is_rpp_stop(a) -> bool:
+    """「楽天広告（RPP）を止める」提案か。
+
+    同じ kind="rpp" でも「入札を入れる」提案があるので、文で見分ける。
+    提案はClaudeが書く自由な文なので、文に「止める」があるか、
+    実行のしかたが「広告の除外」になっているか、どちらかで拾う。
+    """
+    if (a.kind or "") != "rpp" or not (a.manage_number or "").strip():
+        return False
+    text = f"{a.detail or ''} {a.note or ''}"
+    return ("止める" in text) or ("広告の除外" in text)
+
+
+def _queue_rpp_stop(db, a) -> dict:
+    """広告停止の予約を置く。実際に止めるのは拡張機能。"""
+    from app.models.rakuten_ad import RakutenAdExcludeRequest
+    mn = (a.manage_number or "").strip()
+    row = (db.query(RakutenAdExcludeRequest)
+           .filter(RakutenAdExcludeRequest.manage_number == mn).first())
+    if not row:
+        row = RakutenAdExcludeRequest(manage_number=mn)
+        db.add(row)
+    row.reason = f"クロコの提案でOK：{a.detail or ''}"[:200]
+    row.error = ""
+    return {"manage_number": mn,
+            "message": "広告を止める予約を入れました。次にChromeで楽天RMSの"
+                       "広告画面が開いたときに止まります"}
+
+
 class DecideIn(BaseModel):
     decision: str        # ok / no / done
     note: str = ""
@@ -1133,8 +1162,15 @@ def decide_action(aid: int, body: DecideIn, db: Session = Depends(get_db)):
     a = db.get(RakutenAction, aid)
     if not a:
         raise HTTPException(404, "見つかりません")
+    queued = None
     if body.decision == "ok":
         a.status = "approved"
+        # 「広告を止める」はOKを押しただけでは何も起きなかった。
+        # approved を読んで動かすものが無く、画面の「次の見回りで実行します」
+        # と食い違っていた（広告費が出続けていた）。ここで予約を置く。
+        # RPPには楽天のAPIが無いので、実際に止めるのは拡張機能
+        if _is_rpp_stop(a):
+            queued = _queue_rpp_stop(db, a)
     elif body.decision == "no":
         a.status = "rejected"
     elif body.decision == "done":
@@ -1145,7 +1181,10 @@ def decide_action(aid: int, body: DecideIn, db: Session = Depends(get_db)):
     if body.note:
         a.note = ((a.note or "") + "\n" + body.note).strip()
     db.commit()
-    return _action_out(db, a)
+    out = _action_out(db, a)
+    if queued:
+        out["queued"] = queued
+    return out
 
 
 class NoteIn(BaseModel):

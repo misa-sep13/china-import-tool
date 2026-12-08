@@ -66,7 +66,13 @@ export default function RakutenActionsTab({ reloadKey }) {
   }
 
   const decide = async (a, decision) => {
-    try { await api.post(`/rakuten/growth/actions/${a.id}/decide`, { decision }); load() }
+    try {
+      const r = await api.post(`/rakuten/growth/actions/${a.id}/decide`, { decision })
+      // 広告停止は予約が入っただけで、止まるのは拡張機能が動いたとき。
+      // 押した直後に止まったと思われないよう、何が起きたかを出す
+      if (r.data?.queued) setMsg(r.data.queued.message)
+      load()
+    }
     catch (e) { setMsg(e.response?.data?.detail || e.message) }
   }
   const del = async (a) => {
@@ -83,8 +89,10 @@ export default function RakutenActionsTab({ reloadKey }) {
         <div style={{ ...card, borderColor: '#93c5fd', background: '#f8fbff' }}>
           <div style={{ fontWeight: 700, marginBottom: 4 }}>🤖 クロコの提案</div>
           <div style={{ fontSize: 12, color: '#64748b', marginBottom: 8 }}>
-            毎朝、アクセス・転換率・SEO順位・RPPを見て出した案です。OKを押すと、次の見回りでクロコが実行します
-            （ツールでできないものはLINEでお願いします）。実行した日から効き目を数え、7日後・14日後に結果を書き足します。
+            毎朝、アクセス・転換率・SEO順位・RPPを見て出した案です。
+            「広告を止める」はOKを押すと予約が入り、次にChromeで楽天RMSの広告画面が開いたときに止まります。
+            それ以外（発注など）はOKが印になるだけなので、やったら「やった」を押してください。
+            そこから効き目を数え、7日後・14日後に結果を書き足します。
           </div>
           {asks.map(a => (
             <div key={a.id} style={{ borderTop: '1px solid #e2e8f0', padding: '8px 0', display: 'flex', gap: 12, alignItems: 'flex-start' }}>
