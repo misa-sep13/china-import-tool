@@ -158,6 +158,10 @@ _AIR_WORDS = ("EMS", "OCS", "航空", "DHL", "FedEx", "UPS")
 WATCH_DAYS = 92
 
 AREA = "resale"
+# まだ着いていない便は立てない。原価は、許可書が届けば自動で出る
+# （2時間ごとの permit_cost）。着く前から並べても、やることが増える
+# だけで何もできない。着いたのに原価が出ていない便だけを立てる
+GRACE_DAYS = 30
 # 期限の何日前から出すか。月の半ばが締めなので、月初から出しておく
 LEAD_DAYS = 14
 
@@ -165,6 +169,21 @@ LEAD_DAYS = 14
 def _is_air(name: str) -> bool:
     n = str(name or "")
     return any(w in n for w in _AIR_WORDS)
+
+
+def _received_sns(db, sns: list) -> set:
+    """在庫に入れた便。これが「配達完了」の印。
+
+    便そのものに配達完了の欄は無い。配達完了を見つけて在庫に入れる
+    のは delivery_watch で、そのとき入荷の記録に配送依頼番号が残る
+    ので、それを見る。
+    """
+    from app.models.inventory_reflection_log import InventoryReflectionLog
+    if not sns:
+        return set()
+    rows = (db.query(InventoryReflectionLog.source_ref)
+            .filter(InventoryReflectionLog.source_ref.in_(sns)).all())
+    return {v for (v,) in rows if v}
 
 
 def _cost_of(r) -> float:
@@ -201,6 +220,15 @@ def watch_tick(db: Session) -> dict:
             and _cost_of(r) > 0]
 
     sns = [r.sn for r in rows]
+    # 着いた便だけを見る。入荷の記録に配送依頼番号が残っているものが
+    # 「配達完了」。FBA宛の便は楽天の在庫に入らず記録も残らないので、
+    # 出荷から GRACE_DAYS 過ぎたものは着いたものとして扱う
+    received = _received_sns(db, sns)
+    late = (today - timedelta(days=GRACE_DAYS)).isoformat()
+    rows = [r for r in rows
+            if r.sn in received or (r.shipped_date or "9999") <= late]
+    sns = [r.sn for r in rows]
+
     done = set()
     if sns:
         for q in (db.query(CostHistory.invoice_no)

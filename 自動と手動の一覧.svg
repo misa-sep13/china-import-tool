@@ -1,0 +1,130 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1560" height="1251" viewBox="0 0 1560 1251" font-family="Yu Gothic, Meiryo, Hiragino Sans, sans-serif">
+<rect width="1560" height="1251" fill="#ffffff"/>
+<text x="40" y="58" font-size="30" font-weight="700" fill="#0f172a">中国輸入ツール　自動でやること／手でやること</text>
+<text x="40" y="86" font-size="14" fill="#64748b">2026-12-08 時点。左は放っておいても動くもの、右は人が動かないと進まないもの。</text>
+<rect x="40" y="108" width="740" height="30" rx="8" fill="#15803d"/>
+<text x="60" y="128" font-size="17" font-weight="700" fill="#ffffff">自動（27件）</text>
+<rect x="800" y="108" width="720" height="30" rx="8" fill="#b45309"/>
+<text x="820" y="128" font-size="17" font-weight="700" fill="#ffffff">手でやる（11件）</text>
+<rect x="40" y="150" width="740" height="568" rx="12" fill="#f0fdf4" stroke="#15803d" stroke-width="1.5"/>
+<text x="58" y="180" font-size="19" font-weight="700" fill="#15803d">Renderのサーバー</text>
+<text x="58" y="201" font-size="13" fill="#64748b">24時間動く。PCは関係ない</text>
+<rect x="58" y="213" width="74" height="20" rx="10" fill="#ffffff" stroke="#15803d" stroke-width="1"/>
+<text x="95" y="227" font-size="12" fill="#15803d" text-anchor="middle">1分</text>
+<text x="142" y="227" font-size="14.5" fill="#0f172a">楽天の受注を拾って在庫を減らし、RMSへ戻す</text>
+<rect x="58" y="240" width="74" height="20" rx="10" fill="#ffffff" stroke="#15803d" stroke-width="1"/>
+<text x="95" y="254" font-size="12" fill="#15803d" text-anchor="middle">1分</text>
+<text x="142" y="254" font-size="14.5" fill="#0f172a">RMSから在庫を読み戻す</text>
+<rect x="58" y="267" width="74" height="20" rx="10" fill="#ffffff" stroke="#15803d" stroke-width="1"/>
+<text x="95" y="281" font-size="12" fill="#15803d" text-anchor="middle">10分</text>
+<text x="142" y="281" font-size="14.5" fill="#0f172a">配送依頼の状態をチャットワークへ</text>
+<rect x="58" y="294" width="74" height="20" rx="10" fill="#ffffff" stroke="#15803d" stroke-width="1"/>
+<text x="95" y="308" font-size="12" fill="#15803d" text-anchor="middle">10分</text>
+<text x="142" y="308" font-size="14.5" fill="#0f172a">配達完了の便を自動で入荷する</text>
+<rect x="58" y="321" width="74" height="20" rx="10" fill="#ffffff" stroke="#15803d" stroke-width="1"/>
+<text x="95" y="335" font-size="12" fill="#15803d" text-anchor="middle">20分</text>
+<text x="142" y="335" font-size="14.5" fill="#0f172a">タオタロウの検品動画をチャットワークへ</text>
+<rect x="58" y="348" width="74" height="20" rx="10" fill="#ffffff" stroke="#15803d" stroke-width="1"/>
+<text x="95" y="362" font-size="12" fill="#15803d" text-anchor="middle">30分</text>
+<text x="142" y="362" font-size="14.5" fill="#0f172a">遅れて入るキャンセルを拾って在庫を戻す</text>
+<rect x="58" y="375" width="74" height="20" rx="10" fill="#ffffff" stroke="#15803d" stroke-width="1"/>
+<text x="95" y="389" font-size="12" fill="#15803d" text-anchor="middle">1時間</text>
+<text x="142" y="389" font-size="14.5" fill="#0f172a">楽天RPPの見張り（在庫0で停止・入荷で再開）</text>
+<rect x="58" y="402" width="74" height="20" rx="10" fill="#ffffff" stroke="#15803d" stroke-width="1"/>
+<text x="95" y="416" font-size="12" fill="#15803d" text-anchor="middle">1時間</text>
+<text x="142" y="416" font-size="14.5" fill="#0f172a">未取込の便を「やること」へ立てる</text>
+<rect x="58" y="429" width="74" height="20" rx="10" fill="#ffffff" stroke="#15803d" stroke-width="1"/>
+<text x="95" y="443" font-size="12" fill="#15803d" text-anchor="middle">2時間</text>
+<text x="142" y="443" font-size="14.5" fill="#0f172a">輸入許可書をメールから拾って原価を出す</text>
+<rect x="58" y="456" width="74" height="20" rx="10" fill="#ffffff" stroke="#15803d" stroke-width="1"/>
+<text x="95" y="470" font-size="12" fill="#15803d" text-anchor="middle">6時間</text>
+<text x="142" y="470" font-size="14.5" fill="#0f172a">ASIN・FNSKUの空欄を埋める</text>
+<rect x="58" y="483" width="74" height="20" rx="10" fill="#ffffff" stroke="#15803d" stroke-width="1"/>
+<text x="95" y="497" font-size="12" fill="#15803d" text-anchor="middle">1日1回</text>
+<text x="142" y="497" font-size="14.5" fill="#0f172a">便ごとの費用をタオタロウから取り込む</text>
+<rect x="58" y="510" width="74" height="20" rx="10" fill="#ffffff" stroke="#15803d" stroke-width="1"/>
+<text x="95" y="524" font-size="12" fill="#15803d" text-anchor="middle">1日1回</text>
+<text x="142" y="524" font-size="14.5" fill="#0f172a">卸への出金・カード明細をマネーフォワードから</text>
+<rect x="58" y="537" width="74" height="20" rx="10" fill="#ffffff" stroke="#15803d" stroke-width="1"/>
+<text x="95" y="551" font-size="12" fill="#15803d" text-anchor="middle">1日1回</text>
+<text x="142" y="551" font-size="14.5" fill="#0f172a">Amazonの日別販売数をためる</text>
+<rect x="58" y="564" width="74" height="20" rx="10" fill="#ffffff" stroke="#15803d" stroke-width="1"/>
+<text x="95" y="578" font-size="12" fill="#15803d" text-anchor="middle">1日1回</text>
+<text x="142" y="578" font-size="14.5" fill="#0f172a">Vineのあとの広告／Vineの出し忘れ見張り</text>
+<rect x="58" y="591" width="74" height="20" rx="10" fill="#ffffff" stroke="#15803d" stroke-width="1"/>
+<text x="95" y="605" font-size="12" fill="#15803d" text-anchor="middle">1日1回</text>
+<text x="142" y="605" font-size="14.5" fill="#0f172a">「毎月」印の固定費を前月から写す</text>
+<rect x="58" y="618" width="74" height="20" rx="10" fill="#ffffff" stroke="#15803d" stroke-width="1"/>
+<text x="95" y="632" font-size="12" fill="#15803d" text-anchor="middle">週1回</text>
+<text x="142" y="632" font-size="14.5" fill="#0f172a">書類タブの請求書を読んで損益表へ</text>
+<rect x="58" y="645" width="74" height="20" rx="10" fill="#ffffff" stroke="#15803d" stroke-width="1"/>
+<text x="95" y="659" font-size="12" fill="#15803d" text-anchor="middle">毎朝</text>
+<text x="142" y="659" font-size="14.5" fill="#0f172a">秘書のLINE（やること・期限切れ）</text>
+<rect x="58" y="672" width="74" height="20" rx="10" fill="#ffffff" stroke="#15803d" stroke-width="1"/>
+<text x="95" y="686" font-size="12" fill="#15803d" text-anchor="middle">月末</text>
+<text x="142" y="686" font-size="14.5" fill="#0f172a">期末在庫を写し取る</text>
+<rect x="40" y="734" width="740" height="271" rx="12" fill="#f0fdf4" stroke="#15803d" stroke-width="1.5"/>
+<text x="58" y="764" font-size="19" font-weight="700" fill="#15803d">Chrome拡張</text>
+<text x="58" y="785" font-size="13" fill="#64748b">PCが起動＋Chrome＋RMSにログイン中のときだけ</text>
+<rect x="58" y="797" width="74" height="20" rx="10" fill="#ffffff" stroke="#15803d" stroke-width="1"/>
+<text x="95" y="811" font-size="12" fill="#15803d" text-anchor="middle">1時間</text>
+<text x="142" y="811" font-size="14.5" fill="#0f172a">広告の「止める・再開する・入札」を実行</text>
+<rect x="58" y="824" width="74" height="20" rx="10" fill="#ffffff" stroke="#15803d" stroke-width="1"/>
+<text x="95" y="838" font-size="12" fill="#15803d" text-anchor="middle">1時間</text>
+<text x="142" y="838" font-size="14.5" fill="#0f172a">商品名のクーポン表示の付け外し・期間限定の値下げ</text>
+<rect x="58" y="851" width="74" height="20" rx="10" fill="#ffffff" stroke="#15803d" stroke-width="1"/>
+<text x="95" y="865" font-size="12" fill="#15803d" text-anchor="middle">6時間</text>
+<text x="142" y="865" font-size="14.5" fill="#0f172a">RPPの消化・商品ごとの実績を取り込む</text>
+<rect x="58" y="878" width="74" height="20" rx="10" fill="#ffffff" stroke="#15803d" stroke-width="1"/>
+<text x="95" y="892" font-size="12" fill="#15803d" text-anchor="middle">1日1回</text>
+<text x="142" y="892" font-size="14.5" fill="#0f172a">R-Karteの日次（アクセス・転換率・売上・在庫）</text>
+<rect x="58" y="905" width="74" height="20" rx="10" fill="#ffffff" stroke="#15803d" stroke-width="1"/>
+<text x="95" y="919" font-size="12" fill="#15803d" text-anchor="middle">1日1回</text>
+<text x="142" y="919" font-size="14.5" fill="#0f172a">楽天の検索順位</text>
+<rect x="58" y="932" width="74" height="20" rx="10" fill="#ffffff" stroke="#15803d" stroke-width="1"/>
+<text x="95" y="946" font-size="12" fill="#15803d" text-anchor="middle">1日1回</text>
+<text x="142" y="946" font-size="14.5" fill="#0f172a">セラーセントラルのVineレビュー数</text>
+<rect x="58" y="959" width="74" height="20" rx="10" fill="#ffffff" stroke="#15803d" stroke-width="1"/>
+<text x="95" y="973" font-size="12" fill="#15803d" text-anchor="middle">5分</text>
+<text x="142" y="973" font-size="14.5" fill="#0f172a">Amazonの検索1ページ目（リサーチ用）</text>
+<rect x="40" y="1021" width="740" height="136" rx="12" fill="#f0fdf4" stroke="#15803d" stroke-width="1.5"/>
+<text x="58" y="1051" font-size="19" font-weight="700" fill="#15803d">GitHub Actions</text>
+<text x="58" y="1072" font-size="13" fill="#64748b">外で動く。PCもRenderも関係ない</text>
+<rect x="58" y="1084" width="74" height="20" rx="10" fill="#ffffff" stroke="#15803d" stroke-width="1"/>
+<text x="95" y="1098" font-size="12" fill="#15803d" text-anchor="middle">毎日3:00</text>
+<text x="142" y="1098" font-size="14.5" fill="#0f172a">楽天の受注60日ぶんを集計する</text>
+<rect x="58" y="1111" width="74" height="20" rx="10" fill="#ffffff" stroke="#15803d" stroke-width="1"/>
+<text x="95" y="1125" font-size="12" fill="#15803d" text-anchor="middle">毎月5日</text>
+<text x="142" y="1125" font-size="14.5" fill="#0f172a">前月の売上を受注APIから取り込む</text>
+<rect x="800" y="150" width="720" height="168" rx="12" fill="#fffbeb" stroke="#b45309" stroke-width="1.5"/>
+<text x="818" y="180" font-size="19" font-weight="700" fill="#b45309">制度上、人しかできない</text>
+<circle cx="825" cy="201" r="3.5" fill="#b45309"/>
+<text x="838" y="206" font-size="14.5" fill="#0f172a">Vineへの登録（AmazonのAPIに無い）</text>
+<circle cx="825" cy="228" r="3.5" fill="#b45309"/>
+<text x="838" y="233" font-size="14.5" fill="#0f172a">Amazonの納品プラン確定・伝票番号の入力</text>
+<circle cx="825" cy="255" r="3.5" fill="#b45309"/>
+<text x="838" y="260" font-size="14.5" fill="#0f172a">インボイスの突き合わせ（どの行がどのSKUか）</text>
+<circle cx="825" cy="282" r="3.5" fill="#b45309"/>
+<text x="838" y="287" font-size="14.5" fill="#0f172a">RMSの売価変更・画像の差し替え</text>
+<rect x="800" y="334" width="720" height="141" rx="12" fill="#fffbeb" stroke="#b45309" stroke-width="1.5"/>
+<text x="818" y="364" font-size="19" font-weight="700" fill="#b45309">お金（わざと自動にしていない）</text>
+<circle cx="825" cy="385" r="3.5" fill="#b45309"/>
+<text x="838" y="390" font-size="14.5" fill="#0f172a">タオタロウのデポジットのチャージ</text>
+<circle cx="825" cy="412" r="3.5" fill="#b45309"/>
+<text x="838" y="417" font-size="14.5" fill="#0f172a">卸への振込・入金予約（あざみ10日／エジソン月末）</text>
+<circle cx="825" cy="439" r="3.5" fill="#b45309"/>
+<text x="838" y="444" font-size="14.5" fill="#0f172a">広告費が動く操作（RPP登録・入札変更）のOK</text>
+<rect x="800" y="491" width="720" height="141" rx="12" fill="#fffbeb" stroke="#b45309" stroke-width="1.5"/>
+<text x="818" y="521" font-size="19" font-weight="700" fill="#b45309">毎日〜都度の判断</text>
+<circle cx="825" cy="542" r="3.5" fill="#b45309"/>
+<text x="838" y="547" font-size="14.5" fill="#0f172a">クロコの提案にOK／見送りを押す</text>
+<circle cx="825" cy="569" r="3.5" fill="#b45309"/>
+<text x="838" y="574" font-size="14.5" fill="#0f172a">クーポンの作成（自動はOFF。SS前に手で）</text>
+<circle cx="825" cy="596" r="3.5" fill="#b45309"/>
+<text x="838" y="601" font-size="14.5" fill="#0f172a">書類タブに請求書PDFを入れる（読み取りは自動）</text>
+<rect x="800" y="648" width="720" height="87" rx="12" fill="#fffbeb" stroke="#b45309" stroke-width="1.5"/>
+<text x="818" y="678" font-size="19" font-weight="700" fill="#b45309">前提（これが無いと上の拡張が全部止まる）</text>
+<circle cx="825" cy="699" r="3.5" fill="#b45309"/>
+<text x="838" y="704" font-size="14.5" fill="#0f172a">PCとChromeを起動しておく・RMSにログインしたまま</text>
+<text x="40" y="1217" font-size="13.5" fill="#64748b">止まっていて手が要るもの 0件　／　毎朝8時のクラウド見回りは停止中（必要なときに手で回す）　／　Amazon広告APIは承認済みで自動作成が動いている</text>
+</svg>
