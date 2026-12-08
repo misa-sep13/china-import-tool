@@ -90,7 +90,9 @@ export default function RakutenActionsTab({ reloadKey }) {
           <div style={{ fontWeight: 700, marginBottom: 4 }}>🤖 クロコの提案</div>
           <div style={{ fontSize: 12, color: '#64748b', marginBottom: 8 }}>
             毎朝、アクセス・転換率・SEO順位・RPPを見て出した案です。
-            「広告を止める」はOKを押すと予約が入り、次にChromeで楽天RMSの広告画面が開いたときに止まります。
+            「広告を止める」「RPPに入れる」はOKを押すと予約が入り、拡張機能が1時間ごとに
+            自分で楽天RMSの広告画面を開いて実行します（Chromeが起動していてRMSにログイン中のとき）。
+            実行されたら自動で下の記録へ移るので、押し直す必要はありません。
             それ以外（発注など）はOKが印になるだけなので、やったら「やった」を押してください。
             そこから効き目を数え、7日後・14日後に結果を書き足します。
           </div>

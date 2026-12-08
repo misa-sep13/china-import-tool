@@ -903,6 +903,34 @@ def exclude_queue(db: Session = Depends(get_db)):
     return {"items": [r.manage_number for r in rows]}
 
 
+def _action_executed(db, manage_number: str, what: str) -> None:
+    """拡張機能が実行し終わった提案を「やった」にする。
+
+    OKを押した時点では approved のままで、画面の「やった」を人が押す
+    までずっと「OK済み・実行待ち」で並んでいた。実行したのはこちら
+    （拡張機能）なので、報告が来たら自分で済みにする。こうしないと
+    もう止まっている広告の提案が一覧に残り続け、7日後・14日後の
+    効き目も数え始めない（数えるのは done のものだけ）。
+    """
+    from datetime import datetime as _dt
+    from datetime import timedelta, timezone as _tz
+
+    from app.models.rakuten_item_analysis import RakutenAction
+
+    mn = (manage_number or "").strip()
+    if not mn:
+        return
+    today = (_dt.now(_tz.utc) + timedelta(hours=9)).date()
+    rows = (db.query(RakutenAction)
+            .filter(RakutenAction.manage_number == mn,
+                    RakutenAction.kind == "rpp",
+                    RakutenAction.status == "approved").all())
+    for a in rows:
+        a.status = "done"
+        a.start_date = today
+        a.note = ((a.note or "") + f"\n{today.isoformat()} {what}").strip()
+
+
 @router.post("/exclude-done")
 def exclude_done(payload: dict, db: Session = Depends(get_db)):
     """拡張機能からの報告。止められたものは予約を消す。"""
@@ -914,6 +942,7 @@ def exclude_done(payload: dict, db: Session = Depends(get_db)):
                .filter(RakutenAdExcludeRequest.manage_number == mn).first())
         if row:
             db.delete(row)
+        _action_executed(db, mn, "広告を止めました（拡張機能が実行）")
     for mn in failed:
         row = (db.query(RakutenAdExcludeRequest)
                .filter(RakutenAdExcludeRequest.manage_number == mn).first())
@@ -999,6 +1028,7 @@ def bid_done(payload: dict, db: Session = Depends(get_db)):
                .filter(RakutenAdBidRequest.manage_number == mn).first())
         if row:
             db.delete(row)
+        _action_executed(db, mn, "入札を入れました（拡張機能が実行）")
     for mn in failed:
         row = (db.query(RakutenAdBidRequest)
                .filter(RakutenAdBidRequest.manage_number == mn).first())
