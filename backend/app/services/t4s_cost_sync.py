@@ -82,6 +82,9 @@ def push(changes: List[dict]) -> int:
     """違うものを送る。tool4seller の画面の「デフォルトコスト」の保存と同じ形。"""
     if not changes:
         return 0
+    t4s._login()
+    if t4s._token_cache.get("shop_id") != t4s.AQUALIORA_SHOP_ID:
+        raise Exception(f"書き込み先が Aqualiora の店舗ではありません（{t4s._token_cache.get('shop_id')}）")
     body = [{
         "sku": c["sku"],
         "purchasePrice": c["after"],

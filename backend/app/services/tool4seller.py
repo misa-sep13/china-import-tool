@@ -8,6 +8,8 @@ from datetime import datetime, timedelta
 from app.core.config import settings
 
 AQUALIORA_SHOP_ID = "127648"
+# 旧アカウント ThreeSky+（出品者ID A29K12KTHSASJ0）の店舗。読まない・書かない
+OLD_SHOP_IDS = {"122869"}
 
 _token_cache = {"token": None, "shop_id": None, "expires_at": 0}
 _CACHE_TTL = 3600  # JWT 1時間
@@ -57,7 +59,11 @@ def _login() -> Tuple[str, str]:
 
     # 店舗を指定しないと、どの店舗に書き込むか分からない。
     # 127648 は Aqualiora（Japan）。旧店舗 ThreeSky+ には絶対に向けない
-    shop_id = getattr(settings, "TOOL4SELLER_SHOP_ID", None) or AQUALIORA_SHOP_ID
+    shop_id = (getattr(settings, "TOOL4SELLER_SHOP_ID", None) or "").strip() or AQUALIORA_SHOP_ID
+    if shop_id in OLD_SHOP_IDS:
+        # Renderの環境変数が旧店舗のまま残っていた（2026-12-08に発覚）。
+        # 旧店舗を読む・書くことは無いので、新店舗に差し替える
+        shop_id = AQUALIORA_SHOP_ID
     _token_cache["token"] = token
     _token_cache["shop_id"] = shop_id
     _token_cache["expires_at"] = time.time() + _CACHE_TTL
