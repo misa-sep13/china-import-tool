@@ -193,6 +193,7 @@ def watch_tick(db: Session) -> dict:
 
     today = (datetime.now(timezone.utc) + timedelta(hours=9)).date()
     since = (today - timedelta(days=WATCH_DAYS)).isoformat()
+    this_month = today.strftime("%Y-%m")
 
     rows = [r for r in (db.query(TaotaroSendOrder)
                         .filter(TaotaroSendOrder.shipped_date >= since).all())
@@ -233,9 +234,12 @@ def watch_tick(db: Session) -> dict:
             if r.status == "open":
                 r.title = title
                 r.checklist = check
+                # 画面は「期限が属する月」で絞るので、終わるまで今月に置く。
+                # 置かないと、先月の便のやることが先月のタブに隠れる
+                r.period = this_month
             continue
         db.add(SecretaryRun(
-            title=title, area=AREA, period=ym,
+            title=title, area=AREA, period=this_month, target_period=ym,
             due_date=_due_of(ym), lead_days=LEAD_DAYS,
             status="open", source="freight", source_key=key,
             ref_url="#/accounting?tab=freight", checklist=check,
