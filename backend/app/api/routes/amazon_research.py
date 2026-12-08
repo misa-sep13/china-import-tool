@@ -1603,6 +1603,20 @@ def put_review(research_key: str, body: ReviewIn, db: Session = Depends(get_db))
     return _review_out(r)
 
 
+@router.get("/t4s-keywords")
+def t4s_keywords(asin: str, limit: int = 30):
+    """tool4seller の ASINキーワードリサーチを、サーバーから取る。
+
+    クラウドのクロコ精査はブラウザが無く tool4seller を開けないため、
+    ここから取ってキーワード表に入れる（形は精査欄の keywords と同じ）。
+    """
+    from app.services import tool4seller
+    try:
+        return tool4seller.asin_keywords(asin, limit=max(1, min(limit, 100)))
+    except Exception as e:
+        raise HTTPException(502, f"tool4sellerのキーワードを取れません：{e}")
+
+
 @router.delete("/reviews/{research_key}")
 def delete_review(research_key: str, db: Session = Depends(get_db)):
     from app.models.amazon_research import AmazonResearchReview

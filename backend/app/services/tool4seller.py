@@ -155,3 +155,56 @@ def fetch_ratings(asin_list: list) -> Dict[str, Optional[float]]:
     """後方互換: fetch_product_dataのratingのみ返す"""
     data = fetch_product_data(asin_list, days=30)
     return {asin: v["rating"] for asin, v in data.items()}
+
+
+def asin_keywords(asin: str, limit: int = 30, wait_sec: int = 90) -> dict:
+    """tool4seller の「ASINキーワードリサーチ」と同じものを取る。
+
+    画面と同じく、検索を頼む（/c で受付番号）→ 結果を読む（/s）の2段。
+    クラウドのクロコ精査はブラウザが無く、tool4seller の拡張を開けないので、
+    サーバーから取って渡す。返す形は精査欄のキーワード表と同じ
+    （kw, volume, cvr, ppc, competitors, rank）。volume は tool4seller の
+    週間検索ボリューム。
+    """
+    import urllib.parse
+    asin = (asin or "").strip().upper()
+    q = urllib.parse.urlencode({"marketplaceId": "A1VC38T7YXB528", "asin": asin})
+    r = _call_t4s(f"/asin/search-terms/natural/c?{q}", {})
+    if r.get("status") != 1:
+        raise Exception(f"キーワードリサーチを頼めません：{r.get('message') or r}")
+    c = r.get("content") or {}
+    ticket = c.get("ticket")
+    title = (c.get("variation") or {}).get("title") or ""
+    if not ticket:
+        raise Exception(f"キーワードリサーチの受付番号が返りません：{c}")
+    q2 = urllib.parse.urlencode({"marketplaceId": "A1VC38T7YXB528", "asin": asin, "ticket": ticket})
+    deadline = time.time() + wait_sec
+    terms = None
+    while time.time() < deadline:
+        s = _call_t4s(f"/asin/search-terms/natural/s?{q2}", method="GET")
+        sc = s.get("content") or {}
+        if s.get("status") == 1 and sc.get("searchTerms") is not None and sc.get("status") == "ENABLE":
+            terms = sc.get("searchTerms") or []
+            break
+        time.sleep(3)
+    if terms is None:
+        raise Exception("キーワードリサーチの結果が時間内に返りませんでした")
+
+    def num(v, suffix=""):
+        if v is None:
+            return "-"
+        if isinstance(v, float) and not v.is_integer():
+            return f"{v:,.2f}{suffix}"
+        return f"{int(v):,}{suffix}"
+
+    terms.sort(key=lambda t: -(t.get("searchVolume") or 0))
+    rows = [{
+        "kw": t.get("searchTerm") or "",
+        "volume": num(t.get("searchVolume")),
+        "cvr": "-" if t.get("totalConversionShare") is None else f"{t['totalConversionShare']}%",
+        "ppc": "-" if not t.get("bidding") else f"¥{int(round(t['bidding']))}",
+        "competitors": num(t.get("listingQuantity")),
+        "rank": "-" if not t.get("naturalIdx") else f"{t['naturalIdx']}位",
+    } for t in terms[:limit]]
+    return {"asin": asin, "title": title, "total": len(terms), "keywords": rows,
+            "note": "volume は tool4seller の週間検索ボリューム"}
