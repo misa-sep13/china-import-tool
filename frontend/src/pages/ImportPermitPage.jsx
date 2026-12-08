@@ -6,6 +6,15 @@ import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query'
 import api from '../api/client'
 
 const yen = (v) => (v ? `¥${Number(v).toLocaleString()}` : '—')
+// 読み取れなかった書類を手で直すときの欄。並びは紙の見た目に合わせる
+const EDIT_FIELDS = [
+  ['permit_date', '許可日', 'date'],
+  ['permit_no', '番号', 'text'],
+  ['customs_duty', '関税', 'number'],
+  ['consumption_tax', '消費税', 'number'],
+  ['local_consumption_tax', '地方消費税', 'number'],
+  ['total_tax', '納税額合計', 'number'],
+]
 const kb = (v) => (v ? `${Math.round(Number(v) / 1024)}KB` : '—')
 
 // 何年ぶんも遡ることは少ないので、よく使う範囲だけ出す
@@ -75,6 +84,8 @@ export default function ImportPermitPage() {
   const [refunds, setRefunds] = useState(null)
   const [refundBusy, setRefundBusy] = useState(false)
   const [refundErr, setRefundErr] = useState('')
+  // 読み取れなかった書類を手で直すときの、編集中の中身
+  const [editing, setEditing] = useState(null)
 
   const params = {}
   if (year) params.year = Number(year)
@@ -135,10 +146,24 @@ ${notReady.join(`
       return api.post('/import-permits/upload', fd).then(r => r.data)
     },
     onSuccess: (d) => {
+      reload()
+      // 文字の入っていないPDF（EMSの課税通知書など）は、取り込みのときに
+      // 画像として読んでいる。読めた／読めなかったをそのまま伝える
+      if (d.read?.ok) {
+        const miss = d.read.unreadable || []
+        alert('文字の入っていないPDFだったので、画像として読みました。'
+          + (miss.length ? '読めなかった欄：' + miss.join('、') + '。' : '')
+          + '数字が合っているか「直す」で確かめてください。')
+        return
+      }
+      if (d.read && !d.read.ok) {
+        alert('文字の入っていないPDFでした。画像としても読めなかったので、'
+          + '「直す」から手で入れてください。')
+        return
+      }
       if (!d.looks_like_permit) {
         alert('許可書として読めませんでしたが、ファイルは保管しました。\n金額の欄は空になります。')
       }
-      reload()
     },
     onError: (e) => alert('取り込めませんでした: ' + (e.response?.data?.detail || e.message)),
   })
@@ -152,6 +177,47 @@ ${notReady.join(`
   const remove = useMutation({
     mutationFn: (id) => api.delete(`/import-permits/${id}`),
     onSuccess: reload,
+  })
+
+  // 画像だけのPDF（EMSの国際郵便物課税通知書など）は文字が取れないので、
+  // 日付も番号も税額も空のまま入る。手で直す口と、1ページ目を絵として
+  // AIに読ませる口の2つを用意してある。読んだ値は必ず人が確かめる。
+  const startEdit = (p) => setEditing({
+    id: p.id,
+    permit_date: p.permit_date || '',
+    permit_no: p.permit_no || '',
+    customs_duty: p.customs_duty || 0,
+    consumption_tax: p.consumption_tax || 0,
+    local_consumption_tax: p.local_consumption_tax || 0,
+    total_tax: p.total_tax || 0,
+    note: p.note || '',
+  })
+
+  const saveFields = useMutation({
+    mutationFn: (e) => api.patch(`/import-permits/${e.id}/fields`, {
+      permit_date: e.permit_date,
+      permit_no: e.permit_no,
+      customs_duty: Number(e.customs_duty) || 0,
+      consumption_tax: Number(e.consumption_tax) || 0,
+      local_consumption_tax: Number(e.local_consumption_tax) || 0,
+      total_tax: Number(e.total_tax) || 0,
+      note: e.note,
+    }).then(r => r.data),
+    onSuccess: () => { setEditing(null); reload() },
+    onError: (e) => alert('直せませんでした: ' + (e.response?.data?.detail || e.message)),
+  })
+
+  const readImage = useMutation({
+    mutationFn: (id) => api.post(`/import-permits/${id}/read-image`).then(r => r.data),
+    onSuccess: (d) => {
+      reload()
+      startEdit(d)
+      const miss = d.read?.unreadable || []
+      alert('画像から読みました。'
+        + (miss.length ? '読めなかった欄：' + miss.join('、') + '。' : '')
+        + '数字が合っているか確かめてください。')
+    },
+    onError: (e) => alert('読めませんでした: ' + (e.response?.data?.detail || e.message)),
   })
 
   async function showCandidates() {
@@ -452,7 +518,8 @@ ${notReady.join(`
             </tr></thead>
             <tbody>
               {items.map(p => (
-                <tr key={p.id} style={{ borderTop: '1px solid #f1f5f9' }}>
+                <React.Fragment key={p.id}>
+                <tr style={{ borderTop: '1px solid #f1f5f9' }}>
                   <td style={{ padding: '6px 8px', whiteSpace: 'nowrap' }}>
                     <span style={{ fontSize: 11, fontWeight: 700, padding: '1px 6px',
                       borderRadius: 3,
@@ -497,10 +564,47 @@ ${notReady.join(`
                             disabled={toDrive.isPending}
                             onClick={() => toDrive.mutate(p.id)}>ドライブへ</button>
                     )}
+                    {(p.kind || 'permit') === 'permit' && (
+                      <button className="btn btn-sm btn-secondary" style={{ marginLeft: 6, fontSize: 12 }}
+                        onClick={() => (editing?.id === p.id ? setEditing(null) : startEdit(p))}>
+                        {editing?.id === p.id ? '閉じる' : '直す'}</button>
+                    )}
+                    {/* 文字の入っていないPDF。1ページ目を絵として読ませる */}
+                    {(p.kind || 'permit') === 'permit' && !p.permit_date && (
+                      <button className="btn btn-sm btn-secondary" style={{ marginLeft: 6, fontSize: 12, color: '#1d4ed8' }}
+                        disabled={readImage.isPending}
+                        onClick={() => readImage.mutate(p.id)}>
+                        {readImage.isPending ? '読んでいます…' : '画像から読む'}</button>
+                    )}
                     <button className="btn btn-sm btn-secondary" style={{ marginLeft: 6, fontSize: 12, color: '#b91c1c' }}
                       onClick={() => { if (confirm('この許可書を削除しますか？')) remove.mutate(p.id) }}>削除</button>
                   </td>
                 </tr>
+                {editing?.id === p.id && (
+                  <tr style={{ background: '#f8fafc' }}>
+                    <td colSpan={10} style={{ padding: '10px 8px' }}>
+                      <div style={{ display: 'flex', flexWrap: 'wrap', gap: 10, alignItems: 'flex-end' }}>
+                        {EDIT_FIELDS.map(([key, label, type]) => (
+                          <label key={key} style={{ fontSize: 12, color: '#475569' }}>
+                            <div>{label}</div>
+                            <input type={type} value={editing[key]}
+                              onChange={ev => setEditing({ ...editing, [key]: ev.target.value })}
+                              style={{ width: type === 'date' ? 130 : 110, padding: '4px 6px',
+                                border: '1px solid #cbd5e1', borderRadius: 4, fontSize: 13,
+                                textAlign: type === 'number' ? 'right' : 'left' }} />
+                          </label>
+                        ))}
+                        <button className="btn btn-sm btn-primary" disabled={saveFields.isPending}
+                          onClick={() => saveFields.mutate(editing)}>保存</button>
+                        <button className="btn btn-sm btn-secondary" onClick={() => setEditing(null)}>やめる</button>
+                      </div>
+                      <div style={{ marginTop: 8, fontSize: 12, color: '#64748b' }}>
+                        {p.note || 'EMSの課税通知書は紙をスキャンしたPDFなので、文字として読めません。「画像から読む」で埋めるか、ここに手で入れてください。'}
+                      </div>
+                    </td>
+                  </tr>
+                )}
+                </React.Fragment>
               ))}
               {items.length === 0 && (
                 <tr><td colSpan={10} style={{ padding: 16, color: '#94a3b8' }}>

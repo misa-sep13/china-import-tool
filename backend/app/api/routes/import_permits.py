@@ -18,7 +18,7 @@ from sqlalchemy.orm import Session, defer
 
 from app.core.database import get_db
 from app.models.import_permit import ImportPermit
-from app.services import google_drive, permit_mail
+from app.services import google_drive, permit_mail, permit_ocr
 
 router = APIRouter(prefix="/import-permits", tags=["import_permits"])
 
@@ -79,6 +79,21 @@ def _brief(p: ImportPermit) -> dict:
         "arrival_date": p.arrival_date,
         "created_at": p.created_at,
     }
+
+
+def _read_out(read) -> dict:
+    """画像から読んだ結果の、画面へ返すぶん。
+
+    AIが返した生の中身まで返すと画面が重くなるので、何を読んだか・
+    何を読めなかったかだけにする。
+    """
+    if not read:
+        return None
+    if read.get("error"):
+        return {"ok": False, "error": read["error"]}
+    return {"ok": True, "form": read.get("form"),
+            "unreadable": read.get("unreadable") or [],
+            "fields": read.get("fields") or {}}
 
 
 def _sort_date(p: ImportPermit) -> str:
@@ -355,15 +370,29 @@ async def upload_permit(file: UploadFile = File(...),
         raise HTTPException(400, f"種別が違います（{kind}）")
     parsed = permit_mail.parse_permit_pdf(content)
     is_permit = parsed.pop("is_permit")
+    # 文字が1つも入っていないPDF（EMSの課税通知書はスキャン）は
+    # ここで日付も番号も空になる。そのときだけ画像として読む。
+    # 読めなくても取り込みは続ける（原本は残るので手で直せる）
+    read = None
+    if not parsed.get("permit_date") and not parsed.get("permit_no") \
+            and permit_ocr.is_enabled():
+        try:
+            read = await permit_ocr.read_permit(content)
+            parsed.update(read["fields"])
+        except Exception as e:
+            read = {"error": str(e)[:300]}
     p = ImportPermit(**parsed, filename=file.filename or "permit.pdf",
                      size_bytes=len(content), pdf=content, source="upload",
                      mail_message_id=f"upload:{datetime.now().isoformat()}")
+    if read and read.get("fields"):
+        p.note = permit_ocr.NOTE
     db.add(p)
     db.commit()
     db.refresh(p)
     # 許可書に見えなくても入れる。体裁が変わっただけのこともあるので、
     # 弾くより「読めなかった」と伝えて人に判断してもらう
-    return {**_brief(p), "looks_like_permit": is_permit}
+    return {**_brief(p), "looks_like_permit": is_permit,
+            "read": _read_out(read)}
 
 
 def _drive_name(p: ImportPermit) -> str:
@@ -508,6 +537,33 @@ def update_fields(permit_id: int, data: PermitFieldsIn, db: Session = Depends(ge
         setattr(p, k, v)
     db.commit()
     return _brief(p)
+
+
+@router.post("/{permit_id}/read-image")
+async def read_image(permit_id: int, db: Session = Depends(get_db)):
+    """スキャンされた書類を、1ページ目の画像としてAIに読ませて埋める。
+
+    EMSの国際郵便物課税通知書のように、PDFの中に文字が1つも入って
+    いないものが対象。読んだ値はメモに「確かめてください」と残す。
+    間違っていたら画面（/fields）で直せる。
+    """
+    p = db.query(ImportPermit).filter(ImportPermit.id == permit_id).first()
+    if not p:
+        raise HTTPException(status_code=404, detail="見つかりません")
+    if not p.pdf:
+        raise HTTPException(400, "PDFが保存されていません")
+    if not permit_ocr.is_enabled():
+        raise HTTPException(400, "ANTHROPIC_API_KEY が未設定のため読めません")
+    try:
+        read = await permit_ocr.read_permit(p.pdf)
+    except Exception as e:
+        raise HTTPException(502, f"読み取れませんでした: {str(e)[:300]}")
+    for k, v in read["fields"].items():
+        setattr(p, k, v)
+    p.note = permit_ocr.NOTE
+    db.commit()
+    db.refresh(p)
+    return {**_brief(p), "read": _read_out(read)}
 
 
 class NoteIn(BaseModel):
