@@ -899,16 +899,26 @@ def create_orders(goods_list: list) -> dict:
             e.message = _name_goods_list(e.message, chunk)
             if i == 0:
                 raise
-            raise TaotaroError(
-                f"{i}件目までは発注できましたが、{i + 1}件目以降で止まりました"
-                f"（{e.message}）。二重に発注しないよう、ここで止めています。"
-                "タオタロウの注文一覧で、どこまで作られたかを確かめてから"
-                "残りを発注してください。", code=e.code)
+            # ここまでの注文は本当に作られている。例外で投げると呼び出し側が
+            # 何も記録できず、タオタロウには注文があるのにこちらの発注履歴は
+            # 空、という状態になる（残高切れで実際にそうなった）。
+            # 作れた件数を返して、その分だけ記録してもらう
+            return {
+                "oids": oids,
+                "raw": raws[0] if len(raws) == 1 else raws,
+                "done": i,
+                "error": (
+                    f"{i}件目までは発注できましたが、{i + 1}件目以降で止まりました"
+                    f"（{e.message}）。二重に発注しないよう、ここで止めています。"
+                    f"この{i}件は発注履歴に残しました。原因を直してから、"
+                    f"{i + 1}件目から先だけを発注してください。"),
+            }
         raws.append(data)
         for oid in _pick_oids(data):
             if oid not in oids:
                 oids.append(oid)
-    return {"oids": oids, "raw": raws[0] if len(raws) == 1 else raws}
+    return {"oids": oids, "raw": raws[0] if len(raws) == 1 else raws,
+            "done": len(goods_list)}
 
 
 def _name_goods_list(message: str, chunk: list) -> str:

@@ -237,15 +237,22 @@ export default function TaotaroOrderModal({
 
           {result && (
             <div style={{
-              background: '#f0fdf4', border: '1px solid #bbf7d0', color: '#166534',
+              // 途中で止まったときは、入った分があっても赤で出す。
+              // 緑だと全部入ったと思って残りを発注し忘れる
+              background: result.error ? '#fef2f2' : '#f0fdf4',
+              border: `1px solid ${result.error ? '#fecaca' : '#bbf7d0'}`,
+              color: result.error ? '#b91c1c' : '#166534',
               padding: 12, borderRadius: 6, fontSize: 13, lineHeight: 1.7,
             }}>
-              <b>{result.ordered}件を発注しました。</b><br />
+              <b>{result.ordered}件を発注しました。</b>
+              {result.error
+                ? <>（送ったのは{result.sent}件）<br />{result.error}<br /></>
+                : <br />}
               {result.oids && result.oids.length
                 ? <>注文ID: {result.oids.join(', ')}</>
                 : <>注文IDは応答に含まれませんでした。タオタロウの管理画面か、
                     管理番号（自社SKU）での検索で確認できます。</>}
-              <br />発注済みリストにも記録しました。
+              <br />発注できた{result.ordered}件は発注済みリストに記録しました。
             </div>
           )}
 

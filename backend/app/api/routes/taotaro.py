@@ -625,6 +625,7 @@ def order_submit(req: SubmitRequest, db: Session = Depends(get_db)):
         raise HTTPException(status_code=400, detail="発注する商品がありません")
 
     goods_list = []
+    sent = []
     for it in req.items:
         if it.qty <= 0:
             continue
@@ -652,11 +653,19 @@ def order_submit(req: SubmitRequest, db: Session = Depends(get_db)):
             g["fnsku"] = it.fnsku
         g.update(taotaro.inspect_options(it.inspect))
         goods_list.append(g)
+        # 数が0の行は送らないので並びがずれる。送った行だけを同じ順で
+        # 持っておき、途中で止まったときに「どこまで入ったか」で切る
+        sent.append(it)
 
     if not goods_list:
         raise HTTPException(status_code=400, detail="発注数が1以上の商品がありません")
 
     r = _call(taotaro.create_orders, goods_list)
+
+    # 途中で止まったときは、作られた分だけを記録する。捨てると
+    # タオタロウには注文があるのに発注履歴が空、という状態になる
+    done = int(r.get("done") or len(goods_list))
+    req.items = sent[:done]
 
     # 発注できたので、確かめた組み合わせと検品オプションを覚える。
     # 次からは自動で決まり、確認画面で選び直す手間が消える
@@ -708,8 +717,8 @@ def order_submit(req: SubmitRequest, db: Session = Depends(get_db)):
         ))
     db.commit()
 
-    return {"ordered": len(goods_list), "oids": oids,
-            "recorded": len(req.items)}
+    return {"ordered": done, "sent": len(goods_list), "oids": oids,
+            "recorded": len(req.items), "error": r.get("error")}
 
 
 @router.post("/order-cancel")

@@ -5987,8 +5987,8 @@ def rakuten_taotaro_preview(body: dict, db: Session = Depends(get_db)):
 def rakuten_taotaro_submit(body: dict, db: Session = Depends(get_db)):
     """発注を実行する。taotaro-preview で確認したものだけを渡すこと。
 
-    タオタロウには goods_list でまとめて送る。1回のリクエストで
-    まとめて作られるため、途中まで作られて失敗という状態にはならない。
+    タオタロウには goods_list を20件ずつに分けて送る。途中で止まったときは
+    そこまでの分だけを発注履歴に残し、何件目まで入ったかを返す。
     """
     from app.services import taotaro
 
@@ -5997,6 +5997,7 @@ def rakuten_taotaro_submit(body: dict, db: Session = Depends(get_db)):
         raise HTTPException(status_code=400, detail="発注する商品がありません")
 
     goods_list = []
+    sent = []
     for it in items:
         try:
             qty = int(it.get("qty") or 0)
@@ -6018,6 +6019,9 @@ def rakuten_taotaro_submit(body: dict, db: Session = Depends(get_db)):
             g["remark"] = it["remark"]
         g.update(taotaro.inspect_options(it.get("inspect")))
         goods_list.append(g)
+        # 数が0の行は送らないので並びがずれる。送った行だけを同じ順で
+        # 持っておき、途中で止まったときに「どこまで入ったか」で切る
+        sent.append(it)
 
     if not goods_list:
         raise HTTPException(status_code=400, detail="発注数が1以上の商品がありません")
@@ -6026,6 +6030,10 @@ def rakuten_taotaro_submit(body: dict, db: Session = Depends(get_db)):
         r = taotaro.create_orders(goods_list)
     except taotaro.TaotaroError as e:
         raise HTTPException(status_code=502, detail=e.message)
+
+    # 途中で止まったときは、作られた分だけを記録する
+    done = int(r.get("done") or len(goods_list))
+    items = sent[:done]
 
     # 発注できたので、確かめた組み合わせと検品オプションを覚える。
     # 次からは自動で決まり、確認画面で選び直す手間が消える
@@ -6098,8 +6106,9 @@ def rakuten_taotaro_submit(body: dict, db: Session = Depends(get_db)):
         recorded += 1
     db.commit()
 
-    return {"ordered": len(goods_list), "oids": r.get("oids") or [],
-            "recorded": recorded}
+    return {"ordered": done, "sent": len(goods_list),
+            "oids": r.get("oids") or [], "recorded": recorded,
+            "error": r.get("error")}
 
 
 @router.get("/orders/lead-time")
