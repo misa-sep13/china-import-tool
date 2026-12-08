@@ -1882,6 +1882,56 @@ async def _bank_from_mf():
                   f"卸への出金を取り込めませんでした：{e}", status="error")
 
 
+async def _freight_sync():
+    """便ごとの費用をタオタロウから取り込む。1日1回。
+
+    画面のボタンからしか取り込めず、2026-11-18で止まって11月下旬と
+    12月の送料・通関手数料が損益表から抜けた。何度流しても同じ便は
+    増えないので、毎日呼んでよい。
+    """
+    def _run():
+        from app.core.database import SessionLocal
+        from app.services.freight_watch import sync_tick
+        db = SessionLocal()
+        try:
+            return sync_tick(db)
+        finally:
+            db.close()
+    try:
+        out = await asyncio.to_thread(_run)
+        if out and not out.get("skipped"):
+            logger.info(f"[scheduler] 便の費用を取り込み: {out}")
+            if out.get("added") or out.get("updated"):
+                _log_auto("freight_sync", "both",
+                          f"便の費用を{out.get('added') or 0}件追加・"
+                          f"{out.get('updated') or 0}件更新しました")
+    except Exception as e:
+        logger.warning(f"[scheduler] 便の費用の取り込みでエラー: {e}")
+        _log_auto("freight_sync", "both",
+                  f"便の費用を取り込めませんでした：{e}", status="error")
+
+
+async def _freight_watch():
+    """商品ごとの原価に配れていない便を、やることへ立てる。1日1回。"""
+    def _run():
+        from app.core.database import SessionLocal
+        from app.services.freight_watch import watch_tick
+        db = SessionLocal()
+        try:
+            return watch_tick(db)
+        finally:
+            db.close()
+    try:
+        out = await asyncio.to_thread(_run)
+        if out and (out.get("opened") or out.get("closed")):
+            logger.info(f"[scheduler] 未取込の便の見張り: {out}")
+            if out.get("opened"):
+                _log_auto("freight_watch", "both",
+                          f"仕入管理に入れる月 {out['opened']}件を立てました")
+    except Exception as e:
+        logger.warning(f"[scheduler] 未取込の便の見張りでエラー: {e}")
+
+
 async def _vine_watch():
     """新商品がFBAに届いたら「Vineに出す」をやることへ立てる。"""
     def _run():
@@ -2234,6 +2284,12 @@ async def _scheduler_loop():
         # 「毎月」印の固定費を前月から写す
         if tick % 60 == 30:
             await _job("固定費の写し", _manual_carry_tick())
+        # 1時間ごとに見に行き、前回から20時間経っていたら走る。
+        # 便ごとの費用をタオタロウから取り込み、商品原価に配れていない
+        # 便をやることへ立てる。押し忘れで損益表の送料が止まっていた
+        if tick % 60 == 35:
+            await _job("便の費用の取り込み", _freight_sync())
+            await _job("未取込の便の見張り", _freight_watch())
         # 1時間ごと: 楽天のSSクーポン自動作成と、RPPの見張り。
         # RPPは日予算が無いので、在庫0の商品に広告が当たり続けないようにする
         if tick % 60 == 55:

@@ -334,69 +334,29 @@ def import_tax(ym: str, db: Session = Depends(get_db)):
 # MaterialCost（資材）にインボイス番号＝配送依頼の sn ごとに残るので、それを読む。
 # インボイスを取り込んでいない便は「未取り込み」と出して気づけるようにする。
 
-# 費用が確定している状態（出荷待ち・出荷済み・受け取り済み）。
-# お支払い待ち(7)より前は金額が動くので数えない
-_BILLED_STATES = (8, 2, 3)
-# これ以上は変わらない状態。保存済みなら詳細を取り直さない
-_FINAL_STATES = (2, 3)
-
 
 @router.post("/freight/sync")
 def freight_sync(pages: int = 10, full: bool = False, db: Session = Depends(get_db)):
     """配送依頼ごとの費用をタオタロウから取り込む。
 
-    何度やっても同じ便は増えない（sid が主キー）。受け取り済みなど
-    もう変わらない便は、保存済みなら詳細を取り直さない（full=true で全部取り直す）。
+    中身は freight_watch にある。巡回（1日1回）からも同じものを呼ぶので、
+    ここは押したときの入り口だけ。
     """
-    from app.models.taotaro_send_order import TaotaroSendOrder
-    if not taotaro.is_configured():
-        raise HTTPException(400, "タオタロウの設定がありません")
+    from app.services import freight_watch
+    try:
+        return freight_watch.sync_send_orders(db, pages=pages, full=full)
+    except freight_watch.FreightError as e:
+        raise HTTPException(400 if "設定" in str(e) else 502, str(e))
 
-    added = updated = skipped = 0
-    errors = []
-    for page in range(1, max(1, min(pages, 50)) + 1):
-        try:
-            d = taotaro.list_send_orders(page=page, limit=100)
-        except Exception as e:
-            raise HTTPException(502, f"タオタロウから取れませんでした（{type(e).__name__}: {str(e)[:120]}）")
-        for x in d.get("items") or []:
-            sid = x.get("sid")
-            if sid is None or x.get("state") not in _BILLED_STATES:
-                continue
-            row = db.query(TaotaroSendOrder).filter(TaotaroSendOrder.sid == int(sid)).first()
-            if (row and not full and row.state in _FINAL_STATES
-                    and row.state == x.get("state") and row.shipped_date):
-                skipped += 1
-                continue
-            try:
-                det = taotaro.get_send_order(int(sid))
-            except Exception as e:
-                errors.append(f"{x.get('sn') or sid}: {type(e).__name__}")
-                continue
-            new = row is None
-            if new:
-                row = TaotaroSendOrder(sid=int(sid))
-                db.add(row)
-            shipped = taotaro._shipped_date(det)
-            row.sn = str(det.get("sn") or x.get("sn") or "").strip() or None
-            row.state = det.get("state")
-            row.state_label = det.get("state_label") or ""
-            row.delivery_name = det.get("delivery_name") or ""
-            row.count_weight = _num(det.get("count_weight"))
-            row.shipped_date = shipped or None
-            row.ym = shipped[:7] if shipped else None
-            for k in ("send_price", "server_fee", "freight", "customs_fee",
-                      "remote_fee", "total_send_fee"):
-                setattr(row, k, _num(det.get(k)))
-            if new:
-                added += 1
-            else:
-                updated += 1
-        db.commit()
-        if not d.get("has_more_pages"):
-            break
-    return {"ok": True, "added": added, "updated": updated,
-            "skipped": skipped, "errors": errors[:20]}
+
+@router.post("/freight/watch")
+def freight_watch_now(db: Session = Depends(get_db)):
+    """いま見張る（商品原価に配れていない便を、やることへ立てる）。
+
+    ふだんは1時間ごとに勝手に走る。取り込んだ直後に確かめたいとき用。
+    """
+    from app.services import freight_watch
+    return freight_watch.watch_tick(db)
 
 
 @router.get("/freight/months")
