@@ -493,6 +493,8 @@ def _order_dict(o, items=None, supplier=None):
         "message_text": o.message_text,
         "received_at": o.received_at.isoformat() if o.received_at else None,
         "received_mode": o.received_mode,
+        "canceled_at": o.canceled_at.isoformat() if o.canceled_at else None,
+        "cancel_note": o.cancel_note,
         "inbound_applied": bool(o.inbound_applied),
     }
     if items is not None:
@@ -735,6 +737,41 @@ def fix_quantities(oid: int, data: QtyFixIn, db: Session = Depends(get_db)):
             "ordered_total": sum(int(x.qty or 0) for x in items),
             "subtotal": o.subtotal, "tax": o.tax, "total": o.total,
             "inbound_changed": changed, "memo": o.memo}
+
+
+class CancelIn(BaseModel):
+    note: str = ""
+
+
+@router.post("/orders/{oid:int}/cancel")
+def cancel_order(oid: int, data: CancelIn = None, db: Session = Depends(get_db)):
+    """送ったあとで取りやめた発注に、取消の印を付ける。
+
+    消さないのは、先方には発注が届いているから。消すと「向こうには
+    発注があるのに、こちらに履歴が無い」状態になり、あとで請求が
+    来たときに照合できない。印を付けた発注は、入荷待ちと発注済の
+    突き合わせから外れる。
+    """
+    o, _, _ = _load(db, oid)
+    if o.received_at:
+        raise HTTPException(400, "入荷済みの発注は取り消せません")
+    if o.canceled_at is None:
+        o.canceled_at = datetime.now(timezone.utc)
+    o.cancel_note = ((data.note if data else "") or "").strip()[:200] or None
+    db.commit()
+    return _order_dict(o, supplier=db.query(WholesaleSupplier)
+                       .filter(WholesaleSupplier.id == o.supplier_id).first())
+
+
+@router.post("/orders/{oid:int}/uncancel")
+def uncancel_order(oid: int, db: Session = Depends(get_db)):
+    """取消の印を外す。押し間違えたとき用。"""
+    o, _, _ = _load(db, oid)
+    o.canceled_at = None
+    o.cancel_note = None
+    db.commit()
+    return _order_dict(o, supplier=db.query(WholesaleSupplier)
+                       .filter(WholesaleSupplier.id == o.supplier_id).first())
 
 
 @router.delete("/orders/{oid:int}")
@@ -1013,6 +1050,9 @@ async def receive_order(oid: int, data: ReceiveIn, db: Session = Depends(get_db)
     o, items, _ = _load(db, oid)
     if o.received_at:
         raise HTTPException(400, "この発注はすでに入荷済みです")
+    if o.canceled_at:
+        raise HTTPException(400, "この発注は取り消してあります。"
+                                 "入荷するなら先に取消を戻してください")
     if data.mode not in ("add_stock", "clear_only"):
         raise HTTPException(400, "mode は add_stock か clear_only です")
 
@@ -1211,6 +1251,7 @@ def list_pending_items(supplier_id: Optional[int] = None, db: Session = Depends(
     q = (db.query(WholesaleOrderItem, WholesaleOrder)
          .join(WholesaleOrder, WholesaleOrderItem.order_id == WholesaleOrder.id)
          .filter(WholesaleOrder.received_at.is_(None))
+         .filter(WholesaleOrder.canceled_at.is_(None))
          .filter(WholesaleOrder.status == "sent"))
     if supplier_id:
         q = q.filter(WholesaleOrder.supplier_id == supplier_id)
@@ -1612,6 +1653,7 @@ def reconcile(data: ReconcileIn, db: Session = Depends(get_db)):
     q = (db.query(WholesaleOrderItem, WholesaleOrder)
          .join(WholesaleOrder, WholesaleOrderItem.order_id == WholesaleOrder.id)
          .filter(WholesaleOrder.received_at.is_(None))
+         .filter(WholesaleOrder.canceled_at.is_(None))
          .filter(WholesaleOrder.status == "sent"))
     if data.supplier_id:
         q = q.filter(WholesaleOrder.supplier_id == data.supplier_id)
@@ -1717,9 +1759,11 @@ def receipts_backfill(db: Session = Depends(get_db)):
         logs.setdefault((lg.source_id, lg.sku), []).append(
             [jst.date().isoformat(), int(lg.received_qty or 0)])
 
-    # 下書きの発注は数えない。送っていない＝頼んでいないので、仕入にならない。
-    # 入荷待ち一覧でも下書きは除いている。先に作ってしまった行も消す
-    draft_ids = [o.id for o in orders.values() if (o.status or "") != "sent"]
+    # 下書きと取消した発注は数えない。送っていない＝頼んでいない、
+    # 取りやめた＝届かないので、どちらも仕入にならない。
+    # 入荷待ち一覧でも同じように除いている。先に作ってしまった行も消す
+    draft_ids = [o.id for o in orders.values()
+                 if (o.status or "") != "sent" or o.canceled_at]
     removed = 0
     if draft_ids:
         removed = (db.query(WholesaleReceipt)
@@ -1732,7 +1776,7 @@ def receipts_backfill(db: Session = Depends(get_db)):
         if x.id in done or (x.received_qty or 0) <= 0:
             continue
         o = orders.get(x.order_id)
-        if not o or (o.status or "") != "sent":
+        if not o or (o.status or "") != "sent" or o.canceled_at:
             continue
         name = sup.get(o.supplier_id)
         w = witems.get(x.item_id)

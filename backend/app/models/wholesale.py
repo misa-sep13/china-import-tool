@@ -118,6 +118,11 @@ class WholesaleOrder(Base):
     # 見返せるように残す
     message_text = Column(Text)
 
+    # 取消。送ったあとで取りやめた発注。先方には発注が届いているので
+    # 履歴は消さずに残し、入荷待ち・発注済の突き合わせからだけ外す
+    canceled_at = Column(DateTime(timezone=True), nullable=True)
+    cancel_note = Column(String)
+
     # 入荷。発注してから届くまでを追えるように、発注と同じ行に持つ
     received_at = Column(DateTime(timezone=True), nullable=True)
     received_mode = Column(String)   # add_stock（在庫に足す）/ clear_only（発注済を消すだけ）

@@ -310,6 +310,28 @@ export default function WholesalePage() {
     } finally { setBusy(false) }
   }
 
+  // 発注を取りやめる。消さずに印を付けるだけ。送ったあとに取りやめると
+  // 先方には発注が届いているので、履歴を消すと請求が来たときに照合できない
+  const toggleCancel = async (o) => {
+    if (o.canceled_at) {
+      if (!window.confirm('取消を戻します。入荷待ちにまた出てきます。よろしいですか？')) return
+    } else {
+      const note = window.prompt(
+        'この発注を取り消します。履歴は残り、入荷待ちと発注済の突き合わせから外れます。\n'
+        + '理由があれば書いてください（空でも大丈夫です）', '')
+      if (note === null) return
+      o = { ...o, _note: note }
+    }
+    setBusy(true); setErr('')
+    try {
+      await api.post(`/wholesale/orders/${o.id}/`
+        + (o.canceled_at ? 'uncancel' : 'cancel'), { note: o._note || '' })
+      await reloadOrders()
+    } catch (e) {
+      setErr(e.response?.data?.detail || e.message)
+    } finally { setBusy(false) }
+  }
+
 
   return (
     <div style={{ padding: 20 }}>
@@ -506,9 +528,14 @@ export default function WholesalePage() {
                 <td>{o.order_date}</td>
                 <td style={{ textAlign: 'right' }}>{yen(o.total)} 円</td>
                 <td>
-                  {o.status === 'sent' && <span style={{ color: '#16a34a' }}>送信済</span>}
-                  {o.status === 'draft' && <span style={{ color: '#64748b' }}>未送信</span>}
-                  {o.status === 'failed' && <span style={{ color: '#dc2626' }}>失敗</span>}
+                  {o.canceled_at
+                    ? <span style={{ color: '#dc2626', fontWeight: 700 }}
+                        title={o.cancel_note || '取りやめた発注です'}>取消</span>
+                    : <>
+                        {o.status === 'sent' && <span style={{ color: '#16a34a' }}>送信済</span>}
+                        {o.status === 'draft' && <span style={{ color: '#64748b' }}>未送信</span>}
+                        {o.status === 'failed' && <span style={{ color: '#dc2626' }}>失敗</span>}
+                      </>}
                 </td>
                 <td style={{ fontSize: 12 }}>
                   {o.received_at
@@ -527,7 +554,7 @@ export default function WholesalePage() {
                     onClick={() => (isLine ? openMessage(o.id) : openPreview(o.id))}>
                     {o.status === 'sent' ? '中身を見る' : (isLine ? '文面を見る' : '確認して送る')}
                   </button>
-                  {!o.received_at && (
+                  {!o.received_at && !o.canceled_at && (
                     <button className="btn btn-primary" style={{ marginLeft: 6 }}
                       onClick={() => openReceive(o.id)}>
                       {o.receive_status === 'partial' ? '続けて入荷' : '入荷'}
@@ -536,6 +563,12 @@ export default function WholesalePage() {
                   {(o.received_at || o.receive_status === 'partial') && (
                     <button className="btn btn-secondary" style={{ marginLeft: 6 }}
                       onClick={() => undoReceive(o.id)}>入荷を取消</button>
+                  )}
+                  {!o.received_at && o.receive_status !== 'partial' && (
+                    <button className="btn btn-secondary" style={{ marginLeft: 6 }}
+                      onClick={() => toggleCancel(o)}>
+                      {o.canceled_at ? '取消を戻す' : '発注を取消'}
+                    </button>
                   )}
                 </td>
               </tr>
