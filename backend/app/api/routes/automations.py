@@ -20,30 +20,30 @@ router = APIRouter(prefix="/automations", tags=["automations"])
 # every: 動く間隔。画面にそのまま出す
 _JOBS = [
     {
-        "id": "rakuten_stock_sync", "area": "rakuten", "every": "1分",
+        "id": "rakuten_stock_sync", "link": "/rakuten/stock", "area": "rakuten", "every": "1分",
         "name": "受注を見て在庫を減らす",
         "what": "楽天の受注を拾って単品在庫を減らし、セット在庫を組み直して"
                 "RMSへ戻します。キャンセルは在庫を戻します。",
     },
     {
-        "id": "rms_stock_pull", "area": "rakuten", "every": "1分",
+        "id": "rms_stock_pull", "link": "/rakuten/stock", "area": "rakuten", "every": "1分",
         "name": "RMSから在庫を読み戻す",
         "what": "楽天側の在庫数をツールへ取り込みます。"
                 "セットの構成品になっている単品は上書きしません。",
     },
     {
-        "id": "delayed_cancel", "area": "rakuten", "every": "30分",
+        "id": "delayed_cancel", "link": "/rakuten/orders", "area": "rakuten", "every": "30分",
         "name": "遅れて入るキャンセルを拾う",
         "what": "受注が後から取り消されていないかRMSで確かめ、在庫を戻します。",
     },
     {
-        "id": "month_end_inventory", "area": "both", "every": "1分（月末だけ）",
+        "id": "month_end_inventory", "link": "/accounting", "area": "both", "every": "1分（月末だけ）",
         "name": "月末の在庫を確定する",
         "what": "在庫はいまの値しか残らないので、月末に期末在庫として写し取ります。"
                 "押し忘れるとその月の棚卸高が出せません。",
     },
     {
-        "id": "send_order_watch", "area": "rakuten", "every": "10分",
+        "id": "send_order_watch", "link": "/rakuten/shipping", "area": "rakuten", "every": "10分",
         "name": "配送依頼の状態を知らせる",
         "what": "「お支払い待ち」「出荷待ち」「出荷済み」に変わったらチャットワークへ流します。"
                 "支払いのお願いはメールで来るので、気づくのが遅れていました。"
@@ -51,7 +51,7 @@ _JOBS = [
                 "（納品プランは自分しか進められないため。楽天の便には立てません）。",
     },
     {
-        "id": "delivery_watch", "area": "rakuten", "every": "10分",
+        "id": "delivery_watch", "link": "/rakuten/shipping", "area": "rakuten", "every": "10分",
         "name": "配達が終わった便を入荷する",
         "what": "タオタロウの追跡が「配達完了」になったら、配送依頼を取り込んで"
                 "在庫に入れ、LINEで知らせます。FBA宛の便は触りません。"
@@ -59,7 +59,7 @@ _JOBS = [
         "switch": "auto_receive_on_delivery",
     },
     {
-        "id": "permit_cost", "area": "rakuten", "every": "2時間",
+        "id": "permit_cost", "link": "/import-permits", "area": "rakuten", "every": "2時間",
         "name": "輸入許可書を拾って原価を出す",
         "what": "通関業者のメールから許可書を取り込み、どの便のものかを"
                 "貨物重量と箱数で当て、インボイスをAPIで落として原価を計算・保存します。"
@@ -67,33 +67,33 @@ _JOBS = [
         "switch": "auto_cost_from_permit",
     },
     {
-        "id": "fill_amazon_ids", "area": "amazon", "every": "6時間",
+        "id": "fill_amazon_ids", "link": "/products", "area": "amazon", "every": "6時間",
         "name": "ASIN・FNSKUを埋める",
         "what": "出品済みなのにASIN・FNSKUが空のSKUを、Amazonから読んで入れます。"
                 "自己発送はFBA在庫の取り込みに出てこないので、ここが唯一の入り口です。",
     },
     {
-        "id": "amazon_daily_sales", "area": "amazon", "every": "1日1回",
+        "id": "amazon_daily_sales", "link": "/amazon-sales", "area": "amazon", "every": "1日1回",
         "name": "日別の販売数をためる",
         "what": "季節商品の判定に去年の同じ時期と比べるため、今日の実績を残します。",
     },
     {
-        "id": "product_images", "area": "amazon", "every": "商品マスタを開いたとき",
+        "id": "product_images", "link": "/products", "area": "amazon", "every": "商品マスタを開いたとき",
         "name": "商品画像を取り込む",
         "what": "画像が空のSKUのぶんだけ、AmazonのカタログからURLを拾って入れます。",
     },
     {
-        "id": "secretary_line", "area": "both", "every": "毎朝1通",
+        "id": "secretary_line", "link": "/secretary", "area": "both", "every": "毎朝1通",
         "name": "秘書の知らせ（LINE）",
         "what": "その日のやることと、期限を過ぎているものを1通にまとめて送ります。",
     },
     {
-        "id": "taotaro_video", "area": "both", "every": "20分",
+        "id": "taotaro_video", "link": "/rakuten/shipping", "area": "both", "every": "20分",
         "name": "タオタロウの動画をチャットワークへ",
         "what": "検品の動画がメールで届いたら、そのまま転送します。",
     },
     {
-        "id": "bank_mf_sync", "area": "both", "every": "1日1回",
+        "id": "bank_mf_sync", "link": "/accounting", "area": "both", "every": "1日1回",
         "name": "卸への出金をマネーフォワードから入れる",
         "what": "楽天銀行の入出金明細をマネーフォワードから読み、卸4社への"
                 "出金だけを取り込みます（直近120日を毎回見ます）。"
@@ -103,7 +103,7 @@ _JOBS = [
         "switch": "auto_bank_from_mf",
     },
     {
-        "id": "card_mf_sync", "area": "both", "every": "1日1回",
+        "id": "card_mf_sync", "link": "/accounting", "area": "both", "every": "1日1回",
         "name": "カードの利用明細をマネーフォワードから入れる",
         "what": "UPSIDER（物販用）の利用明細をマネーフォワードから読み、"
                 "損益表のカード費目に入れます（直近120日を毎回見ます）。"
@@ -113,7 +113,7 @@ _JOBS = [
         "switch": "auto_card_from_mf",
     },
     {
-        "id": "freight_sync", "area": "both", "every": "1日1回",
+        "id": "freight_sync", "link": "/accounting?tab=freight", "area": "both", "every": "1日1回",
         "name": "便ごとの費用を取り込む",
         "what": "配送依頼（便）ごとの国内運賃・国際運賃・代行料・通関手数料を"
                 "タオタロウから読み、出荷日の月で数えます。月次サマリーと"
@@ -121,7 +121,7 @@ _JOBS = [
                 "何度流しても同じ便は増えません。",
     },
     {
-        "id": "freight_watch", "area": "both", "every": "1時間ごと",
+        "id": "freight_watch", "link": "/secretary", "area": "both", "every": "1時間ごと",
         "name": "未取込の便をやることへ立てる",
         "what": "商品ごとの原価に配れていない便を数えて「○月の便を仕入管理に"
                 "入れる」を立てます。インボイスのどの行がどのSKUかは人が"
@@ -129,7 +129,7 @@ _JOBS = [
                 "航空便（EMS・OCS）は商品原価に配らないので立てません。",
     },
     {
-        "id": "ads_after_vine", "area": "amazon", "every": "1日1回",
+        "id": "ads_after_vine", "link": "/ads", "area": "amazon", "every": "1日1回",
         "name": "Vineでレビューが付いたら広告を始める",
         "what": "Vineで出荷された商品のレビューを見て、付いたらオートの広告"
                 "（1日200円・入札16円・ダウンのみ）を始めます。"
@@ -137,14 +137,14 @@ _JOBS = [
                 "同じ商品の広告がもうあれば作りません。",
     },
     {
-        "id": "rakuten_growth", "area": "rakuten", "every": "1時間ごと",
+        "id": "rakuten_growth", "link": "/rakuten/growth", "area": "rakuten", "every": "1時間ごと",
         "name": "楽天RPPの見張り・SSクーポンの自動作成",
         "what": "在庫0になった商品の広告を止め（拡張機能が実行）、在庫が戻ったら再開します。"
                 "クリックの暴走や、広告の数字が入らなくなったらLINEで知らせます。"
                 "設定をオンにすると、SS開始の数日前にクーポンを楽天に作ります。",
     },
     {
-        "id": "rakuten_monthly_sales", "area": "rakuten", "every": "毎月5日 3:00",
+        "id": "rakuten_monthly_sales", "link": "/rakuten/sales", "area": "rakuten", "every": "毎月5日 3:00",
         "name": "前月の売上を受注APIから取り込む",
         "what": "RMSから受注CSVを落とさなくても、受注APIから同じ形のデータを作って"
                 "前月の売上を入れます（受注の一括取得はRenderのメモリに乗らないため"
@@ -152,20 +152,20 @@ _JOBS = [
                 "クーポン広告・アフィリエイトのCSVを手で入れた月は触りません。",
     },
     {
-        "id": "billing_parse", "area": "both", "every": "週1回",
+        "id": "billing_parse", "link": "/accounting", "area": "both", "every": "週1回",
         "name": "請求書を読み直す",
         "what": "書類タブに入れた楽天の店舗別内訳書・ヤマトの請求書・卸の請求書を読んで、"
                 "損益表の明細に落とします。入れるだけでは計上されないので、ここで拾います。"
                 "同じ請求書の行は入れ替わるだけなので、二重計上にはなりません。",
     },
     {
-        "id": "manual_carry", "area": "both", "every": "1日1回",
+        "id": "manual_carry", "link": "/accounting", "area": "both", "every": "1日1回",
         "name": "「毎月」の固定費を前月から写す",
         "what": "家賃・人件費・法定福利費など「毎月」印を付けた行を、前月から当月へ写します。"
                 "金額が毎月変わるもの（KANATA外注費・切手代）は印が付いていないので写りません。",
     },
     {
-        "id": "rakuten_sales_sync", "area": "rakuten", "every": "毎日 3:00",
+        "id": "rakuten_sales_sync", "link": "/rakuten/sales", "area": "rakuten", "every": "毎日 3:00",
         "name": "楽天の売上を集計する",
         "what": "GitHub Actions が60日ぶんの受注を集計し、結果だけツールへ入れます"
                 "（Renderのメモリに乗らないため外に出してあります）。",
@@ -214,6 +214,7 @@ def list_runs(limit: int = 120, area: str = "", db: Session = Depends(get_db)):
     """自動でやったこと。新しい順。"""
     from app.models.automation_run import AutomationRun
     names = {j["id"]: j["name"] for j in _JOBS}
+    links = {j["id"]: j.get("link", "") for j in _JOBS}
     q = db.query(AutomationRun)
     if area in ("amazon", "rakuten", "both"):
         q = q.filter(AutomationRun.area == area)
@@ -222,6 +223,7 @@ def list_runs(limit: int = 120, area: str = "", db: Session = Depends(get_db)):
     return [{
         "id": r.id, "job": r.job, "area": r.area, "status": r.status,
         "name": names.get(r.job, r.job), "summary": r.summary,
+        "link": links.get(r.job, ""),
         "at": r.created_at,
     } for r in rows]
 

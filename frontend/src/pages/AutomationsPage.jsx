@@ -1,4 +1,5 @@
 import { useEffect, useState } from 'react'
+import { Link } from 'react-router-dom'
 import api from '../api/client'
 
 /**
@@ -94,6 +95,15 @@ export default function AutomationsPage() {
           {stopped > 0 && (
             <div style={{ color: C.bad, fontWeight: 700 }}>
               止まっていて手が要るもの {stopped}件
+              {jobs.filter(j => j.waiting > 0).map(j => (
+                <div key={j.id} style={{ fontWeight: 400, marginTop: 2 }}>
+                  {j.link
+                    ? <Link to={j.link} style={{ color: C.bad }}>
+                        ・{j.name}（{j.waiting}件）→ 見に行く
+                      </Link>
+                    : <span>・{j.name}（{j.waiting}件）</span>}
+                </div>
+              ))}
             </div>
           )}
           {off.length > 0 && (
@@ -128,13 +138,26 @@ export default function AutomationsPage() {
             borderRadius: 4, padding: '1px 6px', whiteSpace: 'nowrap',
           }}>{AREA_LABEL[r.area] || r.area}</span>
           <div style={{ flex: 1, minWidth: 0 }}>
-            <div style={{
-              fontSize: 13, fontWeight: 700,
-              color: r.status === 'stopped' ? C.bad : r.status === 'error' ? C.bad : C.text,
-            }}>
-              {r.status === 'stopped' ? '⚠ ' : r.status === 'error' ? '✕ ' : '✓ '}
-              {r.summary}
-            </div>
+            {/* 止まったものを見つけても、どの画面へ行けばいいか分からなかった。
+                仕組みごとに行き先を持たせて、そのまま飛べるようにする */}
+            {r.link ? (
+              <Link to={r.link} style={{
+                fontSize: 13, fontWeight: 700, textDecoration: 'none',
+                color: r.status === 'stopped' || r.status === 'error' ? C.bad : C.text,
+              }}>
+                {r.status === 'stopped' ? '⚠ ' : r.status === 'error' ? '✕ ' : '✓ '}
+                {r.summary}
+                <span style={{ color: C.blue, fontWeight: 400, marginLeft: 6 }}>→</span>
+              </Link>
+            ) : (
+              <div style={{
+                fontSize: 13, fontWeight: 700,
+                color: r.status === 'stopped' ? C.bad : r.status === 'error' ? C.bad : C.text,
+              }}>
+                {r.status === 'stopped' ? '⚠ ' : r.status === 'error' ? '✕ ' : '✓ '}
+                {r.summary}
+              </div>
+            )}
             <div style={{ fontSize: 11, color: C.sub }}>{r.name}</div>
           </div>
         </div>
@@ -165,7 +188,12 @@ export default function AutomationsPage() {
                     fontSize: 11, color: C.sub, border: `1px solid ${C.line}`,
                     borderRadius: 4, padding: '1px 6px', background: '#fff', whiteSpace: 'nowrap',
                   }}>{j.every}</span>
-                  <b style={{ fontSize: 13 }}>{j.name}</b>
+                  {j.link
+                    ? <Link to={j.link} style={{ fontSize: 13, fontWeight: 700,
+                        color: C.text, textDecoration: 'none' }}>
+                        {j.name}<span style={{ color: C.blue, marginLeft: 4 }}>→</span>
+                      </Link>
+                    : <b style={{ fontSize: 13 }}>{j.name}</b>}
                   {j.waiting > 0 && (
                     <span style={{ fontSize: 12, color: C.bad, fontWeight: 700 }}>
                       手が要るもの {j.waiting}件
