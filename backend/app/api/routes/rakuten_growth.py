@@ -1032,6 +1032,42 @@ def _review_action(db, a, days: int) -> dict:
             "rpp_before": rb, "rpp_after": ra}
 
 
+def _excluded_now(db, inv: dict) -> dict:
+    """いま広告が止まっている商品と、まだ実行されていない予約。
+
+    止まっているもの（RMSの除外一覧の控え）には、在庫と、在庫0で
+    自動停止したものかどうかを付ける。自動停止ぶんは入荷で勝手に
+    戻るので、戻す提案は要らない。
+    """
+    from app.models.rakuten_ad import (RakutenAdBidRequest, RakutenAdExcluded,
+                                       RakutenAdExcludeRequest)
+    import json as _json
+
+    from app.models.rakuten_item_analysis import RakutenGrowthSettings
+
+    st = db.query(RakutenGrowthSettings).first()
+    state = _json.loads((st.rpp_state if st else None) or "{}")
+    auto = set(state.get("auto_excluded") or [])
+
+    off = []
+    for r in db.query(RakutenAdExcluded).all():
+        mn = r.manage_number or ""
+        off.append({"mn": mn, "name": (r.item_name or "")[:40],
+                    "stock": inv.get(mn), "since": r.excluded_at or "",
+                    "auto": mn in auto,
+                    "resume_requested": bool(r.resume_requested)})
+    off.sort(key=lambda x: (x["auto"], x["mn"]))
+    return {
+        "off": off,
+        "stop_queued": [{"mn": r.manage_number, "reason": (r.reason or "")[:80],
+                         "error": r.error or ""}
+                        for r in db.query(RakutenAdExcludeRequest).all()],
+        "bid_queued": [{"mn": r.manage_number, "bid": r.bid,
+                        "reason": (r.reason or "")[:80], "error": r.error or ""}
+                       for r in db.query(RakutenAdBidRequest).all()],
+    }
+
+
 @router.get("/brief")
 def daily_brief(db: Session = Depends(get_db)):
     """毎朝Claudeが読む材料。昨日までの7日と、その前の7日を商品ごとに並べる。"""
@@ -1083,11 +1119,18 @@ def daily_brief(db: Session = Depends(get_db)):
             if el >= n and tag not in (a.note or ""):
                 reviews.append(_review_action(db, a, n))
                 break
+    # いま広告が止まっている商品。これを渡さないと、45日たって提案の
+    # 記録が材料から落ちたあと「止まったままですよ」と気づく手がかりが
+    # 無くなる（在庫0の自動停止は在庫が戻れば自動で再開するが、ROASで
+    # 止めたものは誰も戻さない）
+    excluded = _excluded_now(db, inv)
+
     w = _ss_window(today)
     return {"today": today.isoformat(), "data_to": y.isoformat(),
             "item_daily_latest": latest[0].isoformat() if latest else None,
             "ss": {"key": w["key"], "start": w["start"].isoformat(), "end": w["end"].isoformat()},
-            "shop_daily": daily, "items": items, "actions": open_, "reviews": reviews}
+            "shop_daily": daily, "items": items, "actions": open_,
+            "reviews": reviews, "rpp_excluded": excluded}
 
 
 class ProposalIn(BaseModel):
@@ -1146,8 +1189,8 @@ def _queue_rpp_stop(db, a) -> dict:
     row.reason = f"クロコの提案でOK：{a.detail or ''}"[:200]
     row.error = ""
     return {"manage_number": mn,
-            "message": "広告を止める予約を入れました。次にChromeで楽天RMSの"
-                       "広告画面が開いたときに止まります"}
+            "message": "広告を止める予約を入れました。1時間ごとに拡張機能が"
+                       "自分で楽天RMSの広告画面を開いて止めます"}
 
 
 class DecideIn(BaseModel):
@@ -1171,6 +1214,11 @@ def decide_action(aid: int, body: DecideIn, db: Session = Depends(get_db)):
         # RPPには楽天のAPIが無いので、実際に止めるのは拡張機能
         if _is_rpp_stop(a):
             queued = _queue_rpp_stop(db, a)
+            # 予約を置いた＝こちらで実行する。approved のままにすると
+            # 7日後・14日後の効き目の比べが走らない（done のものだけを
+            # 見ている）ので、押し直さなくても数え始められるようにする
+            a.status = "done"
+            a.start_date = _jst_today()
     elif body.decision == "no":
         a.status = "rejected"
     elif body.decision == "done":
