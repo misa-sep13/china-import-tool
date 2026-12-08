@@ -59,6 +59,23 @@ export default function AutomationsPage() {
 
   // 止まっているものを、その場でもう一度試す。画面を行き来せずに
   // 済むものは済ませたい（登録し直したあとの再実行など）
+  // もう配らないと決めたものを、手が要るものから外す
+  async function dismiss(item) {
+    if (!confirm(`${item.label}
+これはもう原価に配らない、でいいですか？`)) return
+    setBusy(item.skip)
+    setMsg('')
+    try {
+      await api.post(item.skip)
+      setMsg(`${item.label} を外しました`)
+      await load()
+    } catch (e) {
+      setMsg('外せませんでした: ' + (e.response?.data?.detail || e.message))
+    } finally {
+      setBusy(null)
+    }
+  }
+
   async function retry(item) {
     setBusy(item.retry)
     setMsg('')
@@ -141,6 +158,16 @@ export default function AutomationsPage() {
                               border: `1px solid ${C.line}`, borderRadius: 6, background: '#fff',
                             }}>
                             {busy === it.retry ? '試しています…' : 'もう一度試す'}
+                          </button>
+                        )}
+                        {it.skip && (
+                          <button onClick={() => dismiss(it)} disabled={busy === it.skip}
+                            style={{
+                              fontSize: 12, padding: '3px 10px', cursor: 'pointer',
+                              border: `1px solid ${C.line}`, borderRadius: 6,
+                              background: '#fff', color: C.sub,
+                            }}>
+                            {busy === it.skip ? '外しています…' : 'もう出さない'}
                           </button>
                         )}
                       </div>

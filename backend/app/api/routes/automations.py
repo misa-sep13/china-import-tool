@@ -203,6 +203,7 @@ def _waiting(db: Session) -> dict:
             "reason": r.get("reason") or "",
             "link": f"/import-permits?permit={r.get('permit_id')}",
             "retry": f"/rakuten/invoices/auto-retry/{r.get('permit_id')}",
+            "skip": f"/rakuten/invoices/auto-skip/{r.get('permit_id')}",
         } for r in rakuten_cost_watch.waiting_list(db)]
     except Exception:
         pass

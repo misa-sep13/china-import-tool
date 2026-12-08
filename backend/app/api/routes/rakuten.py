@@ -3611,6 +3611,13 @@ def rakuten_cost_auto_waiting(db: Session = Depends(get_db)):
     return rakuten_cost_watch.waiting_list(db)
 
 
+@router.post("/invoices/auto-skip/{permit_id}")
+def rakuten_cost_auto_skip(permit_id: int, db: Session = Depends(get_db)):
+    """この許可書はもう原価に配らない。手が要るものから外す。"""
+    from app.services import rakuten_cost_watch
+    return rakuten_cost_watch.skip(db, permit_id)
+
+
 @router.post("/invoices/auto-retry/{permit_id}")
 def rakuten_cost_auto_retry(permit_id: int, db: Session = Depends(get_db)):
     """止まっていた許可書を、もう一度自動で進めてみる。"""

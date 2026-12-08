@@ -378,6 +378,26 @@ def waiting_list(db: Session) -> list:
     return out
 
 
+def skip(db: Session, permit_id: int, why: str = "") -> dict:
+    """この許可書はもう出さない。人が「配らなくていい」と決めたもの。
+
+    配賦しないと決めた便（航空便、相手が1社だけの便など）が「手が要る
+    もの」に残り続けると、本当に手が要るものが埋もれる。やり直しの
+    対象からも外すので、消したいときは画面から取り消す。
+    """
+    st = db.query(OrderSettings).first()
+    try:
+        state = json.loads(getattr(st, "cost_watch", "") or "{}")
+    except Exception:
+        state = {}
+    state[str(permit_id)] = {"done": True, "skipped": True,
+                             "why_skipped": (why or "配らないと決めました")[:200],
+                             "at": datetime.now(JST).isoformat()}
+    st.cost_watch = json.dumps(state, ensure_ascii=False)
+    db.commit()
+    return {"ok": True, "permit_id": permit_id}
+
+
 def retry(db: Session, permit_id: int) -> dict:
     """止まっていた許可書をもう一度試す。画面のボタンから。"""
     try:
