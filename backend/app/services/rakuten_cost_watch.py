@@ -95,9 +95,9 @@ def _process_fba(db: Session, permit: ImportPermit, sid: int) -> tuple:
     invoice_no = parsed.get("invoice_no") or ""
     if invoice_no and db.query(Invoice).filter(Invoice.invoice_no == invoice_no).first():
         return f"{invoice_no}（FBA宛）はすでに保存済みでした", ""
+    # FBA宛でも同じ。航空便は商品原価に配らない（2026-12-08 の判断）
     if (parsed.get("shipping_method") or "") == "air":
-        return "", ("FBA宛の航空便なので自動では進めません。"
-                    "Amazon → 仕入管理 から進めてください（通関料は無しです）")
+        return "", ""
 
     pm = rakuten_stored_permit(permit_id=permit.id, db=db)
     items = []
@@ -201,9 +201,12 @@ def _process(db: Session, permit: ImportPermit) -> tuple:
 
     # 航空便はイレギュラー（急ぎの分だけ別便にする、通関料が無いなど）なので
     # 自動では進めない。数が少なく、まとめて1つの型に当てはまらない
+    # 航空便は商品原価に配らない（2026-12-08 の判断）。一時的な在庫切れの
+    # 穴埋めで使う高い便なので、混ぜるとその商品が恒常的に高く見え、次に
+    # 船便で入れるときの判断が狂う。関税・送料は損益表には別経路で入って
+    # いるので、ここで何もしなくても会社の利益の額は正しい
     if (parsed.get("shipping_method") or "") == "air":
-        return "", ("航空便なので自動では進めません。"
-                    "画面から進めてください（通関料は無しです）")
+        return "", ""
 
     pm = rakuten_stored_permit(permit_id=permit.id, db=db)
     # ここまで来たものは船便。読めなかったときも船便として扱う（通関料あり）
@@ -307,8 +310,11 @@ def tick(db: Session) -> dict:
         if (p.permit_date or "") and p.permit_date < cutoff:
             continue
         # EMS（国際郵便）の課税通知書は、便の原価計算の対象ではない
-        # （郵便で届いた分の関税・消費税。インボイスの便が無い）
+        # （郵便で届いた分の関税・消費税。インボイスの便が無い）。
+        # 飛ばすだけでは、EMSと分かる前に止まった控えが残り続けて
+        # 「手が要るもの」に出たままになるので、ここで消す
         if (p.transport or "") == "ems":
+            state.pop(key, None)
             continue
         prev = state.get(key) or {}
         if prev.get("done"):
