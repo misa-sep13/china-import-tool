@@ -1,7 +1,8 @@
 // 輸入許可書の保管。
 // 通関業者から届く許可書をメールから拾って残し、税理士へ渡すときに
 // まとめて書き出せるようにする。原本のPDFをそのまま持っている。
-import React, { useState, useRef } from 'react'
+import React, { useState, useRef, useEffect } from 'react'
+import { useSearchParams } from 'react-router-dom'
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query'
 import api from '../api/client'
 
@@ -111,6 +112,16 @@ export default function ImportPermitPage() {
     queryFn: () => api.get('/import-permits/', { params }).then(r => r.data),
   })
   const items = data?.items || []
+
+  // 「自動でやったこと」から ?permit=216 で飛んでくる。何百行もあるので、
+  // その行まで送って色を付けないと、どれが止まっているのか分からない
+  const [sp] = useSearchParams()
+  const focusId = Number(sp.get('permit')) || 0
+  useEffect(() => {
+    if (!focusId || !items.length) return
+    const el = document.getElementById(`permit-${focusId}`)
+    if (el) el.scrollIntoView({ block: 'center', behavior: 'smooth' })
+  }, [focusId, items.length])
 
   const reload = () => qc.invalidateQueries({ queryKey: ['import-permits'] })
 
@@ -519,7 +530,11 @@ ${notReady.join(`
             <tbody>
               {items.map(p => (
                 <React.Fragment key={p.id}>
-                <tr style={{ borderTop: '1px solid #f1f5f9' }}>
+                <tr id={`permit-${p.id}`} style={{
+                  borderTop: '1px solid #f1f5f9',
+                  background: p.id === focusId ? '#fff7ed' : undefined,
+                  outline: p.id === focusId ? '2px solid #fdba74' : undefined,
+                }}>
                   <td style={{ padding: '6px 8px', whiteSpace: 'nowrap' }}>
                     <span style={{ fontSize: 11, fontWeight: 700, padding: '1px 6px',
                       borderRadius: 3,

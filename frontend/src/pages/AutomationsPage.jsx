@@ -42,6 +42,7 @@ export default function AutomationsPage() {
   const [runs, setRuns] = useState([])
   const [jobs, setJobs] = useState([])
   const [busy, setBusy] = useState(null)
+  const [msg, setMsg] = useState('')
   const [showJobs, setShowJobs] = useState(false)
 
   async function load(a = area) {
@@ -55,6 +56,25 @@ export default function AutomationsPage() {
     } catch { /* 空のまま */ }
   }
   useEffect(() => { load(area) }, [area])
+
+  // 止まっているものを、その場でもう一度試す。画面を行き来せずに
+  // 済むものは済ませたい（登録し直したあとの再実行など）
+  async function retry(item) {
+    setBusy(item.retry)
+    setMsg('')
+    try {
+      const r = await api.post(item.retry)
+      const d = r.data || {}
+      setMsg(d.ok === false || d.why
+        ? `${item.label}：${d.why || 'まだ進められません'}`
+        : `${item.label} を進めました`)
+      await load()
+    } catch (e) {
+      setMsg('やり直せませんでした: ' + (e.response?.data?.detail || e.message))
+    } finally {
+      setBusy(null)
+    }
+  }
 
   async function toggle(key, enabled) {
     setBusy(key)
@@ -96,14 +116,39 @@ export default function AutomationsPage() {
             <div style={{ color: C.bad, fontWeight: 700 }}>
               止まっていて手が要るもの {stopped}件
               {jobs.filter(j => j.waiting > 0).map(j => (
-                <div key={j.id} style={{ fontWeight: 400, marginTop: 2 }}>
-                  {j.link
-                    ? <Link to={j.link} style={{ color: C.bad }}>
-                        ・{j.name}（{j.waiting}件）→ 見に行く
-                      </Link>
-                    : <span>・{j.name}（{j.waiting}件）</span>}
+                <div key={j.id} style={{ marginTop: 6 }}>
+                  <div style={{ fontSize: 12 }}>{j.name}</div>
+                  {(j.waiting_items || []).map((it, i) => (
+                    <div key={i} style={{
+                      fontWeight: 400, color: C.text, background: '#fff',
+                      border: `1px solid #fecaca`, borderRadius: 6,
+                      padding: '6px 8px', marginTop: 4,
+                    }}>
+                      <div style={{ fontWeight: 700, fontSize: 12 }}>{it.label}</div>
+                      <div style={{ fontSize: 12, color: C.sub, whiteSpace: 'pre-wrap' }}>
+                        {it.reason}
+                      </div>
+                      <div style={{ marginTop: 4, display: 'flex', gap: 10, alignItems: 'center' }}>
+                        {it.link && (
+                          <Link to={it.link} style={{ fontSize: 12, color: C.blue }}>
+                            この書類を開く →
+                          </Link>
+                        )}
+                        {it.retry && (
+                          <button onClick={() => retry(it)} disabled={busy === it.retry}
+                            style={{
+                              fontSize: 12, padding: '3px 10px', cursor: 'pointer',
+                              border: `1px solid ${C.line}`, borderRadius: 6, background: '#fff',
+                            }}>
+                            {busy === it.retry ? '試しています…' : 'もう一度試す'}
+                          </button>
+                        )}
+                      </div>
+                    </div>
+                  ))}
                 </div>
               ))}
+              {msg && <div style={{ fontWeight: 400, fontSize: 12, color: C.blue, marginTop: 6 }}>{msg}</div>}
             </div>
           )}
           {off.length > 0 && (

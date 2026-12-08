@@ -179,16 +179,30 @@ class SwitchIn(BaseModel):
 
 
 def _waiting(db: Session) -> dict:
-    """止まっていて人の手が要る件数。"""
+    """止まっていて人の手が要るものを、1件ずつ返す。
+
+    件数だけ出して画面へのリンクを置いても、飛んだ先は何百行もある
+    一覧で、どれが止まっているのか分からなかった。何がどう止まって
+    いるのかと、やり直しの口をここで返す。
+    """
     out = {}
     try:
         from app.services import delivery_watch
-        out["delivery_watch"] = len(delivery_watch.waiting_list(db))
+        out["delivery_watch"] = [{
+            "label": f"{r.get('sn') or ''} {r.get('consignee') or ''}".strip(),
+            "reason": r.get("reason") or "取り込めていません",
+            "link": "/rakuten/shipping",
+        } for r in delivery_watch.waiting_list(db)]
     except Exception:
         pass
     try:
         from app.services import rakuten_cost_watch
-        out["permit_cost"] = len(rakuten_cost_watch.waiting_list(db))
+        out["permit_cost"] = [{
+            "label": r.get("label") or "",
+            "reason": r.get("reason") or "",
+            "link": f"/import-permits?permit={r.get('permit_id')}",
+            "retry": f"/rakuten/invoices/auto-retry/{r.get('permit_id')}",
+        } for r in rakuten_cost_watch.waiting_list(db)]
     except Exception:
         pass
     return out
@@ -204,7 +218,9 @@ def list_automations(db: Session = Depends(get_db)):
         key = j.get("switch")
         row["enabled"] = (bool(getattr(st, key, True)) if (key and st)
                           else (True if key else None))
-        row["waiting"] = waiting.get(j["id"], 0)
+        items = waiting.get(j["id"]) or []
+        row["waiting"] = len(items)
+        row["waiting_items"] = items
         rows.append(row)
     return rows
 
