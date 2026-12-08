@@ -167,6 +167,16 @@ def _is_air(name: str) -> bool:
     return any(w in n for w in _AIR_WORDS)
 
 
+def _cost_of(r) -> float:
+    """配る対象の費用。0円の便は立てない。
+
+    「〇〇に同梱でお願いします」のような依頼も1便として残るが、費用は
+    別の便に乗っている。配るものが無いので、立てると消えないやることになる。
+    """
+    return ((r.send_price or 0) + (r.freight or 0)
+            + (r.customs_fee or 0) + (r.remote_fee or 0))
+
+
 def _due_of(ym: str) -> date:
     """その月の便の期限。翌月15日（2か月前の締めと同じ呼吸）。"""
     y, m = int(ym[:4]), int(ym[5:7])
@@ -186,7 +196,8 @@ def watch_tick(db: Session) -> dict:
 
     rows = [r for r in (db.query(TaotaroSendOrder)
                         .filter(TaotaroSendOrder.shipped_date >= since).all())
-            if r.sn and r.ym and not _is_air(r.delivery_name)]
+            if r.sn and r.ym and not _is_air(r.delivery_name)
+            and _cost_of(r) > 0]
 
     sns = [r.sn for r in rows]
     done = set()
