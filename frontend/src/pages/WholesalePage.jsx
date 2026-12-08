@@ -310,6 +310,27 @@ export default function WholesalePage() {
     } finally { setBusy(false) }
   }
 
+  // メールを送らずに「発注済」にする。メールサーバーが止まっているときや
+  // 電話で頼んだとき用。押すと発注済に足されるので、提案発注数が正しくなる
+  const markSent = async (o) => {
+    const how = window.prompt(
+      'メールを送らずに、この発注を「発注済」にします。' + '\n'
+      + '発注済（発注1）にも足されます。' + '\n'
+      + 'どうやって頼んだか書いてください（電話・FAX・先方のサイト など）',
+      '電話')
+    if (how === null) return
+    setBusy(true); setErr('')
+    try {
+      const r = await api.post(`/wholesale/orders/${o.id}/mark-sent`, { how })
+      await reloadOrders()
+      const ch = r.data?.inbound_changed || []
+      alert('発注済にしました。'
+        + (ch.length ? '\n' + `発注済に足した商品：${ch.length}件` : ''))
+    } catch (e) {
+      setErr(e.response?.data?.detail || e.message)
+    } finally { setBusy(false) }
+  }
+
   // 発注を取りやめる。消さずに印を付けるだけ。送ったあとに取りやめると
   // 先方には発注が届いているので、履歴を消すと請求が来たときに照合できない
   const toggleCancel = async (o) => {
@@ -563,6 +584,10 @@ export default function WholesalePage() {
                   {(o.received_at || o.receive_status === 'partial') && (
                     <button className="btn btn-secondary" style={{ marginLeft: 6 }}
                       onClick={() => undoReceive(o.id)}>入荷を取消</button>
+                  )}
+                  {o.status !== 'sent' && !o.canceled_at && (
+                    <button className="btn btn-secondary" style={{ marginLeft: 6 }}
+                      onClick={() => markSent(o)}>送らずに発注済にする</button>
                   )}
                   {!o.received_at && o.receive_status !== 'partial' && (
                     <button className="btn btn-secondary" style={{ marginLeft: 6 }}

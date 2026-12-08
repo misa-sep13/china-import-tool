@@ -1553,6 +1553,41 @@ def get_message(oid: int, db: Session = Depends(get_db)):
     return {"order": _order_dict(o, items, s), "text": text}
 
 
+class MarkSentIn(BaseModel):
+    """メールを使わずに発注したことを記録する。"""
+    how: Optional[str] = None     # 電話・FAX・先方のサイトなど
+
+
+@router.post("/orders/{oid:int}/mark-sent")
+def mark_sent(oid: int, data: MarkSentIn = None, db: Session = Depends(get_db)):
+    """メールを送らずに「発注済」にする。
+
+    メールサーバーが止まっているときや、電話で頼んだときに使う。
+    送信が失敗したまま（status=failed）だと発注済に足されないので、
+    在庫の提案が「まだ頼んでいない」ことになってしまう。
+    押した時点で発注済に足すのは、メールで送ったときと同じ。
+    """
+    o, items, s = _load(db, oid)
+    if o.status == "sent":
+        raise HTTPException(400, "この発注はすでに送信済みです")
+    if o.canceled_at:
+        raise HTTPException(400, "この発注は取り消してあります")
+
+    how = ((data.how if data else "") or "").strip()[:60] or "メール以外で直接"
+    changed = _apply_inbound(db, o, items)
+    o.status = "sent"
+    o.sent_at = datetime.now(timezone.utc)
+    o.sent_to = how
+    o.error = None
+    note = f"メールを送らずに発注済にしました（{how}）"
+    o.memo = ((o.memo or "") + "\n" + note).strip()
+    db.commit()
+
+    o, items, s = _load(db, oid)
+    return {"ok": True, "order": _order_dict(o, items, s),
+            "inbound_changed": changed}
+
+
 class ConfirmIn(BaseModel):
     """LINEで送ったことを記録する。文面は画面で直せるので受け取る。"""
     text: Optional[str] = None
