@@ -61,7 +61,8 @@ def plan(db: Session) -> dict:
     if ours and len(hit) < max(1, len(ours) // 5):
         raise Exception(
             f"tool4seller の店舗にツールのSKUがほとんどありません"
-            f"（{len(hit)}/{len(ours)}件）。店舗の指定を確かめてください")
+            f"（{len(hit)}/{len(ours)}件。読んだ店舗={t4s._token_cache.get('shop_id')}・"
+            f"載っているSKU {len(by_sku)}件：{'・'.join(list(by_sku)[:5])}）。店舗の指定を確かめてください")
     changes = []
     for sku in hit:
         x = by_sku[sku]
