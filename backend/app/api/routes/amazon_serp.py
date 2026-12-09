@@ -74,6 +74,17 @@ def _out(r: AmazonSerp) -> dict:
     }
 
 
+def _bad_dp(r: AmazonSerp) -> bool:
+    """レビュー依頼（dp:）なのに、古い拡張が検索結果を入れてしまった行。"""
+    if not (r.keyword or "").startswith("dp:") or not r.items:
+        return False
+    try:
+        items = json.loads(r.items)
+    except ValueError:
+        return False
+    return any("pos" in (x or {}) and "body" not in (x or {}) for x in items)
+
+
 class RequestIn(BaseModel):
     keywords: list[str]
     force: bool = False
@@ -92,7 +103,7 @@ def request_serp(req: RequestIn, db: Session = Depends(get_db)):
         if last and not req.force:
             if last.status == "pending":
                 continue
-            if (last.status == "done" and last.fetched_at
+            if (last.status == "done" and last.fetched_at and not _bad_dp(last)
                     and now - last.fetched_at.replace(tzinfo=last.fetched_at.tzinfo or timezone.utc)
                     < timedelta(hours=STALE_HOURS_DP if kw.startswith("dp:") else STALE_HOURS)):
                 fresh.append(kw)
@@ -154,6 +165,11 @@ def get_reviews(asin: str, db: Session = Depends(get_db)):
          .order_by(AmazonSerp.id.desc()).first())
     if not r:
         raise HTTPException(404, "まだ頼んでいません")
+    if _bad_dp(r):
+        return {"asin": asin.strip().upper(), "status": "error",
+                "error": "拡張機能が古いままでした（1.11に再読み込みが要ります）。頼み直してください",
+                "reviews": [], "histogram": {}, "amazon_summary": "", "critical_note": "",
+                "fetched_at": r.fetched_at.isoformat() if r.fetched_at else None}
     meta = (json.loads(r.debug)[0] if r.debug else {}) or {}
     items = json.loads(r.items) if r.items else []
     return {
