@@ -364,8 +364,22 @@ async def upload_permit(file: UploadFile = File(...),
         db.add(p)
         db.commit()
         db.refresh(p)
+        cost = None
+        if kind == "wholesale":
+            # 卸の請求書は、入れたその場で読み、単価で楽天マスタの原価を変える
+            from app.api.routes import accounting as acc
+            try:
+                parsed = acc.parse_wholesale_docs(db, [p])
+                cost = acc._apply_wholesale_cost(db, [p.id])
+                cost["read"] = parsed.get("read", 0)
+                cost["failed"] = parsed.get("failed") or []
+            except Exception as e:
+                db.rollback()
+                cost = {"error": f"請求書を読めませんでした：{str(e)[:200]}"}
+            db.refresh(p)
+            period = (p.permit_date or "")[:7] or period
         return {**_brief(p), "looks_like_permit": None, "period": period,
-                "detected": found}
+                "detected": found, "cost": cost}
     if kind not in ("permit",):
         raise HTTPException(400, f"種別が違います（{kind}）")
     parsed = permit_mail.parse_permit_pdf(content)

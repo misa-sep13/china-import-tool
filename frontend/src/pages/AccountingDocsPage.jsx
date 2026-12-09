@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useState } from 'react'
 import api from '../api/client'
+import { WholesaleCostResult } from '../components/WholesaleCostCard'
 
 /**
  * 月次管理表の「📑 書類」。
@@ -164,7 +165,7 @@ export default function AccountingDocsPage() {
           fd.append('fallback', upYm)
         }
         const r = await api.post('/import-permits/upload', fd, { headers: { 'Content-Type': 'multipart/form-data' } })
-        out.push({ id: r.data.id, name: f.name, period: r.data.period || ymOf(r.data), det: r.data.detected })
+        out.push({ id: r.data.id, name: f.name, period: r.data.period || ymOf(r.data), det: r.data.detected, cost: r.data.cost, dup: r.data.duplicate })
         ok++
       }
       setMsg(`${KIND_LABEL[upKind]}を${ok}件入れました`)
@@ -251,7 +252,11 @@ export default function AccountingDocsPage() {
             <tbody>
               {results.map(r => (
                 <tr key={r.id}>
-                  <td style={{ ...td, wordBreak: 'break-all' }}>{r.name}</td>
+                  <td style={{ ...td, wordBreak: 'break-all' }}>
+                    {r.name}
+                    {r.dup && <div style={{ fontSize: 12, color: C.sub }}>同じ書類がもう入っていました</div>}
+                    {r.cost && <WholesaleCostResult cost={r.cost} />}
+                  </td>
                   <td style={{ ...td, fontSize: 12,
                     color: r.moved ? C.good : !r.det ? C.sub : r.det.period ? (r.det.sure ? C.good : C.warn) : C.bad }}>
                     {r.moved ? '手で直しました'

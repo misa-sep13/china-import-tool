@@ -99,6 +99,7 @@ def _migrate():
     import app.models.wholesale_receipt  # noqa: F401
     import app.models.billing_line  # noqa: F401
     import app.models.wholesale_invoice  # noqa: F401
+    import app.models.wholesale_cost_change  # noqa: F401
     import app.models.taotaro_send_order  # noqa: F401
     import app.models.bank_payment  # noqa: F401
     import app.models.taotaro_order_channel  # noqa: F401

@@ -15,6 +15,7 @@ from datetime import datetime, timezone
 from typing import Optional
 
 from fastapi import APIRouter, Depends, File, HTTPException, UploadFile
+from pydantic import BaseModel
 from sqlalchemy.orm import Session
 
 from app.core.database import get_db
@@ -1121,14 +1122,35 @@ def wholesale_invoices_parse(db: Session = Depends(get_db)):
 
     何度やっても増えない（同じ請求Noの行は入れ替える）。
     修正版が後から来たときも、入れ直せば新しいほうになる。
+    読んだあと、新しく入った請求書の単価で楽天マスタの原価を書き換える。
     """
     from app.models.import_permit import ImportPermit
-    from app.models.wholesale_invoice import WholesaleInvoiceLine
-    from app.services import doc_period, invoice_parse
 
     docs = (db.query(ImportPermit)
             .filter(ImportPermit.kind == "wholesale")
             .order_by(ImportPermit.id.asc()).all())
+    out = parse_wholesale_docs(db, docs)
+    out["cost"] = _apply_wholesale_cost(db)
+    return out
+
+
+def _apply_wholesale_cost(db: Session, doc_ids=None) -> dict:
+    """請求書の単価でマスタの原価を変える。失敗しても読み取りの結果は返す。"""
+    from app.services import wholesale_cost
+    try:
+        return wholesale_cost.apply_docs(db, doc_ids)
+    except Exception as e:
+        db.rollback()
+        import logging
+        logging.getLogger("wholesale_cost").exception("原価の更新に失敗")
+        return {"error": f"原価を更新できませんでした：{str(e)[:200]}"}
+
+
+def parse_wholesale_docs(db: Session, docs: list) -> dict:
+    """卸請求書の書類を読んで明細にする（全部でも、入れたばかりの1枚でも）。"""
+    from app.models.wholesale_invoice import WholesaleInvoiceLine
+    from app.services import doc_period, invoice_parse
+
     added, read, moved = 0, 0, 0
     failed = []
     revised_keys = set()
@@ -1183,6 +1205,42 @@ def wholesale_invoices_parse(db: Session = Depends(get_db)):
     db.commit()
     return {"ok": True, "documents": len(docs), "read": read,
             "lines": added, "moved": moved, "failed": failed[:30]}
+
+
+# ---------- 卸の請求書 → 楽天マスタの原価 ----------
+
+@router.get("/wholesale-costs")
+def wholesale_costs(db: Session = Depends(get_db)):
+    """請求書から原価を書き換えた記録（新しい順）。赤字・薄利・要確認つき。"""
+    from app.services import wholesale_cost
+    return wholesale_cost.recent(db)
+
+
+@router.get("/wholesale-costs/latest-plan")
+def wholesale_costs_latest_plan(db: Session = Depends(get_db)):
+    """商品ごとの一番新しい請求書の単価と、今のマスタの原価の差（書き換えない）。"""
+    from app.services import wholesale_cost
+    return wholesale_cost.latest_plan(db)
+
+
+class _SkusIn(BaseModel):
+    skus: list = []
+
+
+@router.post("/wholesale-costs/apply-latest")
+def wholesale_costs_apply_latest(body: _SkusIn, db: Session = Depends(get_db)):
+    """選んだ商品だけ、一番新しい請求書の単価でマスタの原価を書き換える。"""
+    from app.services import wholesale_cost
+    if not body.skus:
+        raise HTTPException(400, "書き換える商品を選んでください")
+    return wholesale_cost.apply_latest(db, body.skus)
+
+
+@router.post("/wholesale-costs/reapply/{doc_id}")
+def wholesale_costs_reapply(doc_id: int, db: Session = Depends(get_db)):
+    """この請求書の単価で、もう一度マスタの原価を書き換える（新しい請求書より優先）。"""
+    from app.services import wholesale_cost
+    return wholesale_cost.apply_docs(db, [doc_id], force=True)
 
 
 @router.get("/wholesale-invoices/monthly")
