@@ -1,4 +1,5 @@
 // Amazonの検索1ページ目を読んでツールへ送る（リサーチの精査で「似た商品が何個あるか」を見るため）。
+// 「dp:ASIN」を頼まれたときは、その商品ページのレビュー（上位・低評価・お客様のご意見）を読む。
 // 拡張が「取りに行く」ときだけ開く画面（URLに crk_serp の印）でだけ動く。
 // 人がふつうにAmazonを見ているときは何もしない。読むだけで、何も押さない・買わない。
 (function () {
@@ -63,11 +64,106 @@
 
   // 印つきの検索ページ（/s?k=…&crk_serp=1）を表示し終えてから、その画面をそのまま読む。
   // 元データだけを取ると、あとから出てくる広告やprimeの印が入らないため
+  // 「dp:ASIN」はレビューの読み取り（商品ページ）。それ以外は検索キーワード
   function kwOf(url) {
-    try { return new URL(url).searchParams.get("k") || ""; } catch (e) { return ""; }
+    try {
+      const u = new URL(url);
+      const dp = u.searchParams.get("crk_dp");
+      if (dp) return "dp:" + dp;
+      return u.searchParams.get("k") || "";
+    } catch (e) { return ""; }
   }
   function nextUrl(kw) {
+    if (kw.startsWith("dp:")) {
+      const asin = kw.slice(3).replace(/[^A-Z0-9]/gi, "");
+      return `/dp/${asin}?crk_serp=1&crk_dp=${asin}`;
+    }
     return `/s?k=${encodeURIComponent(kw)}&crk_serp=1`;
+  }
+
+  // ---- レビュー（ライバル品の商品ページ） ----
+  function starOf(el) {
+    const t = txt(el);
+    const m = t.match(/うち\s*([\d.]+)/) || t.match(/([\d.]+)\s*out of/);
+    return m ? Number(m[1]) : null;
+  }
+  function readReviews(root, critical) {
+    return [...root.querySelectorAll('[data-hook="review"]')].map((r) => {
+      const star = starOf(r.querySelector('[data-hook="review-star-rating"] .a-icon-alt,'
+        + ' [data-hook="cmps-review-star-rating"] .a-icon-alt, i[class*="a-star"] .a-icon-alt'));
+      let title = txt(r.querySelector('[data-hook="review-title"]'))
+        .replace(/[\d.]+\s*つ星のうち\s*[\d.]+/g, "").replace(/5つ星のうち\s*[\d.]+/g, "").trim();
+      const body = txt(r.querySelector('[data-hook="review-body"]')).replace(/続きを読む$/, "").trim();
+      return {
+        star, title: title.slice(0, 120), body: body.slice(0, 700),
+        date: txt(r.querySelector('[data-hook="review-date"]')).slice(0, 60),
+        verified: !!r.querySelector('[data-hook="avp-badge"], [data-hook="avp-badge-linkless"]'),
+        helpful: txt(r.querySelector('[data-hook="helpful-vote-statement"]')).slice(0, 40),
+        critical: !!critical,
+      };
+    }).filter((x) => x.body || x.title);
+  }
+  function readSummary(doc) {
+    // 「お客様のご意見」（Amazonがレビューから作った要約）
+    const sel = ['#product-summary', '[data-hook="cr-insights-widget-summary"]',
+      '[data-hook="cr-product-insights-cards"]', '#cr-product-insights-cards'];
+    for (const q of sel) {
+      const t = txt(doc.querySelector(q));
+      if (t) return t.slice(0, 1200);
+    }
+    const h = [...doc.querySelectorAll("h2, h3, span")].find((e) => /お客様のご意見/.test(e.textContent || ""));
+    if (h) {
+      const box = h.closest("div[id], div[data-hook], div.a-section") || h.parentElement;
+      const t = txt(box);
+      if (t) return t.slice(0, 1200);
+    }
+    return "";
+  }
+  function readHistogram(doc) {
+    const out = {};
+    doc.querySelectorAll('#histogramTable [aria-label], #histogramTable tr, #histogramTable li').forEach((e) => {
+      const t = (e.getAttribute("aria-label") || txt(e));
+      const m = t.match(/([1-5])\s*つ星.*?(\d+)\s*%/) || t.match(/星\s*([1-5]).*?(\d+)\s*%/);
+      if (m && !(m[1] in out)) out[m[1]] = Number(m[2]);
+    });
+    return out;
+  }
+  async function readDp(asin) {
+    await sleep(3000);
+    // レビュー欄は下の方で後から出てくるので、少しずつ下へ
+    for (let i = 1; i <= 6; i++) { window.scrollTo(0, document.body.scrollHeight * i / 6); await sleep(700); }
+    await sleep(1500);
+    if (/validateCaptcha/i.test(document.documentElement.outerHTML) && !document.querySelector("#productTitle")) {
+      throw new Error("Amazonに確認画面（ロボット確認）を出されました。しばらく待ってからやり直します");
+    }
+    const meta = {
+      title: txt(document.querySelector("#productTitle")).slice(0, 200),
+      rating: starOf(document.querySelector('[data-hook="rating-out-of-text"], #acrPopover .a-icon-alt')),
+      count: txt(document.querySelector('[data-hook="total-review-count"], #acrCustomerReviewText')).slice(0, 40),
+      histogram: readHistogram(document),
+      summary: readSummary(document),
+      critical_note: "",
+    };
+    let items = readReviews(document, false);
+    // 低評価（星1〜3）のページ。ログインしていないと読めない（そのときは上位レビューだけ）
+    try {
+      const res = await fetch(`/product-reviews/${asin}/?filterByStar=critical&reviewerType=all_reviews&sortBy=helpful`,
+        { credentials: "include" });
+      const html = await res.text();
+      if (/\/ap\/signin/.test(res.url) || /ap_email|signIn/.test(html) && !/data-hook="review"/.test(html)) {
+        meta.critical_note = "低評価ページはAmazonのログインが要るため読めませんでした";
+      } else {
+        const doc = new DOMParser().parseFromString(html, "text/html");
+        const crit = readReviews(doc, true);
+        const seen = new Set(items.map((x) => x.body.slice(0, 60)));
+        crit.forEach((x) => { if (!seen.has(x.body.slice(0, 60))) items.push(x); });
+        if (!Object.keys(meta.histogram).length) meta.histogram = readHistogram(doc);
+        if (!crit.length) meta.critical_note = "低評価のレビューは見つかりませんでした";
+      }
+    } catch (e) {
+      meta.critical_note = "低評価ページを読めませんでした";
+    }
+    return { items: items.slice(0, 30), meta };
   }
 
   // 広告・primeの見分けを確かめるための手がかり（最初の数件だけ）
@@ -87,7 +183,17 @@
     const cfg = await cfgGet();
     if (!cfg.token) return;
     const here = kwOf(location.href);
-    if (here && location.pathname === "/s") {
+    if (here.startsWith("dp:") && /^\/(.*\/)?dp\//.test(location.pathname)) {
+      try {
+        const { items, meta } = await readDp(here.slice(3));
+        if (!items.length && !meta.summary) {
+          throw new Error("レビューが読めませんでした（レビューが無いか、画面の形が変わったかもしれません）");
+        }
+        await post(cfg, "/api/amazon-serp/result", { keyword: here, items, total: meta.count, debug: [meta] });
+      } catch (e) {
+        await post(cfg, "/api/amazon-serp/result", { keyword: here, items: [], error: String(e).slice(0, 300) });
+      }
+    } else if (here && location.pathname === "/s") {
       await sleep(3500);   // あとから出てくる部分を待つ
       window.scrollTo(0, document.body.scrollHeight);
       await sleep(1500);

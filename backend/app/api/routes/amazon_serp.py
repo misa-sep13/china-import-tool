@@ -4,6 +4,10 @@
   2. 拡張機能が数分おきに GET /amazon-serp/queue を見て、あれば裏で
      Amazonの検索ページを読み、POST /amazon-serp/result で送る
   3. 精査する側が GET /amazon-serp?keyword=... で受け取る
+
+キーワードを「dp:ASIN」にすると、検索ではなくその商品ページのレビュー
+（上位レビュー・低評価レビュー・お客様のご意見・星の割合）を読む。
+受け取りは GET /amazon-serp/reviews?asin=...
 """
 import json
 from datetime import datetime, timezone, timedelta
@@ -19,6 +23,7 @@ from app.models.amazon_serp import AmazonSerp
 router = APIRouter(prefix="/amazon-serp", tags=["amazon-serp"])
 
 STALE_HOURS = 24      # これより新しい結果があれば頼み直さない
+STALE_HOURS_DP = 24 * 7   # レビューはそう変わらないので1週間
 
 
 PRIME_DAYS = 4   # 読んだ日からこの日数以内に届く案内があれば「早く届く」（FBA＝primeと同じ扱い）
@@ -79,7 +84,9 @@ def request_serp(req: RequestIn, db: Session = Depends(get_db)):
     """キーワードの1ページ目を頼む。24時間以内に読めたものは頼み直さない。"""
     now = datetime.now(timezone.utc)
     added, fresh = [], []
-    for kw in [k.strip() for k in req.keywords if k and k.strip()]:
+    kws = [k.strip() for k in req.keywords if k and k.strip()]
+    kws = ["dp:" + k[3:].strip().upper() if k.lower().startswith("dp:") else k for k in kws]
+    for kw in kws:
         last = (db.query(AmazonSerp).filter(AmazonSerp.keyword == kw)
                 .order_by(AmazonSerp.id.desc()).first())
         if last and not req.force:
@@ -87,7 +94,7 @@ def request_serp(req: RequestIn, db: Session = Depends(get_db)):
                 continue
             if (last.status == "done" and last.fetched_at
                     and now - last.fetched_at.replace(tzinfo=last.fetched_at.tzinfo or timezone.utc)
-                    < timedelta(hours=STALE_HOURS)):
+                    < timedelta(hours=STALE_HOURS_DP if kw.startswith("dp:") else STALE_HOURS)):
                 fresh.append(kw)
                 continue
         db.add(AmazonSerp(keyword=kw, status="pending"))
@@ -129,6 +136,31 @@ def result(req: ResultIn, db: Session = Depends(get_db)):
     r.fetched_at = datetime.now(timezone.utc)
     db.commit()
     return {"ok": True, "count": len(req.items)}
+
+
+@router.get("/reviews")
+def get_reviews(asin: str, db: Session = Depends(get_db)):
+    """ライバル品のレビュー（拡張機能が商品ページから読んだもの）。
+
+    頼むときは POST /amazon-serp/request {"keywords": ["dp:<ASIN>"]}。
+    """
+    key = "dp:" + asin.strip().upper()
+    r = (db.query(AmazonSerp).filter(AmazonSerp.keyword == key)
+         .order_by(AmazonSerp.id.desc()).first())
+    if not r:
+        raise HTTPException(404, "まだ頼んでいません")
+    meta = (json.loads(r.debug)[0] if r.debug else {}) or {}
+    items = json.loads(r.items) if r.items else []
+    return {
+        "asin": asin.strip().upper(), "status": r.status, "error": r.error,
+        "title": meta.get("title"), "rating": meta.get("rating"),
+        "count": meta.get("count") or r.total, "histogram": meta.get("histogram") or {},
+        "amazon_summary": meta.get("summary") or "",
+        "critical_note": meta.get("critical_note") or "",
+        "reviews": items,
+        "requested_at": r.requested_at.isoformat() if r.requested_at else None,
+        "fetched_at": r.fetched_at.isoformat() if r.fetched_at else None,
+    }
 
 
 @router.get("")
