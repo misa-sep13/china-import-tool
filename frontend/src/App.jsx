@@ -17,6 +17,7 @@ import RakutenInvoicePage from './pages/RakutenInvoicePage'
 import RakutenShippingPage from './pages/RakutenShippingPage'
 import RakutenShippingDailyPage from './pages/RakutenShippingDailyPage'
 import AmazonSalesPage from './pages/AmazonSalesPage'
+import AmazonLivePage from './pages/AmazonLivePage'
 import RakutenAdsPage from './pages/RakutenAdsPage'
 import RakutenGrowthPage from './pages/RakutenGrowthPage'
 import MercariConvertPage from './pages/MercariConvertPage'
@@ -217,6 +218,9 @@ function App() {
         <NavLink to="/stock" className={({ isActive }) => isActive ? 'nav-item active' : 'nav-item'}>
           📊 全在庫一覧
         </NavLink>
+        <NavLink to="/amazon-live" className={({ isActive }) => isActive ? 'nav-item active' : 'nav-item'}>
+          🛒 今日の売れ行き
+        </NavLink>
         <NavLink to="/amazon-sales" className={({ isActive }) => isActive ? 'nav-item active' : 'nav-item'}>
           📈 売上管理
         </NavLink>
@@ -342,6 +346,7 @@ function App() {
           <Route path="/automations" element={<AutomationsPage />} />
           <Route path="/stock" element={<StockPage />} />
           <Route path="/amazon-sales" element={<AmazonSalesPage />} />
+          <Route path="/amazon-live" element={<AmazonLivePage />} />
           <Route path="/analytics" element={<AnalyticsPage />} />
           <Route path="/ads" element={<AdsPage />} />
           <Route path="/products" element={<ProductsPage />} />

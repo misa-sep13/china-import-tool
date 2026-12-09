@@ -183,3 +183,13 @@ def money_sync(days: int = 60, db: Session = Depends(get_db)):
         db.rollback()
         out["ads_error"] = str(e)[:300]
     return out
+
+
+@router.get("/live")
+def live(day: str = "", db: Session = Depends(get_db)):
+    """今日の売れ行き。注文APIから読み、普通・Vine・セールを見分けて返す。"""
+    from app.services import amazon_live
+    try:
+        return amazon_live.today(db, day)
+    except Exception as e:
+        raise HTTPException(502, f"Amazonの注文を読めません：{e}")
