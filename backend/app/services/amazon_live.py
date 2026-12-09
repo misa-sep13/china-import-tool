@@ -20,6 +20,7 @@ logger = logging.getLogger(__name__)
 JST = timezone(timedelta(hours=9))
 MP = "A1VC38T7YXB528"
 LIST_TTL = 180
+ITEM_BUDGET = 25         # 1回の呼び出しで明細を読む時間（秒）
 
 _lock = threading.Lock()
 _list_cache: dict = {}        # day -> (fetched_at, orders)
@@ -78,15 +79,27 @@ def today(db, day: str = "") -> dict:
                   == start.date()]
         names = {p.sku: (p.name or "") for p in db.query(Product.sku, Product.name).all() if p.sku}
         feed = []
+        budget_end = time.time() + ITEM_BUDGET
+        unread = 0
         for o in sorted(orders, key=lambda x: x.get("PurchaseDate") or "", reverse=True):
             st = o.get("OrderStatus") or ""
-            try:
-                items = _items(o["AmazonOrderId"], st)
-            except Exception as e:
-                logger.warning(f"[amazon_live] 明細を読めません {o.get('AmazonOrderId')}: {e}")
-                items = []
+            oid = o["AmazonOrderId"]
+            if oid not in _items_cache and time.time() > budget_end:
+                # 明細はAmazonの回数制限（2秒に1回）があるので、1回の呼び出しでは
+                # 読み切れないことがある。残りは次に読む（5分ごとに読み直す）
+                unread += 1
+                items = None
+            else:
+                try:
+                    items = _items(oid, st)
+                except Exception as e:
+                    logger.warning(f"[amazon_live] 明細を読めません {oid}: {e}")
+                    items = None
+                    unread += 1
+            if items is None:
+                continue
             at = datetime.fromisoformat(o["PurchaseDate"].replace("Z", "+00:00")).astimezone(JST)
-            for it in items or [{}]:
+            for it in items:
                 promos = [p for p in (it.get("PromotionIds") or []) if p]
                 vine = any(p.lower().startswith("vine") for p in promos)
                 disc = _amt(it.get("PromotionDiscount"))
@@ -101,6 +114,8 @@ def today(db, day: str = "") -> dict:
                     "qty": int(it.get("QuantityOrdered") or 0),
                     "price": round(price - disc) if price else None,
                     "pending": st == "Pending" and not price,
+                    "promos": promos,
+                    "order_type": o.get("OrderType"),
                 })
 
     # いつもの1日（直近14日、Vineを除く）
@@ -177,6 +192,8 @@ def today(db, day: str = "") -> dict:
         },
         "revenue": revenue,
         "pending": sum(1 for f in paid if f["pending"]),
+        "unread": unread,
+        "orders_total": len(orders),
         "ad_spend": ad,
         "feed": feed,
         "rows": rows,

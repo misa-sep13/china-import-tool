@@ -41,7 +41,8 @@ export default function AmazonLivePage() {
   const q = useQuery({
     queryKey: ['amazon-live', day],
     queryFn: () => api.get('/amazon-sales/live', { params: { day } }).then(r => r.data),
-    refetchInterval: day === today() ? 5 * 60 * 1000 : false,
+    // 明細が読み切れていないときは1分ごと、読み切ったら5分ごと
+    refetchInterval: q => (q.state.data?.unread ? 60 * 1000 : day === today() ? 5 * 60 * 1000 : false),
   })
   const d = q.data
   const c = d?.counts || {}
@@ -70,6 +71,12 @@ export default function AmazonLivePage() {
         </div>
       )}
       {q.isLoading && <div style={{ color: C.sub }}>Amazonから読んでいます…</div>}
+
+      {d && d.unread > 0 && (
+        <div style={{ fontSize: 12, color: C.warn, marginBottom: 10 }}>
+          注文 {d.orders_total}件のうち {d.unread}件は、まだ中身を読んでいません（Amazonの回数制限のため少しずつ読みます。1分ごとに続きを読みます）。
+        </div>
+      )}
 
       {d && (
         <>
