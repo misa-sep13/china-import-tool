@@ -83,17 +83,23 @@
 
   // ---- レビュー（ライバル品の商品ページ） ----
   function starOf(el) {
-    const t = txt(el);
-    const m = t.match(/うち\s*([\d.]+)/) || t.match(/([\d.]+)\s*out of/);
-    return m ? Number(m[1]) : null;
+    if (!el) return null;
+    const parts = [txt(el), el.getAttribute("aria-label") || ""];
+    el.querySelectorAll("[aria-label], .a-icon-alt").forEach((e) => parts.push(e.getAttribute("aria-label") || txt(e)));
+    for (const t of parts) {
+      const m = t.match(/(?:うち|中)\s*([\d.]+)/) || t.match(/([\d.]+)\s*out of/);
+      if (m) return Number(m[1]);
+    }
+    return null;
   }
   function readReviews(root, critical) {
     return [...root.querySelectorAll('[data-hook="review"]')].map((r) => {
-      const star = starOf(r.querySelector('[data-hook="review-star-rating"] .a-icon-alt,'
-        + ' [data-hook="cmps-review-star-rating"] .a-icon-alt, i[class*="a-star"] .a-icon-alt'));
-      let title = txt(r.querySelector('[data-hook="review-title"]'))
-        .replace(/[\d.]+\s*つ星のうち\s*[\d.]+/g, "").replace(/5つ星のうち\s*[\d.]+/g, "").trim();
-      const body = txt(r.querySelector('[data-hook="review-body"]')).replace(/続きを読む$/, "").trim();
+      const star = starOf(r.querySelector('[data-hook="review-star-rating"],'
+        + ' [data-hook="cmps-review-star-rating"], i[class*="a-star"]'));
+      let title = txt(r.querySelector('[data-hook="review-title"], [data-hook="reviewTitle"]'))
+        .replace(/[\d.]+\s*つ星の(?:うち|中)\s*[\d.]+つ?/g, "").trim();
+      const body = txt(r.querySelector('[data-hook="review-body"], [data-hook="reviewText"]'))
+        .replace(/続きを読む$/, "").trim();
       return {
         star, title: title.slice(0, 120), body: body.slice(0, 700),
         date: txt(r.querySelector('[data-hook="review-date"]')).slice(0, 60),
@@ -121,15 +127,17 @@
       const c = box.cloneNode(true);
       c.querySelectorAll("script, style, noscript").forEach((x) => x.remove());
       const t = txt(c);
-      if (t) return t.slice(0, 1200);
+      if (t && !/グローバルレーティング/.test(t)) return t.slice(0, 1200);
     }
     return "";
   }
   function readHistogram(doc) {
     const out = {};
-    doc.querySelectorAll('#histogramTable [aria-label], #histogramTable tr, #histogramTable li').forEach((e) => {
+    doc.querySelectorAll('#histogramTable [aria-label], #histogramTable tr, #histogramTable li,'
+      + ' #reviewsMedley [aria-label], #averageCustomerReviewsAnchor [aria-label]').forEach((e) => {
       const t = (e.getAttribute("aria-label") || txt(e));
-      const m = t.match(/([1-5])\s*つ星.*?(\d+)\s*%/) || t.match(/星\s*([1-5]).*?(\d+)\s*%/);
+      const m = t.match(/([1-5])\s*つ星.*?(\d+)\s*[%％]/) || t.match(/星\s*([1-5]).*?(\d+)\s*[%％]/)
+        || t.match(/^\s*([1-5])\D{0,12}?(\d{1,3})\s*[%％]/);
       if (m && !(m[1] in out)) out[m[1]] = Number(m[2]);
     });
     return out;
@@ -158,26 +166,31 @@
       if (/review|cr-|histogram|summary|insight|customer/i.test(e.id)) ids.add(e.id);
     });
     meta.dom = { hooks: [...hooks].slice(0, 120), ids: [...ids].slice(0, 80) };
-    const rv = document.querySelector("#cm-cr-dp-review-list, #customerReviews, #reviewsMedley");
-    if (rv) {
-      const c = rv.cloneNode(true);
+    meta.dom.pct = [...document.querySelectorAll("#reviewsMedley [aria-label], #averageCustomerReviewsAnchor [aria-label]")]
+      .map((e) => e.getAttribute("aria-label")).filter((x) => /[%％]/.test(x)).slice(0, 10);
+    const r1 = document.querySelector('[data-hook="review"]');
+    if (r1) {
+      const c = r1.cloneNode(true);
       c.querySelectorAll("script, style, noscript, img, svg").forEach((x) => x.remove());
-      meta.dom.sample = c.innerHTML.replace(/\s+/g, " ").slice(0, 6000);
+      meta.dom.sample = c.outerHTML.replace(/<!--.*?-->/g, "").replace(/\s+/g, " ").slice(0, 4000);
     }
     // 低評価（星1〜3）のページ。ログインしていないと読めない（そのときは上位レビューだけ）
     try {
       const res = await fetch(`/product-reviews/${asin}/?filterByStar=critical&reviewerType=all_reviews&sortBy=helpful`,
         { credentials: "include" });
       const html = await res.text();
-      if (/\/ap\/signin/.test(res.url) || /ap_email|signIn/.test(html) && !/data-hook="review"/.test(html)) {
-        meta.critical_note = "低評価ページはAmazonのログインが要るため読めませんでした";
-      } else {
-        const doc = new DOMParser().parseFromString(html, "text/html");
-        const crit = readReviews(doc, true);
+      const doc = new DOMParser().parseFromString(html, "text/html");
+      const crit = readReviews(doc, true);
+      meta.dom.crit = { url: res.url.slice(0, 120), len: html.length, n: crit.length,
+        hooks: doc.querySelectorAll("[data-hook]").length };
+      if (crit.length) {
         const seen = new Set(items.map((x) => x.body.slice(0, 60)));
         crit.forEach((x) => { if (!seen.has(x.body.slice(0, 60))) items.push(x); });
         if (!Object.keys(meta.histogram).length) meta.histogram = readHistogram(doc);
-        if (!crit.length) meta.critical_note = "低評価のレビューは見つかりませんでした";
+      } else if (/\/ap\/signin/.test(res.url) || doc.querySelector("#ap_email, form[name='signIn']")) {
+        meta.critical_note = "低評価ページはAmazonのログインが要るため読めませんでした";
+      } else {
+        meta.critical_note = "低評価のレビューは見つかりませんでした";
       }
     } catch (e) {
       meta.critical_note = "低評価ページを読めませんでした";
