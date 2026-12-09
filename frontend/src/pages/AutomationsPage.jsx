@@ -44,6 +44,7 @@ export default function AutomationsPage() {
   const [busy, setBusy] = useState(null)
   const [msg, setMsg] = useState('')
   const [showJobs, setShowJobs] = useState(false)
+  const [loadErr, setLoadErr] = useState('')
 
   async function load(a = area) {
     try {
@@ -53,7 +54,12 @@ export default function AutomationsPage() {
       ])
       setRuns(r.data || [])
       setJobs(j.data || [])
-    } catch { /* 空のまま */ }
+      setLoadErr('')
+    } catch (e) {
+      // 以前は黙って空にしていたので「記録がない」と見分けがつかなかった
+      // （サーバーの入れ替え中などに開くと、0件に見えていた）
+      setLoadErr(e.response?.data?.detail || e.message || '読み込めませんでした')
+    }
   }
   useEffect(() => { load(area) }, [area])
 
@@ -190,7 +196,14 @@ export default function AutomationsPage() {
         {AREAS.map(([id, label]) => tab(id, label))}
       </div>
 
-      {!runs.length && (
+      {loadErr && (
+        <div style={{ color: '#b91c1c', fontSize: 13, padding: '16px 0' }}>
+          記録を読み込めませんでした（{loadErr}）。サーバーの入れ替え中のことがあります。
+          <button className="btn" style={{ marginLeft: 8 }} onClick={() => load(area)}>もう一度読む</button>
+        </div>
+      )}
+
+      {!loadErr && !runs.length && (
         <div style={{ color: C.sub, fontSize: 13, padding: '16px 0' }}>
           まだ記録がありません。何かが動いたらここに並びます。
         </div>

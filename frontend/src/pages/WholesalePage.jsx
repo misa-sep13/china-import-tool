@@ -116,6 +116,14 @@ export default function WholesalePage() {
   const tax = subtotal * 0.1
   const total = Math.floor(subtotal + tax)
 
+  // 歯科のCiシリーズ（Ci700 などの歯ブラシ）は、Ciだけで税抜2万円以上に
+  // しないと頼めない。下回っていたら、作る前に気づけるようにする
+  const CI_MIN = 20000
+  const isCi = i => /^\s*ci\s*\d/i.test(i.name || '')
+  const ciChosen = chosen.filter(isCi)
+  const ciSubtotal = ciChosen.reduce((a, i) => a + (i.unit_price || 0) * (qty[i.id] || 0), 0)
+  const ciShort = ciChosen.length > 0 && ciSubtotal < CI_MIN
+
   // 納品先は商品ごとに決まっている。違う送り先を混ぜると
   // 1枚の発注書に書けないので、選んだ時点で気づけるようにする
   const places = [...new Set(chosen.map(i => `${i.deliver_zip || ''}|${i.deliver_address || ''}|${i.deliver_note || ''}`))]
@@ -137,6 +145,10 @@ export default function WholesalePage() {
 
   const createOrder = async () => {
     if (!chosen.length) return
+    if (ciShort && !window.confirm(
+      `Ciシリーズの合計が税抜 ${yen(ciSubtotal)} 円で、2万円に届いていません（あと ${yen(CI_MIN - ciSubtotal)} 円）。
+`
+      + 'Ciシリーズは税抜2万円以上でないと頼めません。このまま作りますか？')) return
     setBusy(true); setErr('')
     try {
       const first = chosen[0]
@@ -504,6 +516,15 @@ export default function WholesalePage() {
               padding: 12, borderRadius: 6, marginTop: 12 }}>
               納品先が違う商品が混ざっています。1枚の発注書には1つの納品先しか書けないので、
               分けて発注してください。
+            </div>
+          )}
+
+          {ciShort && (
+            <div style={{ background: '#fef2f2', border: '1px solid #fecaca', color: '#b91c1c',
+              padding: 12, borderRadius: 6, marginTop: 12, lineHeight: 1.7 }}>
+              ⚠️ <b>Ciシリーズが税抜2万円に届いていません。</b>
+              いまCiシリーズは {ciChosen.length} 品目で税抜 <b>{yen(ciSubtotal)}</b> 円、あと <b>{yen(CI_MIN - ciSubtotal)}</b> 円足りません。
+              Ciシリーズは合計税抜2万円以上でないと頼めないので、数を増やすか、今回はCiを外してください。
             </div>
           )}
 
