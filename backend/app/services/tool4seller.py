@@ -208,3 +208,24 @@ def asin_keywords(asin: str, limit: int = 30, wait_sec: int = 90) -> dict:
     } for t in terms[:limit]]
     return {"asin": asin, "title": title, "total": len(terms), "keywords": rows,
             "note": "volume は tool4seller の週間検索ボリューム"}
+
+
+def aba_terms(keywords: str = "", page: int = 1, size: int = 50,
+              sort: str = "searchFrequencyRank", order: str = "asc") -> dict:
+    """tool4seller の「Amazonブランド分析キーワードレポート」と同じものを取る。
+
+    画面（data.tool4seller.com/keywordToolk）が読んでいる /aba/search-terms を
+    そのまま呼ぶ。keywords に言葉を入れると、それを含む検索語だけに絞れる。
+    毎週水曜に更新される週ごとの数字。クロコが「伸びている言葉」から
+    リサーチ候補を探すために使う。
+    """
+    import urllib.parse
+    q = urllib.parse.urlencode({
+        "pageSize": max(1, min(int(size), 100)), "currentPage": max(1, int(page)),
+        "marketplaceId": "A1VC38T7YXB528", "keywords": keywords or "",
+        "sortColumn": sort or "searchFrequencyRank", "sortType": order or "asc",
+    })
+    r = _call_t4s(f"/aba/search-terms?{q}", method="GET")
+    if r.get("status") != 1:
+        raise Exception(f"ブランド分析を読めません：{r.get('message') or r}")
+    return r.get("content") or {}

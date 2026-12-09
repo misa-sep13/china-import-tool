@@ -1251,6 +1251,7 @@
 
 <div class="toolbar">
   <button class="primary" id="addResearchBtn">＋ 新しいリサーチを追加</button>
+  <button id="crocoCandBtn" title="クロコがAmazonの1ページ目から見つけた候補。選んでシートに入れ、1688を探してください" style="display:none">🤖クロコの候補</button>
   <span class="status-filter" id="statusFilter" title="リサーチ枠をステータスで絞り込みます">
     <button data-f="all">すべて</button>
     <button data-f="croco" title="クロコが精査済みで、まだステータスを決めていない枠">🤖判断待ち</button>
@@ -11972,6 +11973,119 @@ if(FIREBASE_CONFIG.databaseURL){
       if(!document.hidden) poll();
     });
     poll();
+  }
+  // ---- クロコの候補（Amazonの1ページ目から見つけたもの） ----------------------
+  // クロコはシートに直接書かない（画面が丸ごと保存するため取り合いになる）。
+  // サーバーの候補一覧を読み、ここで選んだものだけをシートの枠にする。
+  // 作り方はセラースカウトの取り込みと同じ（1商品＝1リサーチ）。
+  {
+    const btn = document.getElementById('crocoCandBtn');
+    const CAND = API_BASE ? API_BASE + '/amazon-research/candidates' : '';
+    const yenOf = v => v == null ? '—' : '¥' + Math.round(v).toLocaleString('ja-JP');
+    async function refreshCount(){
+      if(!CAND) return;
+      try{
+        const j = await (await fetch(CAND + '?status=new&limit=1', {cache:'no-store', headers: apiHeaders()})).json();
+        btn.style.display = '';
+        btn.textContent = '🤖クロコの候補' + (j.new_count ? '（' + j.new_count + '）' : '');
+        btn.classList.toggle('primary', !!j.new_count);
+      }catch(e){ /* 読めなくてもシートは使える */ }
+    }
+    async function setStatus(id, status){
+      await fetch(CAND + '/' + id + '/status', {method:'POST', headers: apiHeaders(),
+        body: JSON.stringify({status})});
+    }
+    async function takeIn(c){
+      const dst = defaultRow();
+      dst.asin = c.asin;
+      if(c.image) dst.image = c.image;
+      if(c.title) dst.competitor = c.title;
+      if(c.bought) dst.monthlySales = c.bought;
+      if(c.reviews != null) dst.reviewCount = c.reviews;
+      if(c.rating != null) dst.reviewRate = c.rating;
+      if(c.price != null) dst.price = c.price;
+      const res = defaultResearch();
+      res.title = (c.title || '').slice(0, 40) || 'クロコの候補';
+      res.rows = [dst];
+      state.researches.unshift(res);
+      if(statusFilter !== 'all' && statusFilter !== 'active'){
+        statusFilter = 'active';
+        try{ localStorage.setItem(FILTER_KEY, statusFilter); }catch(e){}
+      }
+      await setStatus(c.id, 'taken');
+      render(); scheduleSave();
+      if(document.body.classList.contains('sp-usable')){
+        try{
+          await spFetchRow(dst, false);
+          dst.spAutoAsin = (dst.asin || '').trim().toUpperCase();
+          dst.spDoneAt = Date.now();
+          render(); updateAllRows(); scheduleSave();
+        }catch(e){}
+      }
+    }
+    async function open(){
+      const ov = el('div');
+      ov.style.cssText = 'position:fixed;inset:0;background:rgba(15,23,42,.45);z-index:9999;display:flex;align-items:flex-start;justify-content:center;overflow:auto;padding:30px 10px';
+      const box = el('div');
+      box.style.cssText = 'background:#fff;border-radius:10px;max-width:1100px;width:100%;padding:16px 18px;box-shadow:0 10px 40px rgba(0,0,0,.25)';
+      ov.appendChild(box);
+      ov.addEventListener('click', e => { if(e.target === ov) ov.remove(); });
+      document.body.appendChild(ov);
+      const head = el('div');
+      head.style.cssText = 'display:flex;align-items:center;gap:10px;margin-bottom:6px';
+      head.appendChild(el('b', null, '🤖 クロコの候補'));
+      const close = el('button', 'mini', '閉じる');
+      close.style.marginLeft = 'auto';
+      close.onclick = () => ov.remove();
+      head.appendChild(close);
+      box.appendChild(head);
+      box.appendChild(el('div', null, 'クロコがAmazonの1ページ目から、値段1,500円以上・レビュー50件以下・よく売れている・同じ形が少ない、で絞った候補です。'
+        + '良さそうなものを「シートに入れる」と新しいリサーチ枠ができます。1688で仕入れ先と単価を探して入れてください。単価が入ると、いつものクロコ精査が走ります。'));
+      box.lastChild.style.cssText = 'font-size:12px;color:#64748b;line-height:1.7;margin-bottom:10px';
+      const list = el('div'); box.appendChild(list);
+      list.textContent = '読み込み中…';
+      let items = [];
+      try{
+        items = (await (await fetch(CAND + '?status=new', {cache:'no-store', headers: apiHeaders()})).json()).items || [];
+      }catch(e){ list.textContent = '読めませんでした'; return; }
+      list.textContent = items.length ? '' : 'いまは候補がありません。クロコが毎日10件まで足していきます。';
+      items.forEach(c => {
+        const card = el('div');
+        card.style.cssText = 'display:flex;gap:12px;border-top:1px solid #e5e7eb;padding:10px 0';
+        const a = document.createElement('a');
+        a.href = 'https://www.amazon.co.jp/dp/' + encodeURIComponent(c.asin);
+        a.target = '_blank'; a.rel = 'noopener noreferrer';
+        const img = document.createElement('img');
+        img.src = c.image || ''; img.referrerPolicy = 'no-referrer'; img.loading = 'lazy';
+        img.style.cssText = 'width:110px;height:110px;object-fit:contain;border:1px solid #e5e7eb;border-radius:6px;background:#fff';
+        a.appendChild(img); card.appendChild(a);
+        const body = el('div'); body.style.cssText = 'flex:1;min-width:0;font-size:13px;line-height:1.7';
+        const mark = c.verdict === 'go' ? '◎' : c.verdict === 'maybe' ? '○' : '';
+        const t = el('div', null, (mark ? mark + ' ' : '') + (c.title || c.asin));
+        t.style.cssText = 'font-weight:700';
+        body.appendChild(t);
+        body.appendChild(el('div', null,
+          yenOf(c.price) + '　★' + (c.rating ?? '—') + '（' + (c.reviews ?? '—') + '件）'
+          + (c.bought ? '　過去1か月で' + c.bought + '点以上' : '')
+          + (c.same_count != null ? '　同じ形 ' + c.same_count : '')
+          + '　「' + (c.keyword || '') + '」' + (c.volume ? '（週' + c.volume.toLocaleString('ja-JP') + '回）' : '')
+          + (c.source === 'aba' ? '　📈伸びている言葉' : c.source === 'own' ? '　🔗うちの商品の関連' + (c.seed ? '（' + c.seed + '）' : '') : '')));
+        if(c.summary){ const s1 = el('div', null, c.summary); s1.style.color = '#0f172a'; body.appendChild(s1); }
+        (c.notes || []).forEach(n => { const d = el('div', null, n); d.style.cssText = 'font-size:12px;color:#475569'; body.appendChild(d); });
+        const acts = el('div'); acts.style.cssText = 'display:flex;gap:8px;margin-top:6px';
+        const take = el('button', 'primary', 'シートに入れる');
+        take.onclick = async () => { take.disabled = true; await takeIn(c); card.remove(); refreshCount(); };
+        const skip = el('button', 'mini', '見送り');
+        skip.onclick = async () => { skip.disabled = true; await setStatus(c.id, 'skip'); card.remove(); refreshCount(); };
+        acts.appendChild(take); acts.appendChild(skip);
+        body.appendChild(acts);
+        card.appendChild(body);
+        list.appendChild(card);
+      });
+    }
+    btn.addEventListener('click', open);
+    refreshCount();
+    window.addEventListener('focus', refreshCount);
   }
   document.getElementById('printBtn').addEventListener('click', () => window.print());
 

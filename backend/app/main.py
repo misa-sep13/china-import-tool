@@ -22,6 +22,7 @@ from app.api.routes import inventory_snapshots
 from app.api.routes import material_costs
 from app.api.routes import cost_histories
 from app.api.routes import amazon_research
+from app.api.routes import amazon_candidates
 from app.api.routes import repack
 from app.api.routes import amazon_listings
 from app.api.routes import scout
@@ -100,6 +101,7 @@ def _migrate():
     import app.models.billing_line  # noqa: F401
     import app.models.wholesale_invoice  # noqa: F401
     import app.models.wholesale_cost_change  # noqa: F401
+    import app.models.amazon_candidate  # noqa: F401
     import app.models.taotaro_send_order  # noqa: F401
     import app.models.bank_payment  # noqa: F401
     import app.models.taotaro_order_channel  # noqa: F401
@@ -2664,6 +2666,7 @@ app.include_router(fba_plan.router, prefix="/api")
 app.include_router(inventory_snapshots.router, prefix="/api")
 app.include_router(material_costs.router, prefix="/api")
 app.include_router(cost_histories.router, prefix="/api")
+app.include_router(amazon_candidates.router, prefix="/api")   # /candidates を先に（amazon_research の /{id} 系に食われないように）
 app.include_router(amazon_research.router, prefix="/api")
 app.include_router(repack.router, prefix="/api")
 app.include_router(amazon_listings.router, prefix="/api")

@@ -52,10 +52,14 @@
       // 出ないことがあるので、primeかどうかはこの文から判断する
       const dl = c.querySelector("[data-cy='delivery-recipe'], .udm-primary-delivery-message, .s-align-children-center");
       const delivery = txt(dl).slice(0, 120);
+      // 「過去1か月で100点以上購入されました」。月の販売数の目安（無ければnull）
+      let bought = null;
+      const bm = txt(c).match(/過去1か月で\s*([\d,.]+)\s*(万|千)?\s*点以上購入/);
+      if (bm) bought = Math.round(Number(bm[1].replace(/,/g, "")) * (bm[2] === "万" ? 10000 : bm[2] === "千" ? 1000 : 1));
       return {
         pos: i + 1, asin: c.getAttribute("data-asin"), title: title.slice(0, 160),
         image: img ? img.getAttribute("src") : "", sponsored, prime,
-        price, rating: rm ? Number(rm[1]) : null, reviews, delivery,
+        price, rating: rm ? Number(rm[1]) : null, reviews, delivery, bought,
       };
     });
     const total = txt(doc.querySelector("[data-component-type='s-result-info-bar'] h1 span, .s-desktop-toolbar h1 span"));
