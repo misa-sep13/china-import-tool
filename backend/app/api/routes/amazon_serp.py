@@ -122,6 +122,11 @@ class ResultIn(BaseModel):
 @router.post("/result")
 def result(req: ResultIn, db: Session = Depends(get_db)):
     """拡張機能が読んだ1ページ目を受け取る。"""
+    if req.keyword.startswith("dp:") and any("pos" in (x or {}) and "body" not in (x or {})
+                                            for x in req.items):
+        # 古い拡張（1.10以前）は dp:ASIN をただの検索語として検索してしまう
+        req.items, req.debug = [], None
+        req.error = "拡張機能が古いままです（1.11に再読み込みしてください）"
     r = (db.query(AmazonSerp).filter(AmazonSerp.keyword == req.keyword,
                                      AmazonSerp.status == "pending")
          .order_by(AmazonSerp.id.desc()).first())
