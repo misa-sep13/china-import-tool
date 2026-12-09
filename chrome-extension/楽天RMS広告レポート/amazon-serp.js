@@ -107,7 +107,7 @@
     if (!nodes.length) nodes = [...root.querySelectorAll('[id^="arp-review-"]')];   // 全レビューのページ（新しい形）
     return nodes.map((r) => {
       const star = starOf(r.querySelector('[data-hook="review-star-rating"],'
-        + ' [data-hook="cmps-review-star-rating"], i[class*="a-star"]'));
+        + ' [data-hook="cmps-review-star-rating"], i[class*="a-star"], .arp-stars'));
       let title = txt(r.querySelector('[data-hook="review-title"], [data-hook="reviewTitle"], h5, .review-title'))
         .replace(/[\d.]+\s*つ星の(?:うち|中)\s*[\d.]+つ?/g, "").trim();
       const body = txt(r.querySelector('[data-hook="reviewRichContentContainer"], [data-hook="review-body"],'
