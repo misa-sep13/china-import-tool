@@ -108,13 +108,19 @@
     const sel = ['#product-summary', '[data-hook="cr-insights-widget-summary"]',
       '[data-hook="cr-product-insights-cards"]', '#cr-product-insights-cards'];
     for (const q of sel) {
-      const t = txt(doc.querySelector(q));
+      const el = doc.querySelector(q);
+      if (!el) continue;
+      const c = el.cloneNode(true);
+      c.querySelectorAll("script, style, noscript").forEach((x) => x.remove());
+      const t = txt(c);
       if (t) return t.slice(0, 1200);
     }
-    const h = [...doc.querySelectorAll("h2, h3, span")].find((e) => /お客様のご意見/.test(e.textContent || ""));
+    const h = [...doc.querySelectorAll("h2, h3, h4")].find((e) => /お客様のご意見|お客様の声/.test(e.textContent || ""));
     if (h) {
-      const box = h.closest("div[id], div[data-hook], div.a-section") || h.parentElement;
-      const t = txt(box);
+      const box = h.closest("div[id], div[data-hook]") || h.parentElement;
+      const c = box.cloneNode(true);
+      c.querySelectorAll("script, style, noscript").forEach((x) => x.remove());
+      const t = txt(c);
       if (t) return t.slice(0, 1200);
     }
     return "";
@@ -145,6 +151,19 @@
       critical_note: "",
     };
     let items = readReviews(document, false);
+    // 画面の形を確かめる手がかり（レビュー関係の部品名だけ）
+    const hooks = new Set(), ids = new Set();
+    document.querySelectorAll("[data-hook]").forEach((e) => hooks.add(e.getAttribute("data-hook")));
+    document.querySelectorAll("[id]").forEach((e) => {
+      if (/review|cr-|histogram|summary|insight|customer/i.test(e.id)) ids.add(e.id);
+    });
+    meta.dom = { hooks: [...hooks].slice(0, 120), ids: [...ids].slice(0, 80) };
+    const rv = document.querySelector("#cm-cr-dp-review-list, #customerReviews, #reviewsMedley");
+    if (rv) {
+      const c = rv.cloneNode(true);
+      c.querySelectorAll("script, style, noscript, img, svg").forEach((x) => x.remove());
+      meta.dom.sample = c.innerHTML.replace(/\s+/g, " ").slice(0, 6000);
+    }
     // 低評価（星1〜3）のページ。ログインしていないと読めない（そのときは上位レビューだけ）
     try {
       const res = await fetch(`/product-reviews/${asin}/?filterByStar=critical&reviewerType=all_reviews&sortBy=helpful`,
