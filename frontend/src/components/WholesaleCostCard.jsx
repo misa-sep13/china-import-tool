@@ -7,7 +7,7 @@ import { isPublicView } from '../lib/publicView'
  *
  * 請求書を書類タブに入れると、その単価（税抜×1.1）でマスタの原価が変わる。
  * セットの原価も差額×入数で動く。変えたあとの利益（売価−原価−手数料−送料）で
- * 赤字・薄利（10%未満）を出す。品名で当たらなかった行は「要確認」で、勝手には変えない。
+ * 赤字・薄利（5%未満）を出す。品名で当たらなかった行は「要確認」で、勝手には変えない。
  */
 
 const C = { line: '#e5e7eb', sub: '#64748b', good: '#16a34a', bad: '#dc2626', warn: '#b45309' }
@@ -114,7 +114,7 @@ export default function WholesaleCostCard() {
       <div style={{ fontSize: 12, color: C.sub, marginTop: 6, lineHeight: 1.8 }}>
         書類タブに卸の請求書を入れると、その場で<b>単価（税抜）×1.1</b>を楽天マスタの原価にします（最後に入った請求書の単価が残ります）。
         その単品を使うセットの原価も差額×入数で動きます。変えたあとの利益（売価−原価−手数料−送料）が
-        <b style={{ color: C.bad }}>赤字</b>・<b style={{ color: C.warn }}>薄利（10%未満）</b>ならLINEで知らせます。
+        <b style={{ color: C.bad }}>赤字</b>・<b style={{ color: C.warn }}>薄利（5%未満）</b>ならLINEで知らせます。
         品名がマスタと当たらない行は「要確認」で、原価は変えません。
       </div>
       {msg && <div style={{ fontSize: 12, color: C.good, marginTop: 6 }}>{msg}</div>}

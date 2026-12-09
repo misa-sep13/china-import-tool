@@ -33,7 +33,7 @@ from app.models.wholesale_invoice import WholesaleInvoiceLine
 logger = logging.getLogger("wholesale_cost")
 
 TAX = 1.1
-THIN_RATE = 10.0      # 利益率がこれ未満なら「薄利」として知らせる（%）
+THIN_RATE = 5.0       # 利益率がこれ未満なら「薄利」として知らせる（%）。楽天のメーカー品は5〜9%が多いので5%
 
 # 品名をそろえるときに落とす言葉（メーカー名・容量の言い方など）
 _NOISE = ["DENT.", "DENT", "ライオン", "LION", "スリーエム", "3M", "スタンダード", "単品",
