@@ -98,8 +98,10 @@
         + ' [data-hook="cmps-review-star-rating"], i[class*="a-star"]'));
       let title = txt(r.querySelector('[data-hook="review-title"], [data-hook="reviewTitle"]'))
         .replace(/[\d.]+\s*つ星の(?:うち|中)\s*[\d.]+つ?/g, "").trim();
-      const body = txt(r.querySelector('[data-hook="review-body"], [data-hook="reviewText"]'))
-        .replace(/続きを読む$/, "").trim();
+      const body = txt(r.querySelector('[data-hook="reviewRichContentContainer"], [data-hook="review-body"],'
+        + ' [data-hook="reviewText"]'))
+        .replace(/^.*?double tap to read brief content\./, "")
+        .replace(/続きを読む(表示を減らす)?$/, "").trim();
       return {
         star, title: title.slice(0, 120), body: body.slice(0, 700),
         date: txt(r.querySelector('[data-hook="review-date"]')).slice(0, 60),
@@ -182,7 +184,15 @@
       const doc = new DOMParser().parseFromString(html, "text/html");
       const crit = readReviews(doc, true);
       meta.dom.crit = { url: res.url.slice(0, 120), len: html.length, n: crit.length,
-        hooks: doc.querySelectorAll("[data-hook]").length };
+        hooks: doc.querySelectorAll("[data-hook]").length,
+        title: txt(doc.querySelector("title")).slice(0, 100),
+        text: (() => {
+          if (!doc.body) return "";
+          const c = doc.body.cloneNode(true);
+          c.querySelectorAll("script, style, noscript").forEach((x) => x.remove());
+          return c.textContent.replace(/\s+/g, " ").slice(0, 400);
+        })(),
+        ids: [...doc.querySelectorAll("[id]")].map((e) => e.id).filter((x) => /review|cr-|filter|sign/i.test(x)).slice(0, 40) };
       if (crit.length) {
         const seen = new Set(items.map((x) => x.body.slice(0, 60)));
         crit.forEach((x) => { if (!seen.has(x.body.slice(0, 60))) items.push(x); });
