@@ -92,16 +92,28 @@
     }
     return null;
   }
+  // 部品名が分からないときの逃げ道：題名以外でいちばん長い文のかたまりを本文とみなす
+  function longestText(r, title) {
+    let best = "";
+    r.querySelectorAll("[lang], p, span, div").forEach((e) => {
+      if (e.querySelector("div, p")) return;
+      const t = txt(e);
+      if (t.length > best.length && t !== title && !/レビュー済み|役に立った|報告する|double tap/.test(t)) best = t;
+    });
+    return best.replace(/続きを読む(表示を減らす)?$/, "").trim();
+  }
   function readReviews(root, critical) {
-    return [...root.querySelectorAll('[data-hook="review"]')].map((r) => {
+    let nodes = [...root.querySelectorAll('[data-hook="review"]')];
+    if (!nodes.length) nodes = [...root.querySelectorAll('[id^="arp-review-"]')];   // 全レビューのページ（新しい形）
+    return nodes.map((r) => {
       const star = starOf(r.querySelector('[data-hook="review-star-rating"],'
         + ' [data-hook="cmps-review-star-rating"], i[class*="a-star"]'));
-      let title = txt(r.querySelector('[data-hook="review-title"], [data-hook="reviewTitle"]'))
+      let title = txt(r.querySelector('[data-hook="review-title"], [data-hook="reviewTitle"], h5, .review-title'))
         .replace(/[\d.]+\s*つ星の(?:うち|中)\s*[\d.]+つ?/g, "").trim();
       const body = txt(r.querySelector('[data-hook="reviewRichContentContainer"], [data-hook="review-body"],'
         + ' [data-hook="reviewText"]'))
         .replace(/^.*?double tap to read brief content\./, "")
-        .replace(/続きを読む(表示を減らす)?$/, "").trim();
+        .replace(/続きを読む(表示を減らす)?$/, "").trim() || longestText(r, title);
       return {
         star, title: title.slice(0, 120), body: body.slice(0, 700),
         date: txt(r.querySelector('[data-hook="review-date"]')).slice(0, 60),
@@ -191,6 +203,13 @@
           const c = doc.body.cloneNode(true);
           c.querySelectorAll("script, style, noscript").forEach((x) => x.remove());
           return c.textContent.replace(/\s+/g, " ").slice(0, 400);
+        })(),
+        sample: (() => {
+          const a = doc.querySelector('[id^="arp-review-"]');
+          if (!a) return "";
+          const c = a.cloneNode(true);
+          c.querySelectorAll("script, style, noscript, img, svg").forEach((x) => x.remove());
+          return c.outerHTML.replace(/<!--.*?-->/g, "").replace(/\s+/g, " ").slice(0, 3000);
         })(),
         ids: [...doc.querySelectorAll("[id]")].map((e) => e.id).filter((x) => /review|cr-|filter|sign/i.test(x)).slice(0, 40) };
       if (crit.length) {
