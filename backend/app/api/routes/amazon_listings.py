@@ -60,11 +60,6 @@ class ListingIn(BaseModel):
     len_b: Optional[float] = None
     len_c: Optional[float] = None
     weight: Optional[float] = None
-    # 梱包後の実測（タオタロウに測ってもらったもの）
-    pack_len_a: Optional[float] = None
-    pack_len_b: Optional[float] = None
-    pack_len_c: Optional[float] = None
-    pack_weight_g: Optional[float] = None
     rival_asin: Optional[str] = None
     product_type: Optional[str] = None   # 手で直せる。競合から拾った値が合わないことがある
     browse_node: Optional[str] = None    # 同上。空なら競合ASINから拾う
@@ -138,8 +133,6 @@ def _out(row: AmazonListing, db: Session, src: dict = None) -> dict:
         "highlight": row.highlight or "",
         "description": row.description, "brand": row.brand, "price": row.price,
         "len_a": row.len_a, "len_b": row.len_b, "len_c": row.len_c,
-        "pack_len_a": row.pack_len_a, "pack_len_b": row.pack_len_b,
-        "pack_len_c": row.pack_len_c, "pack_weight_g": row.pack_weight_g,
         "weight": row.weight,
         "rival_asin": row.rival_asin, "product_type": row.product_type,
         "browse_node": row.browse_node or "",

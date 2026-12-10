@@ -115,16 +115,6 @@ def _migrate():
         ("products",      "delivery_note",       "ALTER TABLE products ADD COLUMN delivery_note TEXT"),
         ("amazon_listings", "delivery_note",     "ALTER TABLE amazon_listings ADD COLUMN delivery_note TEXT"),
         ("amazon_listings", "taotaro_inspect",   "ALTER TABLE amazon_listings ADD COLUMN taotaro_inspect TEXT"),
-        # 梱包後の実測。手数料の区分は梱包後の厚みで決まるので、
-        # 競合ページの寸法（len_*）とは別に持つ
-        ("amazon_listings", "pack_len_a",
-         "ALTER TABLE amazon_listings ADD COLUMN pack_len_a DOUBLE PRECISION"),
-        ("amazon_listings", "pack_len_b",
-         "ALTER TABLE amazon_listings ADD COLUMN pack_len_b DOUBLE PRECISION"),
-        ("amazon_listings", "pack_len_c",
-         "ALTER TABLE amazon_listings ADD COLUMN pack_len_c DOUBLE PRECISION"),
-        ("amazon_listings", "pack_weight_g",
-         "ALTER TABLE amazon_listings ADD COLUMN pack_weight_g DOUBLE PRECISION"),
         ("products",      "selling_price",       "ALTER TABLE products ADD COLUMN selling_price FLOAT"),
         ("products",      "fba_fee",             "ALTER TABLE products ADD COLUMN fba_fee FLOAT"),
         ("products",      "amazon_fee_rate",     "ALTER TABLE products ADD COLUMN amazon_fee_rate FLOAT DEFAULT 0.1"),

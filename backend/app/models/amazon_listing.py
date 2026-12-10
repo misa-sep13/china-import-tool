@@ -35,14 +35,6 @@ class AmazonListing(Base):
     len_c  = Column(Float)                 # 短辺cm
     weight = Column(Float)                 # 実重量kg
 
-    # ---- 梱包後の実測。上の3辺は競合のページに載っている寸法で、
-    # 実際にタオタロウが梱包したあとの厚みとは別物。手数料の区分は
-    # 梱包後で決まるので、測ってもらった数字をここに持つ ----
-    pack_len_a = Column(Float)             # 長辺cm（梱包後）
-    pack_len_b = Column(Float)             # 中辺cm（梱包後）
-    pack_len_c = Column(Float)             # 厚みcm（梱包後）
-    pack_weight_g = Column(Float)          # 重さg（梱包後）
-
     # ---- 商品タイプ。競合ASINから引く ----
     rival_asin   = Column(String)
     product_type = Column(String)

@@ -7930,11 +7930,11 @@ if(FIREBASE_CONFIG.databaseURL){
           + '指示が無いとタオタロウは厚みに関係なく再梱包し、送料が上がります。'), dnRow);
       }
 
-      // --- 梱包後の実測 ---
-      // 上の寸法欄は競合のAmazonページに載っている数字で、タオタロウが
-      // 梱包したあとの厚みとは別物。手数料の区分は梱包後で決まるので、
-      // 「サイズ計測」で測ってもらった数字をここに入れて、区分と
-      // 「あと何cm薄ければ下の区分に入るか」を出す
+      // --- 発注前の見込み（手数料の区分）---
+      // 実測は梱包してみないと出ない（＝タオタロウの再梱包のとき）が、
+      // 競合のAmazonページに載っている寸法で当たりは付けられる。
+      // 「箱に入れれば下の区分に入りそう」かどうかはここで分かるので、
+      // 発注のときに「薄く梱包」と「サイズ計測」を入れるかを決められる
       {
         // [区分名, 長辺, 中辺, 厚み, 重さ上限(g)]
         const TIERS = [
@@ -7942,32 +7942,25 @@ if(FIREBASE_CONFIG.databaseURL){
           ['小型軽量', 35, 30, 3.3, 1000],
           ['標準', 45, 35, 20, 9000],
         ];
-        const mRow = el('div', 'an-row reg-line');
-        mRow.appendChild(el('span', 'reg-lead', '梱包後の実測'));
-        const mBox = el('div', '');
-        mBox.style.cssText = 'display:flex;flex-wrap:wrap;gap:4px 10px;align-items:center;font-size:12px;';
-        const KEYS = [
-          ['pack_len_a', '長辺', 'cm'],
-          ['pack_len_b', '中辺', 'cm'],
-          ['pack_len_c', '厚み', 'cm'],
-          ['pack_weight_g', '重さ', 'g'],
-        ];
-        const inputs = {};
-        const verdict = el('span', '');
-        verdict.style.cssText = 'font-size:12px;';
-
-        const numOf = (k) => {
-          const v = (inputs[k].value || '').trim();
-          const n = Number(v);
-          return v === '' || !isFinite(n) ? null : n;
+        const n = (v) => {
+          const x = Number(v);
+          return (v == null || v === '' || !isFinite(x)) ? null : x;
         };
-        // 3辺と重さ（g）から「いまの区分」と「厚みを削れば届く区分」を出す。
-        // 発注前（競合ページの寸法）と、梱包後の実測の両方で使う
-        function sizeVerdict(a, b, c, g){
-          if(a == null || b == null || c == null || g == null) return null;
+        const a = n(data.len_a), b = n(data.len_b), c = n(data.len_c);
+        const kg = n(data.weight);
+        const g = kg == null ? null : kg * 1000;
+        const row = el('div', 'an-row reg-line');
+        row.appendChild(el('span', 'reg-lead', '発注前の見込み'));
+        const box = el('div', '');
+        box.style.cssText = 'font-size:12px;display:flex;gap:10px;align-items:center;flex-wrap:wrap;';
+        const t = el('span', '');
+        if(a == null || b == null || c == null || g == null){
+          t.textContent = 'シートの寸法（長辺・中辺・短辺・実重量）が空です';
+          t.style.color = 'var(--muted,#64748b)';
+        }else{
           // 長さは並べ替える。どの辺を厚みと呼ぶかは測り方で変わる
           const d = [a, b, c].sort((x, y) => y - x);
-          const fits = (t) => d[0] <= t[1] && d[1] <= t[2] && d[2] <= t[3] && g <= t[4];
+          const fits = (q) => d[0] <= q[1] && d[1] <= q[2] && d[2] <= q[3] && g <= q[4];
           const hit = TIERS.find(fits);
           const now = hit ? hit[0] : '大型';
           // いまの区分より下（安い方）で、厚みを削れば届くものを探す。
@@ -7976,82 +7969,22 @@ if(FIREBASE_CONFIG.databaseURL){
           let gain = '';
           const at = hit ? TIERS.indexOf(hit) : TIERS.length;
           for(let i = 0; i < at; i++){
-            const t = TIERS[i];
-            if(d[0] <= t[1] && d[1] <= t[2] && g <= t[4] && d[2] > t[3]){
-              gain = '　→ 厚みをあと ' + (d[2] - t[3]).toFixed(1) + 'cm 削れば「'
-                   + t[0] + '」（' + t[3] + 'cm以下）';
+            const q = TIERS[i];
+            if(d[0] <= q[1] && d[1] <= q[2] && g <= q[4] && d[2] > q[3]){
+              gain = '　→ 厚みをあと ' + (d[2] - q[3]).toFixed(1) + 'cm 削れば「'
+                   + q[0] + '」（' + q[3] + 'cm以下）';
               break;
             }
           }
-          return {now: now, gain: gain};
+          t.textContent = 'いま「' + now + '」' + gain;
+          t.style.color = gain ? 'var(--warn,#b45309)'
+                               : (now === '大型' ? 'var(--muted,#64748b)' : 'var(--ok,#15803d)');
         }
-        function paint(node, v, empty){
-          if(!v){
-            node.textContent = empty;
-            node.style.color = 'var(--muted,#64748b)';
-            return;
-          }
-          node.textContent = 'いま「' + v.now + '」' + v.gain;
-          node.style.color = v.gain ? 'var(--warn,#b45309)'
-                                    : (v.now === '大型' ? 'var(--muted,#64748b)'
-                                                        : 'var(--ok,#15803d)');
-        }
-        function judge(){
-          paint(verdict, sizeVerdict(numOf('pack_len_a'), numOf('pack_len_b'),
-                                     numOf('pack_len_c'), numOf('pack_weight_g')),
-                '4つとも入れると区分が出ます');
-        }
-
-        KEYS.forEach(([k, label, unit]) => {
-          mBox.appendChild(el('span', 'an-note', label));
-          const inp = document.createElement('input');
-          inp.type = 'number';
-          inp.step = k === 'pack_weight_g' ? '1' : '0.1';
-          inp.min = '0';
-          inp.value = (data[k] == null || data[k] === '') ? '' : data[k];
-          inp.style.cssText = 'width:62px;padding:3px 6px;font-size:12px;'
-            + 'border:1px solid var(--line-2);border-radius:5px;text-align:right;';
-          inp.addEventListener('input', () => {
-            const v = inp.value.trim();
-            put(k, v === '' ? null : Number(v));
-            judge();
-          });
-          inputs[k] = inp;
-          mBox.appendChild(inp);
-          mBox.appendChild(el('span', 'an-note', unit));
-        });
-        mBox.appendChild(verdict);
-        mRow.appendChild(mBox);
-
-        // 発注前でも、競合のAmazonページに載っている寸法で当たりは付く。
-        // 自分の梱包とは違うので見込みでしかないが、「箱に入れれば
-        // 下の区分に入りそう」かどうかはここで分かる
-        {
-          const n = (v) => {
-            const x = Number(v);
-            return (v == null || v === '' || !isFinite(x)) ? null : x;
-          };
-          const kg = n(data.weight);
-          const v = sizeVerdict(n(data.len_a), n(data.len_b), n(data.len_c),
-                                kg == null ? null : kg * 1000);
-          const pRow2 = el('div', 'an-row reg-line');
-          pRow2.appendChild(el('span', 'reg-lead', '発注前の見込み'));
-          const box2 = el('div', '');
-          box2.style.cssText = 'font-size:12px;display:flex;gap:10px;align-items:center;flex-wrap:wrap;';
-          const t2 = el('span', '');
-          paint(t2, v, 'シートの寸法（長辺・中辺・短辺・実重量）が空です');
-          box2.appendChild(t2);
-          box2.appendChild(el('span', 'an-note', '競合ページの寸法から。自分の梱包しだいで変わります'));
-          pRow2.appendChild(box2);
-          panel.insertBefore(pRow2, dnRow);
-        }
-
-        panel.insertBefore(mRow, dnRow);
-        panel.insertBefore(el('div', 'an-note',
-          '「サイズ計測」をチェックすると、発注書に「梱包した状態の3辺と重さを測って教えてください」が出ます。'
-          + '返ってきた数字をここに入れてください。区分の線は 小型 25×18×2.0cm・250g ／ '
-          + '小型軽量 35×30×3.3cm・1,000g ／ 標準 45×35×20cm・9kg です。'), dnRow);
-        judge();
+        box.appendChild(t);
+        box.appendChild(el('span', 'an-note',
+          '競合ページの寸法から。小型 25×18×2.0cm・250g ／ 小型軽量 35×30×3.3cm・1,000g ／ 標準 45×35×20cm・9kg'));
+        row.appendChild(box);
+        panel.insertBefore(row, dnRow);
       }
 
       // タオタロウの検品オプション。発注の備考に「全量開封検品」と
