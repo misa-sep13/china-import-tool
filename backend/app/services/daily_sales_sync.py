@@ -187,8 +187,10 @@ def sync_order_metrics(db: Session, start: date, end: date,
             continue
         asins += 1
         for day, units, revenue in daily:
-            if units <= 0 and revenue <= 0:
-                continue
+            # 売れなかった日も残す。日販は「記録のある日で割る」ので、
+            # 0の日を捨てると1日しか売れていない商品が「毎日その数だけ
+            # 売れる」ことになり、発注数が日数ぶん跳ね上がる
+            # （a010_white 12/06の6個 → 日販6 → 推奨520個）
             _upsert(db, sku, day, asin=asin, units=units, revenue=revenue)
             rows += 1
         db.flush()

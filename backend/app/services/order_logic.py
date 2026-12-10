@@ -35,6 +35,7 @@ SALE_RAMP_DAYS = 30       # 信用度 = 1 − 平常日数/これ
 BASE_TARGET_DAYS = 70     # 目標日数の基礎（持ちたい日数）
 TRIGGER_SLACK = 5         # 目標より5日分以上足りなくなってから動く
 MIN_ORDER_QTY = 10        # 小口発注除け
+MIN_HISTORY_DAYS = 7      # 記録がこの日数に満たない商品は推奨を出さない
 SALE_MULT_MIN = 1.0       # 実測倍率のクランプ
 SALE_MULT_MAX = 4.0
 
@@ -53,6 +54,9 @@ class LogicSettings:
     base_target_days: int = BASE_TARGET_DAYS
     trigger_slack: int = TRIGGER_SLACK
     min_order_qty: int = MIN_ORDER_QTY
+    # 日販を出すのに最低限ほしい記録日数。これに満たないうちは
+    # 推奨を出さない（1日の売れ方がそのまま日販になるのを防ぐ）
+    min_history_days: int = MIN_HISTORY_DAYS
     # 0にすると「セール日は除外」の旧方式に戻る
     sale_rescale: bool = True
 
@@ -303,6 +307,11 @@ def calc_order(rows: List[DayRow], stock: int, set_size: int,
     if d <= 0:
         # まだ売れていない商品は判断材料が無い。勝手に数を作らない
         reason = "販売実績がまだありません"
+    elif b.counted_days < s.min_history_days:
+        # 数日しか記録が無いと、たまたま売れた1日がそのまま日販になる。
+        # 日数が足りないうちは数を出さない（本来必要な数は need に残る）
+        reason = (f"記録が{b.counted_days}日分しかありません"
+                  f"（{s.min_history_days}日分たまるまで出しません）")
     elif need <= 0:
         reason = "在庫が足りています"
     elif days_left > t_days - s.trigger_slack:

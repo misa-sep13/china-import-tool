@@ -100,7 +100,7 @@ def growth_mult(sales_7, sales_15, sales_90, s: CalcSettings) -> float:
         return decline_mult_val
     return 1.0
 
-def growth_rate_pct(sales_7, sales_15, sales_90) -> float:
+def growth_rate_pct(sales_7, sales_15, sales_90):
     """直近(7日・15日平均) vs 90日 の増減率を%で返す（表示用）。
 
     発注数の補正に使う growth_mult() と同じ基準で比較するので、
@@ -108,7 +108,12 @@ def growth_rate_pct(sales_7, sales_15, sales_90) -> float:
     90日実績が無い商品は判断材料が無いので0%とする。
     """
     if (sales_90 or 0) <= 0:
-        return 0.0
+        return None
+    # 90日で数個しか売れていないと、この比は中身を持たない。
+    # 1日だけ売れた商品はどれも +843.8%（＝9.44倍）になり、
+    # 画面に同じ数字が並んで「何かの異常値」に見える
+    if (sales_90 or 0) * 90 < 10:
+        return None
     recent = ((sales_7 or 0) + (sales_15 or 0)) / 2
     return round((recent / sales_90 - 1.0) * 100, 1)
 
