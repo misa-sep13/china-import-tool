@@ -1488,9 +1488,40 @@ class AdsApiError(Exception):
     pass
 
 
+def _ads_oauth():
+    """画面でつないだ広告アカウント（リフレッシュトークンとプロフィールID）。
+
+    取り込みは環境変数のアカウントを見ていて、画面の「広告をつなぐ」で
+    つないだアカウントとは別の口だった。どちらを見ているのか分からず、
+    しかも環境変数の側は /v2/profiles が 400 で落ちて1件も取り込めて
+    いなかった（＝広告の数字が全部空）。つないだ方を優先する。
+    """
+    try:
+        from app.core.database import SessionLocal
+        from app.models.ads_auto import AdsConnection
+    except Exception:
+        return None
+    db = SessionLocal()
+    try:
+        row = db.query(AdsConnection).first()
+        if row and row.refresh_token and row.profile_id:
+            return str(row.refresh_token), str(row.profile_id)
+    except Exception:
+        return None
+    finally:
+        db.close()
+    return None
+
+
 def _ads_api_headers(content_type: str = "application/json", accept: str = "application/json") -> dict:
-    token = _get_ads_access_token()
-    profile_id = _get_ads_profile_id()
+    oauth = _ads_oauth()
+    if oauth:
+        from app.services import amazon_ads
+        token = amazon_ads.access_token(oauth[0])
+        profile_id = oauth[1]
+    else:
+        token = _get_ads_access_token()
+        profile_id = _get_ads_profile_id()
     return {
         "Authorization": f"Bearer {token}",
         "Amazon-Advertising-API-ClientId": settings.ADS_API_CLIENT_ID,
