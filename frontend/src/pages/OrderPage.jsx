@@ -2,6 +2,7 @@ import { useState, useEffect, useRef } from 'react'
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query'
 import api from '../api/client'
 import { normalizeSearch } from '../searchUtil'
+import { shortName } from '../shortName'
 
 const SORT_OPTIONS = { numeric: true, sensitivity: 'base' }
 import TaotaroOrderModal from './TaotaroOrderModal'
@@ -9,22 +10,6 @@ import SeasonAlertBanner from '../components/SeasonAlertBanner'
 
 const POLL_INTERVAL = 3000 // 3秒ごとにポーリング
 
-// Amazonの商品名は検索に出すためのキーワードを並べてあるので、そのまま
-// 並べると表が横に伸びて数字が見えなくなる。発注するときに要るのは
-// 「どの商品か」だけなので、頭の【売り文句】と後ろのキーワードを落として
-// 短い呼び名にする。元の名前はマウスを乗せれば出る。
-const shortName = (name) => {
-  let t = String(name || '').trim()
-  if (!t) return '—'
-  // 【厚手10cmで腰・お尻快適】のような売り文句は、どれも同じ用途なので落とす
-  t = t.replace(/^[【\[][^】\]]*[】\]]\s*/, '').trim()
-  // 「帽子収納 キャップ収納 帽子ケース 透明窓 防塵 …」の頭だけ取る
-  const words = t.split(/[\s　]+/).filter(Boolean)
-  // 頭から3語（だいたい商品の種類が分かる）。足りなければあるだけ
-  let out = words.slice(0, 3).join(' ')
-  if (out.length > 22) out = out.slice(0, 22)
-  return out || t.slice(0, 22)
-}
 
 
 export default function OrderPage() {

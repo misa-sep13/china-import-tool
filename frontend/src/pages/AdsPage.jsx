@@ -4,6 +4,8 @@ import AdsAfterVinePanel from './AdsAfterVinePanel'
 import AdsOpsPanel from './AdsOpsPanel'
 
 const POLL_INTERVAL = 2000
+import { shortName } from '../shortName'
+
 const TABS = ['campaigns', 'keywords', 'search-terms', 'proposals']
 const TAB_LABELS = { campaigns: 'キャンペーン', keywords: 'KWパフォーマンス', 'search-terms': '検索語句', proposals: '提案一覧' }
 const PROPOSAL_TABS = [
@@ -467,7 +469,7 @@ export default function AdsPage() {
                       <div style={{ minWidth: 0 }}>
                         <div style={{ fontWeight: 600, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}
                           title={c.product_name || c.name}>
-                          {c.product_name || c.name}
+                          {c.product_name ? shortName(c.product_name) : c.name}
                         </div>
                         <div style={{ fontSize: 11, color: '#64748b', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}
                           title={c.name}>
