@@ -833,17 +833,14 @@ def _drop_same_day_duplicates(shipments: List[dict]) -> List[dict]:
     return list(best.values())
 
 
-@router.get("/delivery-candidates")
-def get_delivery_candidates(db: Session = Depends(get_db)):
-    """FBAへの実発送実績と突合し、納品済みとみなせる発注の候補を返す。
+def build_delivery_candidates(db: Session) -> dict:
+    """FBAへの実発送実績と突合し、納品済みとみなせる発注の候補を作る。
 
     根拠は「実際にFBAへ発送した数量」（v0 getShipments の QuantityShipped）。
     納品プランは作り直すと古いものがACTIVEのまま残り実態と合わないため使わない。
 
     発注日より前の納品は別ロットなので数えない。同じSKUを繰り返し発注・納品して
     いるため、累計で突合すると過去の納品で新しい発注まで消えてしまう。
-
-    自動では消さない。画面で確認してから確定する。
     """
     from app.core.config import settings as app_settings
     if not app_settings.SP_API_REFRESH_TOKEN:
@@ -935,6 +932,48 @@ def get_delivery_candidates(db: Session = Depends(get_db)):
         })
 
     return {"candidates": candidates, "match_since": DELIVERY_MATCH_SINCE}
+
+
+@router.get("/delivery-candidates")
+def get_delivery_candidates(db: Session = Depends(get_db)):
+    """納品済みとみなせる発注の候補を返す。画面で確認して確定する用。
+
+    数がぴったり合うものは自動の見回り（auto_mark_shipped）が消すので、
+    ここに残るのは数が足りない行が中心になる。
+    """
+    return build_delivery_candidates(db)
+
+
+def auto_mark_shipped(db: Session) -> dict:
+    """数がぴったり合う発注を、自動で納品済みにする。
+
+    Amazonへ発送した荷物はその時点でFBA在庫の「納品中」に入る。発注済の
+    ままにすると同じ荷物を二重に数え、全在庫が多く見えて発注が止まる
+    （洗面台ラックは販売可能14個なのに全在庫59個と出ていた）。
+
+    数が足りない行（10個頼んで9個しか納品実績が無いなど）は欠品や破損の
+    可能性があるので自動では消さない。画面の候補に残して人が確認する。
+    """
+    out = build_delivery_candidates(db)
+    if out.get("error"):
+        return {"marked": 0, "error": out["error"]}
+    full = [c for c in out["candidates"] if c["full_match"]]
+    if not full:
+        return {"marked": 0, "pending": len(out["candidates"])}
+    ids = [c["id"] for c in full]
+    rows = db.query(OrderHistory).filter(OrderHistory.id.in_(ids)).all()
+    marked = 0
+    for r in rows:
+        if getattr(r, "status", None) != "shipped":
+            r.status = "shipped"
+            marked += 1
+    db.commit()
+    return {
+        "marked": marked,
+        "qty": sum(c["qty"] or 0 for c in full),
+        "skus": [c["sku"] for c in full],
+        "pending": len(out["candidates"]) - len(full),
+    }
 
 
 class MarkShippedRequest(BaseModel):

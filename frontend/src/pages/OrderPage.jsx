@@ -858,7 +858,9 @@ export default function OrderPage() {
         <div className="card" style={{ marginBottom: 16 }}>
           <p style={{ marginBottom: 12, color: '#555', fontSize: 13 }}>
             FBAへの発送実績と照合し、すでに納品済みとみられる発注を探します。<br />
-            納品済みにすると発注管理の「発注済」から外れ、在庫の二重計上がなくなります。
+            納品済みにすると発注管理の「発注済」から外れ、在庫の二重計上がなくなります。<br />
+            <b>数がぴったり合うものは1日1回、自動で納品済みになります。</b>
+            ここに残るのは、納品数が発注数に足りない行（欠品・破損の可能性）です。
           </p>
           <button className="btn btn-secondary" onClick={checkDelivered} disabled={checking}>
             {checking ? '確認中...' : '🔍 納品済みの発注を確認'}

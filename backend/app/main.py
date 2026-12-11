@@ -1835,6 +1835,41 @@ async def _watch_permits():
         logger.warning(f"[scheduler] 原価の自動計算でエラー: {e}")
 
 
+async def _order_shipped_watch():
+    """発注済を自動で消し込む。1日1回。
+
+    Amazonへ発送した荷物はその時点でFBA在庫の「納品中」に入る。発注済に
+    残すと二重に数え、全在庫が多く見えて発注が出なくなる。数がぴったり
+    合うものだけ消し、足りない行は画面の候補に残す。
+    """
+    def _run():
+        from app.core.database import SessionLocal
+        from app.services import order_shipped_watch
+        db = SessionLocal()
+        try:
+            return order_shipped_watch.tick(db)
+        finally:
+            db.close()
+    try:
+        out = await asyncio.to_thread(_run)
+        if out and not out.get("skipped"):
+            logger.info(f"[scheduler] 発注済の消し込み: {out}")
+            if out.get("marked"):
+                skus = "／".join((out.get("skus") or [])[:3])
+                _log_auto("order_shipped_watch", "amazon",
+                          f"FBAに納品済みの発注{out['marked']}件"
+                          f"（{out.get('qty', 0)}個）を発注済から外しました"
+                          + (f"（{skus} など）" if skus else ""))
+            # 足りない行は毎日同じ知らせが出ると埋もれるので、
+            # 何かを消した日だけ添える（受領差異そのものは別の見張りが出す）
+            if out.get("marked") and out.get("pending"):
+                _log_auto("order_shipped_watch", "amazon",
+                          f"納品数が発注数に足りない発注が{out['pending']}件あります"
+                          "（発注画面の納品済みの消し込みで確認できます）", "stopped")
+    except Exception as e:
+        logger.warning(f"[scheduler] 発注済の消し込みでエラー: {e}")
+
+
 async def _sync_amazon_daily_sales():
     """Amazonの日別販売数をためる。1日に1回だけ走る。
 
@@ -2347,6 +2382,10 @@ async def _scheduler_loop():
         # 再起動で tick が戻っても、何度も走らないようにするため
         if tick % 60 == 0:
             await _job("Amazon日別実績", _sync_amazon_daily_sales())
+        # 1時間ごとに見に行き、前回から20時間経っていたら走る。
+        # FBAに納品済みの発注を発注済から外す（二重計上で発注が止まるため）
+        if tick % 60 == 5:
+            await _job("発注済の消し込み", _order_shipped_watch())
         # 5分ごと: 秘書の毎朝の知らせ。送る時刻かどうかは中で見る
         if tick % 5 == 0:
             await _job("秘書の知らせ", _secretary_notify())
