@@ -65,13 +65,21 @@ def sync(kind: str = Query("all", pattern="^(all|orders|ledger)$"),
 @router.get("/days/{sku}")
 def days(sku: str, limit: int = 90, db: Session = Depends(get_db)):
     """1商品の日別実績。数字が合わないときに中身を見るため。"""
+    from app.services.daily_sales_sync import vine_through
     rows = (db.query(DailySales)
             .filter(DailySales.sku == sku)
             .order_by(DailySales.day.desc()).limit(limit).all())
-    return {"sku": sku, "days": [{
+    # Vineの判定は注文レポートが来てから付く。それより新しい日は
+    # 「実売」と言い切れないので、待ちであることを一緒に返す
+    through = vine_through(db)
+    return {"sku": sku, "vine_through": str(through) if through else None,
+            "days": [{
         "day": str(r.day), "units": r.units, "vine": r.vine_units,
         "revenue": r.revenue, "promo": r.promo_discount,
         "in_stock": r.in_stock, "sellable_end": r.sellable_end,
+        "vine_pending": bool(through is None or r.day > through),
+        "real": (None if (through is None or r.day > through)
+                 else max(0, (r.units or 0) - (r.vine_units or 0))),
     } for r in rows]}
 
 

@@ -4,6 +4,7 @@
 古くなったら発注計算を止める（鮮度が落ちると「直近日が欠品扱い」→
 「平常日が減る」→「セールを信じすぎる」方向に倒れるため）。
 """
+import json
 import logging
 from datetime import date, datetime, timedelta, timezone
 from typing import Optional
@@ -204,6 +205,39 @@ def sync_order_metrics(db: Session, start: date, end: date,
             "next_offset": done if done < len(all_asins) else None}
 
 
+# Vineの判定がどの日まで付いたか。これより新しい日の「実売」は当てにならない
+VINE_THROUGH_KEY = "vine_synced_through"
+
+
+def vine_through(db: Session):
+    """Vineの判定が済んでいる最後の日。まだ一度も走っていなければ None。"""
+    from app.models.ads_ops import AdsOpsState
+    row = (db.query(AdsOpsState)
+           .filter(AdsOpsState.key == VINE_THROUGH_KEY).first())
+    if not row or not row.value:
+        return None
+    try:
+        return date.fromisoformat(json.loads(row.value))
+    except Exception:
+        return None
+
+
+def _set_vine_through(db: Session, day: date) -> None:
+    from app.models.ads_ops import AdsOpsState
+    row = (db.query(AdsOpsState)
+           .filter(AdsOpsState.key == VINE_THROUGH_KEY).first())
+    if row is None:
+        row = AdsOpsState(key=VINE_THROUGH_KEY)
+        db.add(row)
+    cur = None
+    try:
+        cur = date.fromisoformat(json.loads(row.value)) if row.value else None
+    except Exception:
+        cur = None
+    if cur is None or day > cur:
+        row.value = json.dumps(str(day))
+
+
 def sync_vine(db: Session, start: date, end: date) -> dict:
     """注文レポートから、Vineの数とプロモの値引きだけを書き足す。
 
@@ -237,6 +271,11 @@ def sync_vine(db: Session, start: date, end: date) -> dict:
                 row.units = x["units"]
         vine_total += x["vine_units"]
         rows += 1
+    # ここまでの日はVineの判定が付いた、という印。
+    # 販売数は売上APIから当日すぐ入るが、Vineかどうかは注文レポートが
+    # 来てから分かる。その間の数字を「実売」と読むと、新商品はほぼ外す
+    # （a028_1 の 12/09 の2個を実売と見てしまった）
+    _set_vine_through(db, end)
     db.commit()
     return {"from": str(start), "to": str(end), "rows": rows,
             "vine_units": vine_total}

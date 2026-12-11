@@ -96,6 +96,22 @@ export default function AmazonSalesPage() {
             <Card label="FBA手数料" value={yen(t.fba_fee)} />
           </div>
 
+          {/* 販売数は売上APIから当日すぐ入るが、Vineかどうかは注文レポートが
+              来てから付く。その間の数字を実売と読むと、新商品はほぼ外す
+              （a028_1 の2個を実売と見てしまった）。断っておく */}
+          {(q.data.vine_pending_days || []).length > 0 && (
+            <div style={{ marginBottom: 12, fontSize: 12, padding: '8px 10px',
+              borderRadius: 6, background: '#eff6ff', border: '1px solid #bfdbfe',
+              color: '#1e40af' }}>
+              <b>Vineの判定は {q.data.vine_through || '（まだ一度も付いていません）'} までです。</b>
+              　それより後の{q.data.vine_pending_days.length}日分
+              （{q.data.vine_pending_days.slice(-3).join('・')}
+              {q.data.vine_pending_days.length > 3 && ' ほか'}）は、
+              販売数にVineが混ざっている可能性があります。
+              新商品は出荷のほとんどがVineなので、ここの数字で売れ行きを判断しないでください。
+            </div>
+          )}
+
           {/* 原価が入っていない商品があると利益が多めに出る。黙って出さない */}
           {q.data.no_cost_count > 0 && (
             <div style={{ marginBottom: 12, fontSize: 12, padding: '8px 10px',

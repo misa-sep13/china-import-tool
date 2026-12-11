@@ -127,8 +127,17 @@ def summary(period: str, db: Session = Depends(get_db)):
                            if totals["revenue"] else 0)
     # 原価の入っていない商品があると、利益が多めに出る
     no_cost = [i["sku"] for i in items if i["units"] and not i["cost"]]
+    # Vineかどうかは注文レポートが来てから付く。販売数のほうは売上APIから
+    # 当日すぐ入るので、その間の数字を「実売」と読むと新商品はほぼ外す。
+    # どこまで判定が付いたかを返して、画面で断っておく
+    from app.services.daily_sales_sync import vine_through
+    through = vine_through(db)
+    pending = [str(r.day) for r in rows
+               if through is None or r.day > through]
     return {"period": period, "items": items, "totals": totals,
-            "no_cost_skus": no_cost[:20], "no_cost_count": len(no_cost)}
+            "no_cost_skus": no_cost[:20], "no_cost_count": len(no_cost),
+            "vine_through": str(through) if through else None,
+            "vine_pending_days": sorted(set(pending))}
 
 
 def _empty_totals() -> dict:
