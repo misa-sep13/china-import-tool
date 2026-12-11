@@ -139,3 +139,18 @@ def fba_receipt_notify(force: bool = False):
         return watch_tick(db, force=force)
     finally:
         db.close()
+
+
+@router.get("/inventory-detail/{sku}")
+def fba_inventory_detail(sku: str):
+    """1SKUのFBA在庫の内訳をそのまま見る。
+
+    セラーセントラルの数字と合わないときに、どこに何個あるのかを
+    分けて見るため（Vineに出した分は売り物から外れる）。
+    """
+    from app.services.amazon_api import fetch_inventory
+    inv = fetch_inventory() or {}
+    for v in inv.values():
+        if (v.get("sku") or "") == sku:
+            return v
+    return {"error": f"{sku} はFBA在庫に見つかりません"}
