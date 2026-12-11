@@ -986,6 +986,60 @@ def ads_budget_csv_proposals(payload: AdsBudgetCsvRequest):
 
 # ---------- ダッシュボードAPI（読み取り専用） ----------
 
+def _product_of_campaigns(db, camps: list) -> dict:
+    """キャンペーン → どの商品か。画面に商品名で出すために引く。
+
+    「A_オート_a028_1」のような名前は中の人にしか読めない。どの商品に
+    いくら出ているのかが分からないと、画面を見ても判断できない。
+
+    引き方は3つ。上から順に当たったものを使う。
+      1. Vineのあとの広告で作ったもの（campaign_id で商品が分かる）
+      2. 名前の末尾の呼び名（a019 なら a019_230235 などの前方一致）
+      3. 親ASIN（子ASINが商品マスタにある）
+    """
+    from app.models.ads_auto import AdsLaunch
+    from app.models.product import Product
+
+    prods = db.query(Product).filter(Product.is_active == True).all()  # noqa: E712
+    by_sku = {(p.sku or ""): p for p in prods if p.sku}
+    by_asin = {(p.asin or ""): p for p in prods if p.asin}
+    launched = {(r.campaign_id or ""): r for r in db.query(AdsLaunch).all()
+                if r.campaign_id}
+
+    def _out(p):
+        return {"sku": p.sku or "", "product_name": p.name or "",
+                "photo_url": p.photo_url or ""}
+
+    out = {}
+    for c in camps:
+        cid = str(c.campaign_id or "")
+        r = launched.get(cid)
+        if r and by_sku.get(r.sku or ""):
+            out[cid] = _out(by_sku[r.sku])
+            continue
+        # 「A_オート_a019」の後ろを呼び名として使う。複数の子をまとめた
+        # キャンペーンは前方一致で先頭の子を代表に出す（色違いは同じ商品）
+        name = str(c.name or "")
+        label = name.rsplit("_", 1)[-1] if "_" in name else name
+        for key in (label, name.split("_", 2)[-1] if name.count("_") >= 2 else ""):
+            if not key:
+                continue
+            if by_sku.get(key):
+                out[cid] = _out(by_sku[key])
+                break
+            hit = sorted([p for p in prods if (p.sku or "").startswith(key + "_")],
+                         key=lambda p: p.sku or "")
+            if hit:
+                out[cid] = _out(hit[0])
+                break
+        if cid in out:
+            continue
+        p = by_asin.get(str(c.parent_asin or ""))
+        if p:
+            out[cid] = _out(p)
+    return out
+
+
 @router.get("/campaigns")
 def list_campaigns(
     campaign_type: str = Query(default=None),
@@ -999,11 +1053,16 @@ def list_campaigns(
         if state:
             q = q.filter(AdsCampaign.state == state)
         camps = q.order_by(AdsCampaign.campaign_type, AdsCampaign.name).all()
+        who = _product_of_campaigns(db, camps)
         return [
             {
                 "id": c.id,
                 "campaign_id": c.campaign_id,
                 "name": c.name,
+                # 画面に出す商品名。引けなければ空（名前だけ出る）
+                "sku": who.get(str(c.campaign_id or ""), {}).get("sku", ""),
+                "product_name": who.get(str(c.campaign_id or ""), {}).get("product_name", ""),
+                "photo_url": who.get(str(c.campaign_id or ""), {}).get("photo_url", ""),
                 "campaign_type": c.campaign_type,
                 "parent_asin": c.parent_asin,
                 "state": c.state,

@@ -443,7 +443,7 @@ export default function AdsPage() {
             <thead>
               <tr style={{ background: '#f8fafc', position: 'sticky', top: 0 }}>
                 {[
-                  ['name', '名前'], ['campaign_type', '種別'], ['state', '状態'],
+                  ['product_name', '商品'], ['campaign_type', '種別'], ['state', '状態'],
                   ['budget_amount', '予算'], ['cost', '費用'], ['sales', '売上'],
                   ['acos', 'ACOS'], ['roas', 'ROAS'], ['clicks', 'Click'],
                   ['impressions', 'Imp'], ['ctr', 'CTR'], ['cvr', 'CVR'],
@@ -457,7 +457,25 @@ export default function AdsPage() {
             <tbody>
               {sorted.map(c => (
                 <tr key={c.campaign_id} style={{ borderBottom: '1px solid #f1f5f9' }}>
-                  <td style={{ padding: '8px 10px', maxWidth: 280, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{c.name}</td>
+                  {/* 「A_オート_a028_1」では何の広告か分からない。
+                      商品名を主役にして、キャンペーン名は下に小さく出す */}
+                  <td style={{ padding: '8px 10px', maxWidth: 360 }}>
+                    <div style={{ display: 'flex', gap: 8, alignItems: 'center' }}>
+                      {c.photo_url
+                        ? <img src={c.photo_url} alt="" style={{ width: 34, height: 34, objectFit: 'cover', borderRadius: 4, flex: '0 0 auto' }} />
+                        : null}
+                      <div style={{ minWidth: 0 }}>
+                        <div style={{ fontWeight: 600, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}
+                          title={c.product_name || c.name}>
+                          {c.product_name || c.name}
+                        </div>
+                        <div style={{ fontSize: 11, color: '#64748b', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}
+                          title={c.name}>
+                          {c.sku ? `${c.sku}・` : ''}{c.name}
+                        </div>
+                      </div>
+                    </div>
+                  </td>
                   <td style={{ padding: '8px 10px', textAlign: 'right' }}><TypeBadge type={c.campaign_type} /></td>
                   <td style={{ padding: '8px 10px', textAlign: 'right' }}><StateBadge state={c.state} /></td>
                   <td style={{ padding: '8px 10px', textAlign: 'right' }}>{yen(c.budget_amount)}</td>
