@@ -22,6 +22,7 @@ const KINDS = [
   { key: 'rms', label: 'RMS店舗別内訳書', hint: 'RMSからダウンロードしてここに入れる' },
   { key: 'yamato', label: 'ヤマト運輸の送料請求書', hint: 'ヤマトの請求書をここに入れる' },
   { key: 'wholesale', label: '卸請求書', hint: 'マレフィオーレ・エジソン・リビック。まとめて選べます' },
+  { key: 'tax', label: '税理士の資料', hint: '試算表・損益計算書・決算書。四半期ごとに届いたらここへ' },
   { key: 'other', label: 'その他', hint: '' },
 ]
 const KIND_LABEL = Object.fromEntries(KINDS.map(k => [k.key, k.label]))

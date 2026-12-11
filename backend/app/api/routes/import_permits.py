@@ -34,10 +34,14 @@ DOC_KINDS = {
     "rms": "RMS店舗別内訳書",
     "yamato": "ヤマト請求書",
     "wholesale": "卸請求書",
+    # 税理士から四半期ごとに届く試算表・損益計算書・決算書。
+    # Downloadsに置いたままだと決算のときに探すことになるので、
+    # 他の書類と同じ棚に月ごとで並べる
+    "tax": "税理士の資料",
     "other": "その他書類",
 }
 # 手で入れる種別。PDFを許可書として読まず、指定の月に置く
-MANUAL_KINDS = ("rms", "yamato", "wholesale", "other")
+MANUAL_KINDS = ("rms", "yamato", "wholesale", "tax", "other")
 
 _MEDIA = {
     "pdf": "application/pdf", "csv": "text/csv; charset=utf-8",
