@@ -562,3 +562,29 @@ def delete_task(task_id: int, db: Session = Depends(get_db)):
      .delete(synchronize_session=False))
     db.commit()
     return {"ok": True, "stopped": row.title}
+
+
+# ------------------------------------------------- 購入者からの問い合わせ
+class InboxCaseIn(BaseModel):
+    case_id: str
+    topic: Optional[str] = None
+    subject: Optional[str] = None
+    buyer_name: Optional[str] = None
+    body: Optional[str] = None
+    asin: Optional[str] = None
+    sla: Optional[str] = None
+    action_needed_at: Optional[int] = None
+
+
+class InboxIn(BaseModel):
+    items: list[InboxCaseIn] = []
+
+
+@router.post("/inbox/cases")
+def inbox_cases(body: InboxIn, db: Session = Depends(get_db)):
+    """拡張機能が、セラーセントラルの「要返信」の一覧を送ってくる。
+
+    返信はしない。やることに立てて、返信漏れを防ぐだけ。
+    """
+    from app.services.inbox_watch import apply_cases
+    return apply_cases(db, [i.model_dump() for i in body.items])

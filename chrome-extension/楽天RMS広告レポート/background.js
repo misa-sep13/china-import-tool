@@ -90,6 +90,7 @@ const DEFAULT_BACKEND_BG = "https://china-import-tool.onrender.com";
 const RPP_URL = "https://ad.rms.rakuten.co.jp/rpp/reports";
 const KARTE_URL = "https://datatool.rms.rakuten.co.jp/access/item";
 const VINE_URL = "https://sellercentral.amazon.co.jp/vine/enrollments";
+const INBOX_URL = "https://sellercentral.amazon.co.jp/messaging/inbox";
 const EVERY_MIN = 60;
 const CLOSE_AFTER_MIN = 15;   // ログインが切れて止まった画面を閉じる
 
@@ -172,6 +173,16 @@ chrome.alarms.onAlarm.addListener(async (alarm) => {
       if (q && q.needed) {
         await runOn("https://sellercentral.amazon.co.jp/vine/*", VINE_URL, mine);
       }
+    }
+  } catch (e) { /* 次の回にやる */ }
+
+  // 1時間に1回、購入者からの問い合わせ（まだ返信していないもの）を見る。
+  // Amazonは24時間以内の返信を求めるが、メールは数が多くて埋もれる。
+  // 夜中に開いても意味がないので、起きている時間だけ
+  try {
+    const h = new Date().getHours();
+    if (h >= 8 && h <= 22) {
+      await runOn("https://sellercentral.amazon.co.jp/messaging/*", INBOX_URL, mine);
     }
   } catch (e) { /* 次の回にやる */ }
 
