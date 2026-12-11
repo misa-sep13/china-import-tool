@@ -87,8 +87,11 @@ def apply_cases(db: Session, items: list) -> dict:
             if r.status != "open":
                 # 済みにしたものは立て直さない（自分で閉じた判断を尊重する）
                 continue
-            if r.title != title or r.checklist != check or r.due_date != due:
+            if (r.title != title or r.checklist != check
+                    or r.due_date != due or r.lead_days != LEAD_DAYS):
                 r.title, r.checklist, r.due_date = title, check, due
+                # 決まりを変えたときに、すでに立っているものにも効かせる
+                r.lead_days = LEAD_DAYS
                 updated += 1
             # 画面は「期限が属する月」で絞るので、終わるまで今月に置く
             r.period = this_month
