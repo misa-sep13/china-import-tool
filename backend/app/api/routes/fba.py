@@ -119,3 +119,23 @@ def fetch_product_names(db: Session = Depends(get_db)):
 
     db.commit()
     return {"updated": updated, "failed": failed, "total": len(products)}
+
+
+@router.get("/receipt-gaps")
+def fba_receipt_gaps():
+    """FBAの受領差異（出荷数と受領数が合わない納品）を見る。知らせは送らない。"""
+    from app.services.fba_receipt_watch import find_gaps
+    rows = find_gaps()
+    return {"items": rows, "count": len(rows)}
+
+
+@router.post("/receipt-gaps/notify")
+def fba_receipt_notify(force: bool = False):
+    """いまの差異をLINEで知らせる。force=true で、知らせ済みでももう一度送る。"""
+    from app.core.database import SessionLocal
+    from app.services.fba_receipt_watch import watch_tick
+    db = SessionLocal()
+    try:
+        return watch_tick(db, force=force)
+    finally:
+        db.close()

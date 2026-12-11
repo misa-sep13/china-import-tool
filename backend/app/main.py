@@ -2005,6 +2005,26 @@ async def _freight_watch():
         logger.warning(f"[scheduler] 未取込の便の見張りでエラー: {e}")
 
 
+async def _fba_receipt_watch():
+    """FBAの受領差異をLINEで知らせる。調査には期限があるので見張る。"""
+    def _run():
+        from app.core.database import SessionLocal
+        from app.services.fba_receipt_watch import watch_tick
+        db = SessionLocal()
+        try:
+            return watch_tick(db)
+        finally:
+            db.close()
+    try:
+        out = await asyncio.to_thread(_run)
+        if out and out.get("new"):
+            logger.info(f"[scheduler] FBAの受領差異: {out}")
+            _log_auto("fba_receipt_watch", "amazon",
+                      f"受領差異 {out['new']}件を知らせました")
+    except Exception as e:
+        logger.warning(f"[scheduler] FBAの受領差異の見張りでエラー: {e}")
+
+
 async def _vine_watch():
     """新商品がFBAに届いたら「Vineに出す」をやることへ立てる。"""
     def _run():
@@ -2367,6 +2387,11 @@ async def _scheduler_loop():
         # RPPは日予算が無いので、在庫0の商品に広告が当たり続けないようにする
         if tick % 60 == 55:
             await _job("楽天RPPの見張り", _rakuten_growth_hourly())
+        # 1時間ごとに見に行き、前回から20時間経っていたら走る。
+        # FBAの受領差異。調査には期限があるので、画面を見に行かなくても
+        # 気づけるようにする（差異に気づいたのは納品から1か月後だった）
+        if tick % 60 == 50:
+            await _job("FBAの受領差異", _fba_receipt_watch())
         # 1時間ごと: ツールの原価を tool4seller のコストセンターへ。
         # 違うものだけ送る。0円のままだと tool4seller の粗利が売上と同じになる
         if tick % 60 == 15:
