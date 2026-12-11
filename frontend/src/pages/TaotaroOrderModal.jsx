@@ -24,6 +24,35 @@ const C = {
 // この画面のチェックボックスだけ幅を戻す
 const check = { width: 'auto', flex: '0 0 auto', margin: 0 }
 
+// 1件の発注を何回かに分けるときに、備考の後ろへ足す印。
+// タオタロウは同じ中身の注文を1つにまとめてしまうので、
+// 別々の注文として扱ってもらうには備考を変えるしかない
+const SPLIT_MARK = ['①', '②', '③', '④', '⑤', '⑥', '⑦', '⑧', '⑨', '⑩']
+const mark = (i) => SPLIT_MARK[i] || `(${i + 1})`
+
+// 「200個を50個ずつ」を、送る形（50が4行）に開く。
+// 分けないときは1行のまま返す
+function splitRow(r) {
+  const total = Number(r.qty) || 0
+  const every = Number(r.splitEvery) || 0
+  if (!every || every <= 0 || every >= total) return [{ ...r, splitNote: '' }]
+  const out = []
+  let left = total
+  const times = Math.ceil(total / every)
+  for (let i = 0; i < times; i++) {
+    const q = Math.min(every, left)
+    left -= q
+    out.push({
+      ...r,
+      qty: q,
+      // 備考が空でも印だけは入れる。何も書かないと合算される
+      remark: [r.remark, `${mark(i)} ${i + 1}/${times}`].filter(Boolean).join(' '),
+      splitNote: `${i + 1}/${times}`,
+    })
+  }
+  return out
+}
+
 // 仕様書「検品オプション」より。var8/9/11/12 は使わない
 const INSPECT = [
   ['var1', 'アパレル検品'],
@@ -177,8 +206,19 @@ export default function TaotaroOrderModal({
     if (!confirm(`タオタロウへ発注します。取り消しは買付開始前しかできません。\n\n${names}\n\nよろしいですか？`)) return
     setSending(true); setErr('')
     try {
+      // 分ける指定のある行をここで開く。発注履歴は「1回の発注＝1行」で
+      // 残したいので、分けた先頭の行に合計を持たせる（サーバーは同じSKUの
+      // 2行目以降を1行にまとめ、origin_qty があればそれを数として使う）
+      const flat = []
+      for (const t of targets) {
+        const parts = splitRow(t)
+        parts.forEach((p, i) => {
+          flat.push(i === 0 && parts.length > 1
+            ? { ...p, origin_qty: Number(t.qty) } : p)
+        })
+      }
       const r = await api.post(submitUrl, {
-        items: targets.map(t => ({
+        items: flat.map(t => ({
           sku: t.sku, qty: Number(t.qty), buy_url: t.buy_url,
           // どの発注から展開された行か。発注済は販売単位で残すので、
           // 部材ごとに行が増えても数が膨らまないようにサーバーへ渡す
@@ -473,6 +513,8 @@ function Row({ r, i, patch, pickSku, changeQty, minWarn }) {
             border: 'none', padding: 0, cursor: 'pointer',
           }}>
             {open ? '▲ 検品オプション・備考を閉じる' : '▼ 検品オプション・備考'}
+            {!open && !!r.splitEvery && splitRow(r).length > 1
+              && `　（${splitRow(r).length}回に分けて発注）`}
             {/* 外したチェックは 0 で残るので、中身のあるものだけ数える */}
             {Object.values(r.inspect || {}).some(v =>
               typeof v === 'string' ? v.trim() : v) && ' （指定あり）'}
@@ -567,6 +609,40 @@ function Row({ r, i, patch, pickSku, changeQty, minWarn }) {
                 onChange={e => patch(i, { remark: e.target.value })}
                 style={{ width: '100%', marginTop: 6, fontSize: 12, padding: '6px 8px',
                   border: `1px solid ${C.line}`, borderRadius: 5, boxSizing: 'border-box' }} />
+              {/* 1回の発注を何回かに分ける。タオタロウ側で数量を変えられない
+                  ので、小分けにしたいときはこうして別々の注文にする。
+                  同じ中身だと合算されるため、備考に①②…を足して送る */}
+              <div style={{ marginTop: 8, fontSize: 12 }}>
+                <label style={{ display: 'flex', alignItems: 'center', gap: 5 }}>
+                  <input type="checkbox" style={check}
+                    checked={!!r.splitEvery}
+                    onChange={e => patch(i, {
+                      splitEvery: e.target.checked
+                        ? Math.max(1, Math.ceil(Number(r.qty || 0) / 2)) : 0,
+                    })} />
+                  分けて発注する（タオタロウで数量を変えられないとき）
+                </label>
+                {!!r.splitEvery && (
+                  <div style={{ marginTop: 5, display: 'flex', alignItems: 'center',
+                    gap: 6, flexWrap: 'wrap' }}>
+                    1回あたり
+                    <input type="number" min="1" value={r.splitEvery}
+                      onChange={e => patch(i, { splitEvery: Number(e.target.value) || 0 })}
+                      style={{ width: 70, fontSize: 12, padding: '4px 6px',
+                        border: `1px solid ${C.line}`, borderRadius: 5 }} />
+                    個
+                    <span style={{ color: C.sub }}>
+                      {(() => {
+                        const parts = splitRow(r)
+                        if (parts.length < 2) return '（分かれません。発注数より少なくしてください）'
+                        const qs = parts.map(x => x.qty).join('＋')
+                        return `→ ${parts.length}回に分けて送ります（${qs}＝${r.qty}個）。`
+                          + `備考の後ろに ①②… を足して、別々の注文にします`
+                      })()}
+                    </span>
+                  </div>
+                )}
+              </div>
               <label style={{ fontSize: 12, display: 'flex', alignItems: 'center',
                 gap: 5, marginTop: 8 }}>
                 <input type="checkbox" checked={!!r.rememberInspect} style={check}
