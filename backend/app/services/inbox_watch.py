@@ -15,8 +15,9 @@ from sqlalchemy.orm import Session
 
 AREA = "resale"
 SOURCE = "inbox"
-# 期限は「あと何時間」で来るので、日付に直すときの余裕
-LEAD_DAYS = 0
+# 期限は24時間後（＝たいてい明日）。その日に出しても遅いので、
+# 立った日からやることに出す
+LEAD_DAYS = 2
 
 
 def _jst_today():
