@@ -1567,7 +1567,8 @@ def _ads_post_list(
     next_token = None
 
     while True:
-        body: dict = {"maxResults": min(max_results - len(all_items), 1000)}
+        # 1ページの上限は500。1000を送ると 400 Bad Request で全部落ちる
+        body: dict = {"maxResults": min(max_results - len(all_items), 500)}
         if filters:
             body["stateFilter"] = filters.get("stateFilter", {})
         if next_token:
