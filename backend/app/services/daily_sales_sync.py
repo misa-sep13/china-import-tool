@@ -80,6 +80,8 @@ def sync_orders(db: Session, start: Optional[date] = None,
             db.flush()
         row.last_day = end
         row.last_error = None
+        # ここまではVineの判定が付いた。注文レポートはVineの区別を持つ
+        _set_vine_through(db, end)
     except amazon_reports.ReportError as ex:
         row.last_error = str(ex)
         row.last_run_at = datetime.now(timezone.utc)
