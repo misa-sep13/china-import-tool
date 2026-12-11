@@ -36,6 +36,31 @@ def _due(ms) -> "datetime.date":
     return today
 
 
+# 答えが1つに決まる質問は、返信の下書きまで出す。
+# 文面は本人が決めたもの。変えるときはここを直す
+TEMPLATES = [
+    (("適格請求書", "インボイス", "登録番号", "適格請求"),
+     "インボイス（適格請求書）について",
+     "お問い合わせありがとうございます。\n"
+     "\n"
+     "申し訳ございませんが、当店は適格請求書発行事業者\n"
+     "ではないため、登録番号を記載したインボイスの発行は\n"
+     "できかねます。\n"
+     "\n"
+     "ご期待に沿えず申し訳ございませんが、\n"
+     "何卒よろしくお願いいたします。"),
+]
+
+
+def _draft(body: str):
+    """本文に当てはまる定型文があれば返す。無ければ None。"""
+    t = (body or "")
+    for words, name, text in TEMPLATES:
+        if any(w in t for w in words):
+            return name, text
+    return None
+
+
 def _title(c: dict) -> str:
     who = (c.get("buyer_name") or "購入者").strip()
     topic = (c.get("topic") or "問い合わせ").strip()
@@ -53,6 +78,10 @@ def _checklist(c: dict) -> str:
     sla = (c.get("sla") or "").strip()
     if sla:
         out.append(f"返信期限: {sla}")
+    d = _draft(c.get("body") or "")
+    if d:
+        out.append(f"--- 返信の下書き（{d[0]}）そのまま貼れます ---")
+        out.append(d[1])
     out.append("セラーセントラルで返信する")
     return "\n".join(out)
 
