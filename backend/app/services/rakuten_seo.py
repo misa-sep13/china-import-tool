@@ -111,6 +111,7 @@ async def shop_items(shop_code: str = MISORA_SHOP_CODE, max_pages: int = 12) -> 
         raise Exception("RAKUTEN_APP_ID/RAKUTEN_ACCESS_KEYが未設定です")
 
     out, seen = [], set()
+    last_error = None
     async with httpx.AsyncClient(timeout=20) as client:
         for page in range(1, max_pages + 1):
             params = {
@@ -128,12 +129,15 @@ async def shop_items(shop_code: str = MISORA_SHOP_CODE, max_pages: int = 12) -> 
                 try:
                     resp = await client.get(SEARCH_API_URL, params=params)
                 except Exception as e:
+                    last_error = f"request error: {e}"
                     logger.warning(f"楽天API 店舗の商品: {e}")
                     continue
                 if resp.status_code == 429:
+                    last_error = "429: 呼びすぎです"
                     continue
                 if not resp.is_success:
-                    logger.warning(f"楽天API 店舗の商品 HTTP {resp.status_code}: {resp.text[:200]}")
+                    last_error = f"HTTP {resp.status_code}: {resp.text[:300]}"
+                    logger.warning(f"楽天API 店舗の商品 {last_error}")
                     break
                 data = resp.json()
                 break
@@ -162,4 +166,6 @@ async def shop_items(shop_code: str = MISORA_SHOP_CODE, max_pages: int = 12) -> 
                 })
             if len(items) < HITS_PER_PAGE:
                 break
+    if not out and last_error:
+        raise Exception(last_error)
     return out
