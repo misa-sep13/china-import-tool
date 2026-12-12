@@ -617,6 +617,9 @@ class SubmitItem(BaseModel):
     inspect: dict = {}
     remember_sku: bool = True
     remember_inspect: bool = False
+    # 「何回かに分けて頼む」で増やした2本目以降の行。先頭の行が合計を
+    # 持っているので、発注履歴では数えない
+    split_part: bool = False
 
 
 class SubmitRequest(BaseModel):
@@ -695,15 +698,24 @@ def order_submit(req: SubmitRequest, db: Session = Depends(get_db)):
     # 発注履歴に残す。Excel出力のときと同じ形にしておく。
     # 付属品は本体と同じSKUで来ることがある（自分のSKUを持たない収納袋など）。
     # 行ごとに残すと、1回の発注が付属品の数だけ多く記録されてしまうので、
-    # 親と同じSKUの行は発注1件につき1行にまとめる
+    # 親と同じSKUの行は発注1件につき1行にまとめる。
+    # ただし船便・航空便に分けた行は別々に来るので、数は足して残す。
+    # （足さずに先頭の行だけ残していたため、30＋20で頼んだのに
+    #   発注済が20しか立たず、次の発注が多く出ていた）
     oids = r.get("oids") or []
-    seen_origin = set()
+    first_idx: dict = {}
+    total_qty: dict = {}
+    for i, it in enumerate(req.items):
+        origin = (it.origin_sku or it.sku).strip()
+        if it.sku != origin or it.split_part:
+            continue
+        first_idx.setdefault(origin, i)
+        total_qty[origin] = total_qty.get(origin, 0) + int(it.origin_qty or it.qty or 0)
     for i, it in enumerate(req.items):
         origin = (it.origin_sku or it.sku).strip()
         if it.sku == origin:
-            if origin in seen_origin:
+            if first_idx.get(origin) != i:
                 continue
-            seen_origin.add(origin)
         product = db.query(Product).filter(Product.sku == it.sku).first()
         db.add(OrderHistory(
             sku=it.sku,
@@ -713,8 +725,8 @@ def order_submit(req: SubmitRequest, db: Session = Depends(get_db)):
             name=(product.name if product else "") or it.title,
             color=(product.color if product else ""),
             size=(product.size if product else ""),
-            qty=(it.origin_qty if (it.sku == (it.origin_sku or it.sku)
-                                   and it.origin_qty) else it.qty),
+            qty=(total_qty.get(origin) or it.qty
+                 if it.sku == (it.origin_sku or it.sku) else it.qty),
             price=(product.price if product else 0) or 0,
             buy_url=it.buy_url,
             photo_url=(product.photo_url if product else ""),

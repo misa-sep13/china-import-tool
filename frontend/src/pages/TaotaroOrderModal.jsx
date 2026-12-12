@@ -213,8 +213,10 @@ export default function TaotaroOrderModal({
       for (const t of targets) {
         const parts = splitRow(t)
         parts.forEach((p, i) => {
-          flat.push(i === 0 && parts.length > 1
-            ? { ...p, origin_qty: Number(t.qty) } : p)
+          flat.push(i === 0
+            ? { ...p, origin_qty: parts.length > 1 ? Number(t.qty) : p.origin_qty }
+            // 2本目以降は先頭の行に合計が入っている。発注履歴で二重に数えない
+            : { ...p, split_part: true })
         })
       }
       const r = await api.post(submitUrl, {
@@ -233,6 +235,7 @@ export default function TaotaroOrderModal({
           inspect: t.inspect || {},
           remember_sku: true,
           remember_inspect: !!t.rememberInspect,
+          split_part: !!t.split_part,
         })),
       })
       setResult(r.data)
