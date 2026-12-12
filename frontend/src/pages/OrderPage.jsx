@@ -139,10 +139,21 @@ export default function OrderPage() {
     sessionStorage.removeItem('order_items')
   }
 
+  // 発注数の欄は「船便ぶん」。航空便は別の欄に足す（楽天の発注と同じ数え方）。
+  // サーバーの提案は合計なので、航空便に回す分を引いたものを船便の既定にする
   const allItems = rawItems.map((item) => ({
     ...item,
-    qty: qtyOverrides[item.product_id] ?? item.qty,
+    qty: qtyOverrides[item.product_id]
+      ?? Math.max(0, Number(item.qty || 0) - Number(item.air_qty || 0)),
   }))
+
+  /** 航空便に回す数。手で直していればその値、無ければサーバーの振り分け */
+  const airOf = (item) => {
+    const v = airOverrides[item.product_id]
+    return Math.max(0, (v === undefined || v === '' ? Number(item.air_qty || 0) : Number(v)) || 0)
+  }
+  /** 実際に頼む数＝船便ぶん＋航空便ぶん */
+  const totalOf = (item) => (Number(item.qty) || 0) + airOf(item)
 
   // ── 最小ロット ──
   // 同じ仕入れ先ページ（仕入URL）で✔が入っている行の個数を合計し、商品マスタの
@@ -153,12 +164,12 @@ export default function OrderPage() {
   const lotKey = (it) => it.order_lot_each
     ? `row:${it.product_id}`
     : (String(it.buy_url || '').trim().split('?')[0] || `row:${it.product_id}`)
-  const pieces = (it) => Number(it.qty || 0) * Math.max(1, Number(it.set_size || 1))
+  const pieces = (it) => totalOf(it) * Math.max(1, Number(it.set_size || 1))
   const lotTotal = {}
   const lotNeed = {}
   allItems.forEach(it => {
     const k = lotKey(it)
-    if (wantChecked(it) && Number(it.qty) > 0) lotTotal[k] = (lotTotal[k] || 0) + pieces(it)
+    if (wantChecked(it) && totalOf(it) > 0) lotTotal[k] = (lotTotal[k] || 0) + pieces(it)
     if (it.order_lot > 0) lotNeed[k] = Math.max(lotNeed[k] || 0, Number(it.order_lot))
   })
   // 行ごとのロットの状態。{ lot, total, short, auto }。届いていれば null
@@ -166,7 +177,7 @@ export default function OrderPage() {
   allItems.forEach(it => {
     const k = lotKey(it)
     const lot = lotNeed[k]
-    if (!lot || !(Number(it.qty) > 0)) return
+    if (!lot || !(totalOf(it) > 0)) return
     const total = lotTotal[k] || 0
     if (total < lot) {
       lotShort[it.product_id] = { lot, total, short: lot - total,
@@ -336,26 +347,22 @@ export default function OrderPage() {
     sessionStorage.removeItem('order_items')
   }
 
-  /** 航空便に回す数。手で直していればその値、無ければサーバーの振り分け */
-  const airOf = (item) => {
-    const v = airOverrides[item.product_id]
-    return v === undefined || v === '' ? (item.air_qty || 0) : Number(v)
-  }
-
-  /** 1商品を航空便ぶんと船便ぶんの2行に分ける。0の便は作らない */
+  /** 1商品を航空便ぶんと船便ぶんの2行に分ける。0の便は作らない。
+      発注数の欄が船便ぶん、航空便の欄がそれに足す分（楽天と同じ） */
   const splitByShipping = (list) => {
     const out = []
     list.forEach(item => {
-      const air = Math.min(Number(airOf(item)) || 0, item.qty)
+      const air = airOf(item)
+      const sea = Number(item.qty) || 0
       if (air > 0) out.push({ ...item, qty: air, shipping: 'air' })
-      if (item.qty - air > 0) out.push({ ...item, qty: item.qty - air, shipping: 'sea' })
+      if (sea > 0) out.push({ ...item, qty: sea, shipping: 'sea' })
     })
     return out
   }
 
   const handleExport = async () => {
     // フィルタ・検索で今は隠れている行も、チェック済みなら出力対象に含める
-    const picked = allItems.filter(item => currentSelected.has(item.product_id) && item.qty > 0)
+    const picked = allItems.filter(item => currentSelected.has(item.product_id) && totalOf(item) > 0)
     const targets = splitByShipping(picked)
     if (!targets.length) { setError('選択された商品がないか、発注数が0です'); return }
     setExporting(true)
@@ -369,7 +376,7 @@ export default function OrderPage() {
       window.URL.revokeObjectURL(url)
       qc.invalidateQueries(['orderHistory'])
       // Excel出力＝発注済みリストに記録されるので、画面の発注済にも反映する
-      applyOrderedLocally(picked.map(t => ({ product_id: t.product_id, qty: t.qty })))
+      applyOrderedLocally(picked.map(t => ({ product_id: t.product_id, qty: totalOf(t) })))
       setQtyOverrides({})
       setManual({})
     setAutoOff(true)
@@ -383,7 +390,10 @@ export default function OrderPage() {
   // タオタロウへ直接発注する。ここでは確認画面を開くだけで、まだ何も送らない。
   // 実際の発注はモーダルの中で、色・サイズを目視してから行う
   const handleTaotaroOrder = () => {
-    const targets = allItems.filter(item => currentSelected.has(item.product_id) && item.qty > 0)
+    const picked = allItems.filter(item => currentSelected.has(item.product_id) && totalOf(item) > 0)
+    // Excelに出すときと同じように、航空便ぶんと船便ぶんの2行に分ける。
+    // 分けずに渡すと、航空便の印が付いたまま全部が航空便で送られていた
+    const targets = splitByShipping(picked)
     if (!targets.length) { setError('選択された商品がないか、発注数が0です'); return }
     setError('')
     setTaotaroItems(targets)
@@ -391,7 +401,9 @@ export default function OrderPage() {
 
   // 発注できた分を、Excel出力のときと同じように画面へ反映する
   const handleTaotaroDone = (done) => {
-    const bySku = new Map(done.map(d => [d.sku, d.qty]))
+    // 船便と航空便で同じSKUが2行になるので、足してから反映する
+    const bySku = new Map()
+    done.forEach(d => bySku.set(d.sku, (bySku.get(d.sku) || 0) + Number(d.qty || 0)))
     const updates = allItems
       .filter(it => bySku.has(it.sku))
       .map(it => ({ product_id: it.product_id, qty: bySku.get(it.sku) }))
@@ -403,13 +415,14 @@ export default function OrderPage() {
   }
 
   const recordOrder = async (item) => {
-    if (!item.qty || item.qty <= 0) { setError('発注数が0です'); return }
+    const total = totalOf(item)
+    if (total <= 0) { setError('発注数が0です'); return }
     setOrdering(item.product_id)
     setError('')
     try {
       await api.post('/orders/order', { items: [{
         sku: item.sku, name: item.name, color: item.color, size: item.size,
-        qty: item.qty, price: item.price, buy_url: item.buy_url,
+        qty: total, price: item.price, buy_url: item.buy_url,
         photo_url: item.photo_url, asin: item.asin, fnsku: item.fnsku, note: item.note,
       }] })
       setJustOrdered(prev => new Set(prev).add(item.product_id))
@@ -417,7 +430,7 @@ export default function OrderPage() {
       // 発注済の数が変わるので、画面の値をその場で反映しつつキャッシュは捨てる。
       // ここで再取得（7分）を走らせると続けて発注できなくなるため、
       // 表示だけ先に更新し、次に開いたときに取り直させる。
-      applyOrderedLocally([{ product_id: item.product_id, qty: item.qty }])
+      applyOrderedLocally([{ product_id: item.product_id, qty: total }])
     } catch {
       setError('発注の記録に失敗しました')
     } finally {
@@ -437,12 +450,12 @@ export default function OrderPage() {
   }
 
   // 件数・合計も「表示中か否か」ではなくチェック状態を基準にする
-  const selectedItems = allItems.filter(item => currentSelected.has(item.product_id) && item.qty > 0)
+  const selectedItems = allItems.filter(item => currentSelected.has(item.product_id) && totalOf(item) > 0)
   // 選んだぶんの仕入額（元）。price は「単価（元）」で、
   // 仕入原価（円）の cost_jpy とは別物。中国国内送料や手数料は
   // 含まないので、ぴったりではなく「明らかに足りない」ときの目安
   const selectedCny = selectedItems.reduce(
-    (a, i) => a + (Number(i.price || i.unit_price_cny || 0) * Number(i.qty || 0)), 0)
+    (a, i) => a + (Number(i.price || i.unit_price_cny || 0) * totalOf(i)), 0)
   // 単価が入っていない商品は合計に乗らない。気づかないまま
   // 「足りている」と読んでしまうので、件数を出して分かるようにする
   const noPriceCount = selectedItems.filter(
@@ -631,11 +644,13 @@ export default function OrderPage() {
                       <th>発注済</th>
                       <th>日販</th>
                       <th>成長率</th>
-                      <th>発注数</th>
-                      {/* 航空便に回す数。残りが船便になる。
+                      <th title="船便で頼む数。航空便はこの数に足されます（楽天の発注と同じ）">
+                        発注数<span style={{ fontSize: 10, color: '#888' }}>（船）</span>
+                      </th>
+                      {/* 航空便に回す数。発注数（船便）に足す分。
                           Amazon設定の「航空便判断」以下の商品だけ数が入る */}
-                      <th title="船便が届くまでに足りない分を航空便に回します。残りは船便です">
-                        航空便
+                      <th title="航空便で頼む数。発注数（船便）に足した数が、実際に頼む数です">
+                        航空便<span style={{ fontSize: 10, color: '#888' }}>（＋）</span>
                       </th>
                       {/* チェックは発注ボタンの右。楽天の発注画面と同じ並びにしてある */}
                       <th style={{ whiteSpace: 'nowrap' }}>
@@ -741,7 +756,7 @@ export default function OrderPage() {
                               title="日販が保留判断を下回っています">—</span>
                           ) : (
                             <input
-                              type="number" min={0} max={item.qty}
+                              type="number" min={0}
                               className="qty-input"
                               value={airOverrides[item.product_id] ?? (item.air_qty || 0)}
                               title={item.ship_method === 'air'
@@ -757,6 +772,13 @@ export default function OrderPage() {
                               }}
                             />
                           )}
+                          {/* 左が船便か合計かを迷って数を取り違えないよう、
+                              航空便を入れたら内訳と合計をその場で出す（楽天と同じ） */}
+                          {airOf(item) > 0 && (
+                            <div style={{ fontSize: 11, color: '#1d4ed8', marginTop: 3, whiteSpace: 'nowrap' }}>
+                              船{Number(item.qty) || 0} ＋ 空{airOf(item)} ＝ 計{totalOf(item)}
+                            </div>
+                          )}
                         </td>
                         <td style={{ textAlign: 'center', whiteSpace: 'nowrap' }}>
                           <div style={{ display: 'flex', alignItems: 'center',
@@ -767,7 +789,7 @@ export default function OrderPage() {
                               <button
                                 className="btn btn-primary"
                                 style={{ padding: '4px 12px', fontSize: 12 }}
-                                disabled={ordering === item.product_id || item.qty <= 0}
+                                disabled={ordering === item.product_id || totalOf(item) <= 0}
                                 onClick={() => recordOrder(item)}
                               >
                                 {ordering === item.product_id ? '...' : '発注'}
@@ -817,10 +839,10 @@ export default function OrderPage() {
                         選択中
                       </td>
                       <td style={{ textAlign: 'right', fontWeight: 700 }}>
-                        {selectedItems.reduce((s, i) => s + i.qty, 0)} 個
+                        {selectedItems.reduce((s, i) => s + totalOf(i), 0)} 個
                       </td>
                       <td style={{ textAlign: 'center', fontWeight: 700, color: '#2563eb' }}>
-                        {selectedItems.reduce((s, i) => s + Math.min(airOf(i), i.qty), 0) || ''}
+                        {selectedItems.reduce((s, i) => s + airOf(i), 0) || ''}
                       </td>
                       <td></td>
                     </tr>
