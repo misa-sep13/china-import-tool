@@ -2060,6 +2060,33 @@ async def _fba_receipt_watch():
         logger.warning(f"[scheduler] FBAの受領差異の見張りでエラー: {e}")
 
 
+async def _taotaro_qty_watch():
+    """タオタロウの注文数と、ツールの発注済が合っているか見張る。
+
+    タオタロウ側で最低ロットに合わせて数を増やされることがある。
+    こちらからは見えないので、付属品だけ足りないまま気づけなかった。
+    """
+    def _run():
+        from app.core.database import SessionLocal
+        from app.services.taotaro_qty_watch import watch_tick
+        db = SessionLocal()
+        try:
+            return watch_tick(db)
+        finally:
+            db.close()
+    try:
+        out = await asyncio.to_thread(_run)
+        if out and out.get("new"):
+            logger.info(f"[scheduler] タオタロウの数の違い: {out}")
+            skus = "／".join(f"{x['sku']}（{x['gap']:+d}）"
+                             for x in (out.get("items") or [])[:3])
+            _log_auto("taotaro_qty_watch", "both",
+                      f"タオタロウの数と発注済が違う発注が{out['new']}件あります"
+                      + (f"：{skus}" if skus else ""), "stopped")
+    except Exception as e:
+        logger.warning(f"[scheduler] タオタロウの数の見張りでエラー: {e}")
+
+
 async def _vine_watch():
     """新商品がFBAに届いたら「Vineに出す」をやることへ立てる。"""
     def _run():
@@ -2431,6 +2458,10 @@ async def _scheduler_loop():
         # 気づけるようにする（差異に気づいたのは納品から1か月後だった）
         if tick % 60 == 50:
             await _job("FBAの受領差異", _fba_receipt_watch())
+        # 1時間ごとに見に行き、前回から20時間経っていたら走る。
+        # タオタロウ側で数を増やされると発注済がずれ、付属品だけ足りなくなる
+        if tick % 60 == 52:
+            await _job("タオタロウの数の見張り", _taotaro_qty_watch())
         # 1時間ごと: ツールの原価を tool4seller のコストセンターへ。
         # 違うものだけ送る。0円のままだと tool4seller の粗利が売上と同じになる
         if tick % 60 == 15:

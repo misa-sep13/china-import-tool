@@ -742,6 +742,21 @@ def order_submit(req: SubmitRequest, db: Session = Depends(get_db)):
             "recorded": len(req.items), "error": r.get("error")}
 
 
+@router.get("/qty-gaps")
+def taotaro_qty_gaps(days: int = 10, db: Session = Depends(get_db)):
+    """タオタロウの注文数と、ツールの発注済が違うものを見る。知らせは送らない。"""
+    from app.services.taotaro_qty_watch import find_gaps
+    rows = find_gaps(db, days=days)
+    return {"items": rows, "count": len(rows)}
+
+
+@router.post("/qty-gaps/notify")
+def taotaro_qty_notify(force: bool = False, db: Session = Depends(get_db)):
+    """いまの違いをLINEで知らせる。force=true で、知らせ済みでももう一度送る。"""
+    from app.services.taotaro_qty_watch import watch_tick
+    return watch_tick(db, force=force)
+
+
 @router.post("/order-cancel")
 def order_cancel(order_ids: str):
     """買付開始前の注文を取り消す。カンマ区切りで複数指定できる。"""
