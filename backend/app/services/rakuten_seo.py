@@ -97,3 +97,69 @@ async def check_ranking(keyword: str, shop_code: str = MISORA_SHOP_CODE,
         "my_ranks": my_ranks,
         "debug_error": debug_error,
     }
+
+
+async def shop_items(shop_code: str = MISORA_SHOP_CODE, max_pages: int = 12) -> list:
+    """自店舗の商品を、レビュー数つきで全部取る。
+
+    レビュー率（レビュー数 ÷ 売れた数）を出すのに使う。RMSにはレビュー数が
+    無いので、楽天ウェブサービスの商品検索から取る。
+    """
+    from app.core.config import settings
+
+    if not settings.RAKUTEN_APP_ID or not settings.RAKUTEN_ACCESS_KEY:
+        raise Exception("RAKUTEN_APP_ID/RAKUTEN_ACCESS_KEYが未設定です")
+
+    out, seen = [], set()
+    async with httpx.AsyncClient(timeout=20) as client:
+        for page in range(1, max_pages + 1):
+            params = {
+                "applicationId": settings.RAKUTEN_APP_ID,
+                "accessKey": settings.RAKUTEN_ACCESS_KEY,
+                "shopCode": shop_code,
+                "sort": "standard",
+                "hits": HITS_PER_PAGE,
+                "page": page,
+            }
+            data = None
+            for attempt in range(MAX_RETRY):
+                if page > 1 or attempt > 0:
+                    await asyncio.sleep(WAIT_SEC if attempt == 0 else RETRY_WAIT_SEC)
+                try:
+                    resp = await client.get(SEARCH_API_URL, params=params)
+                except Exception as e:
+                    logger.warning(f"楽天API 店舗の商品: {e}")
+                    continue
+                if resp.status_code == 429:
+                    continue
+                if not resp.is_success:
+                    logger.warning(f"楽天API 店舗の商品 HTTP {resp.status_code}: {resp.text[:200]}")
+                    break
+                data = resp.json()
+                break
+            if not data:
+                break
+            items = data.get("Items") or []
+            if not items:
+                break
+            for wrapped in items:
+                it = wrapped.get("Item", wrapped)
+                code = str(it.get("itemCode") or "")
+                if code in seen:
+                    continue
+                seen.add(code)
+                url = str(it.get("itemUrl") or "")
+                # 商品管理番号はURLの最後。itemCode の後半とは別物
+                manage = url.rstrip("/").rsplit("/", 1)[-1] if url else ""
+                out.append({
+                    "item_code": code,
+                    "manage_number": manage,
+                    "name": it.get("itemName") or "",
+                    "price": it.get("itemPrice"),
+                    "review_count": int(it.get("reviewCount") or 0),
+                    "review_average": it.get("reviewAverage"),
+                    "url": url,
+                })
+            if len(items) < HITS_PER_PAGE:
+                break
+    return out

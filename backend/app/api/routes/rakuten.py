@@ -822,6 +822,54 @@ def list_products(db: Session = Depends(get_db)):
     products = db.query(RakutenProduct).filter(RakutenProduct.is_active == True).order_by(RakutenProduct.sku.asc()).all()
     return [RakutenProductOut.model_validate(p).model_dump() for p in products]
 
+@router.get("/review-rates")
+async def review_rates(db: Session = Depends(get_db)):
+    """商品ごとのレビュー率（レビュー数 ÷ 売れた数）。
+
+    レビュー数は楽天ウェブサービスの商品検索から取る（RMSには無い）。
+    売れた数は rakuten_daily_sales の残っているぶんの合計なので、
+    いつからの数字かも一緒に返す。
+    """
+    from app.models.rakuten_daily_sales import RakutenDailySales
+    from app.services import rakuten_seo
+
+    try:
+        items = await rakuten_seo.shop_items()
+    except Exception as e:
+        raise HTTPException(400, f"楽天から商品を取れません：{e}")
+
+    # SKU → 商品管理番号
+    mn_of = {}
+    for p in db.query(RakutenProduct).filter(RakutenProduct.is_active == True).all():  # noqa: E712
+        mn = (p.rakuten_item_url or "").strip() or str(p.sku or "").split("_")[0]
+        if p.sku and mn:
+            mn_of[p.sku] = mn
+
+    units: dict = {}
+    first_day: dict = {}
+    for r in db.query(RakutenDailySales).all():
+        mn = mn_of.get(r.sku)
+        if not mn:
+            continue
+        units[mn] = units.get(mn, 0) + int(r.qty or 0)
+        d = r.sale_date.isoformat() if r.sale_date else ""
+        if d and (mn not in first_day or d < first_day[mn]):
+            first_day[mn] = d
+
+    out = []
+    for it in items:
+        mn = it["manage_number"]
+        sold = units.get(mn, 0)
+        out.append({
+            **it,
+            "sold": sold,
+            "since": first_day.get(mn, ""),
+            "review_rate": round(it["review_count"] / sold * 100, 1) if sold else None,
+        })
+    out.sort(key=lambda x: (x["review_rate"] is None, -(x["review_rate"] or 0)))
+    return {"items": out, "count": len(out)}
+
+
 @router.get("/stock")
 def list_stock(db: Session = Depends(get_db)):
     """在庫・損益一覧（バリエーション商品のみ、is_component=Falseを対象）。
