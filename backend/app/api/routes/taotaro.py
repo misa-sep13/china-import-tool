@@ -393,6 +393,9 @@ class PreviewItem(BaseModel):
     color: str = ""
     size: str = ""
     spec: str = ""
+    # "air"（航空便）か "sea"（船便）。航空便の行は備考に「航空便用」を入れる。
+    # 受け取っていなかったので、航空便で分けて頼んでも印が付いていなかった
+    shipping: str = ""
 
 
 class PreviewRequest(BaseModel):
@@ -422,6 +425,8 @@ def _expand_for_order(items, db: Session) -> list:
             "spec": it.spec, "product": product,
             "origin_sku": it.sku, "origin_qty": it.qty, "is_accessory": False,
             "out_sku": it.sku,
+            # 船便・航空便の別。航空便の行は備考に「航空便用」が入る
+            "shipping": (getattr(it, "shipping", "") or ""),
         })
         if not product:
             continue
@@ -469,6 +474,8 @@ def _expand_for_order(items, db: Session) -> list:
                 # タオタロウへ送る管理番号。表示用の名前ではなく、
                 # 本体のSKUを送る（配送依頼の取り込みで照合に使うため）
                 "out_sku": comp_sku or it.sku,
+                # 付属品は本体と同じ便で送ってもらう
+                "shipping": (getattr(it, "shipping", "") or ""),
             })
     return rows
 
@@ -490,6 +497,8 @@ def order_preview(req: PreviewRequest, db: Session = Depends(get_db)):
             # どの発注から展開された行か。発注履歴を販売単位で残すのに使う
             "origin_sku": it.origin_sku, "origin_qty": it.origin_qty,
             "is_accessory": it.is_accessory,
+            # どちらの便か。航空便の行だけ備考に「航空便用」が入る
+            "shipping": it.shipping,
             # ASIN・FNSKU。発注のときタオタロウへ一緒に送るためにここで返す。
             # 返していなかったので画面に無く、商品マスタに入れてあっても
             # 発注には乗らず、タオタロウ側で空のままだった
