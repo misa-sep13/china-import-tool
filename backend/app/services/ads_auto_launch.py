@@ -345,7 +345,12 @@ def _lines(db, rows: list) -> str:
              if r.vine_enrollment else [r])
         n = r.vine_reviews if r.vine_reviews is not None else r.rating
         more = f"（{len(g)}SKU）" if len(g) > 1 else ""
-        out.append(f"・{_label(g)}{more} {(r.name or '')[:20]}（レビュー{n}件）")
+        try:
+            from app.services.vine_watch import _short
+            nm = _short(r.name or "")
+        except Exception:
+            nm = (r.name or "")[:20]
+        out.append(f"・{_label(g)}{more} {nm}（レビュー{n}件）")
     return "\n".join(out)
 
 

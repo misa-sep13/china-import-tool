@@ -11,6 +11,7 @@ Amazonは納品を受け取ると「予定の数」と「受け取った数」�
 数えない。
 """
 import json
+import re
 from datetime import datetime, timedelta, timezone
 
 from sqlalchemy.orm import Session
@@ -80,11 +81,27 @@ def find_gaps(days: int = WATCH_DAYS) -> list:
     return out
 
 
-def _text(rows: list) -> str:
+def _names_by_sku(db) -> dict:
+    """SKU → 短い商品名。SKUだけだとどの商品か分からないため。"""
+    from app.models.product import Product
+    out = {}
+    for p in db.query(Product).all():
+        if not p.sku:
+            continue
+        name = re.sub(r"^[【\[][^】\]]*[】\]]\s*", "", (p.name or "").strip())
+        name = " ".join(name.split()[:4])[:24]
+        if name:
+            out[p.sku] = name
+    return out
+
+
+def _text(rows: list, names: dict = None) -> str:
+    names = names or {}
     lines = ["⚠️ FBAの受領差異があります", ""]
     for r in rows:
-        lines.append(f"{r['sku']}　{r['received']}/{r['shipped']}個"
-                     f"（−{r['gap']}）")
+        nm = names.get(r["sku"])
+        lines.append((f"{nm}（{r['sku']}）" if nm else r["sku"])
+                     + f"　{r['received']}/{r['shipped']}個（−{r['gap']}）")
         if r["shipped_at"]:
             lines.append(f"　{r['shipped_at']} の納品")
         if r["shipment_id"]:
@@ -128,7 +145,7 @@ def watch_tick(db: Session, force: bool = False) -> dict:
     err = None
     if secretary_line.is_configured():
         try:
-            secretary_line.push(_text(fresh))
+            secretary_line.push(_text(fresh, _names_by_sku(db)))
             sent = True
         except secretary_line.LineError as e:
             err = e.message

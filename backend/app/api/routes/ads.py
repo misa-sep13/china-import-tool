@@ -1717,6 +1717,23 @@ def ads_ops_changes(run_id: str = None, limit: int = Query(default=300, le=2000)
         db.close()
 
 
+@router.get("/ops/line-preview")
+def ads_ops_line_preview(run_id: str, limit: int = Query(default=8, le=30)):
+    """その回のお知らせが、LINEでどう見えるかの見本。送りはしない。
+
+    どの商品に何が起きたのかを出すようにしたので、実際に送る前に
+    文面を確かめられるようにしておく。
+    """
+    from app.services import ads_ops
+    db = SessionLocal()
+    try:
+        lines = ads_ops._change_lines(db, run_id, max_lines=limit,
+                                      statuses=("sent", "planned"))
+        return {"run_id": run_id, "lines": lines, "text": "\n".join(lines)}
+    finally:
+        db.close()
+
+
 @router.post("/ops/revert/{run_id}")
 def ads_ops_revert(run_id: str):
     from app.services import ads_ops

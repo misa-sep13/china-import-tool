@@ -1008,6 +1008,95 @@ def _line(text):
         logger.warning(f"[ads_ops] LINEに送れません: {e}")
 
 
+# お知らせに出す、何をしたかの呼び名
+_ENTITY_JA = {
+    "budget": "予算",
+    "keyword_bid": "入札",
+    "target_bid": "入札",
+    "adgroup_bid": "入札",
+    "keyword_create": "キーワード追加",
+    "target_create": "ターゲット追加",
+    "negative_create": "除外追加",
+    "negative_delete": "除外の取り消し",
+    "keyword_state": "キーワードの状態",
+    "target_state": "ターゲットの状態",
+    "campaign_create": "広告を開始",
+    "campaign_state": "キャンペーンの状態",
+}
+
+
+def _yen(v) -> str:
+    n = _num(v)
+    return f"{n:,.0f}円" if n else str(v or "")
+
+
+def _change_lines(db: Session, run_id: str, max_lines: int = 8,
+                  statuses: tuple = ("sent",)) -> list:
+    """送った変更を「商品ごとに何をしたか」の行にする。
+
+    お知らせが「3件を送りました」だけだと、どの商品に何が起きたのか
+    画面を開くまで分からない。短い商品名とSKU、金額の前後まで出す。
+    """
+    rows = (db.query(AdsChange)
+            .filter(AdsChange.run_id == run_id,
+                    AdsChange.status.in_(list(statuses)))
+            .all())
+    if not rows:
+        return []
+
+    who = {}
+    try:
+        from app.api.routes.ads import _product_of_campaigns
+        from app.models.ads import AdsCampaign
+        cids = {str(r.campaign_id or "") for r in rows if r.campaign_id}
+        camps = (db.query(AdsCampaign)
+                 .filter(AdsCampaign.campaign_id.in_(cids)).all()) if cids else []
+        who = _product_of_campaigns(db, camps)
+    except Exception as e:
+        logger.warning(f"[ads_ops] 商品名を引けません: {e}")
+
+    try:
+        from app.services.vine_watch import _short
+    except Exception:
+        def _short(name, asin=""):
+            return (name or asin or "")[:34]
+
+    groups = {}
+    order = []
+    for r in rows:
+        info = who.get(str(r.campaign_id or "")) or {}
+        sku = info.get("sku") or ""
+        name = _short(info.get("product_name") or "") or (r.product or "") or sku
+        key = (name, sku, _ENTITY_JA.get(r.entity or "", r.entity or ""))
+        if key not in groups:
+            groups[key] = []
+            order.append(key)
+        groups[key].append(r)
+
+    lines = []
+    for key in order[:max_lines]:
+        name, sku, what = key
+        rs = groups[key]
+        head = f"・{name}" + (f"（{sku}）" if sku else "")
+        money = what in ("予算", "入札")
+        if money and len(rs) == 1:
+            body = f"{what} {_yen(rs[0].before)}→{_yen(rs[0].after)}"
+        elif money:
+            lo = min(_num(r.after) for r in rs)
+            hi = max(_num(r.after) for r in rs)
+            rng = _yen(lo) if lo == hi else f"{_yen(lo)}〜{_yen(hi)}"
+            body = f"{what}を{len(rs)}件変更（{rng}）"
+        elif len(rs) == 1:
+            t = (rs[0].text or "").strip()
+            body = what + (f"「{t[:20]}」" if t else "")
+        else:
+            body = f"{what} {len(rs)}件"
+        lines.append(f"{head} {body}")
+    if len(order) > max_lines:
+        lines.append(f"・ほか{len(order) - max_lines}件")
+    return lines
+
+
 def _check(ctx, acts) -> list:
     """送る前の点検。問題があれば理由を返す（1つでもあれば1件も送らない）。"""
     bad = []
@@ -1311,8 +1400,10 @@ def tick(db: Session) -> dict:
             out = run_job(db, job)
             done[job] = out
             if out.get("mode") == "live" and out.get("sent"):
+                detail = _change_lines(db, out.get("run_id") or "")
                 _line(f"📣 Amazon広告「{JOBS[job]['name']}」：{out['sent']}件を送りました。"
-                      "ツールの「広告 → 自動運用」で中身を見られます。")
+                      + ("\n" + "\n".join(detail) if detail else "")
+                      + "\nツールの「広告 → 自動運用」で中身を見られます。")
         except Exception as e:
             logger.warning(f"[ads_ops] {job} でエラー: {e}")
             done[job] = {"error": str(e)[:300]}

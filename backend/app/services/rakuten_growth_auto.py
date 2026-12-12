@@ -12,6 +12,7 @@
 """
 import json
 import logging
+import re
 from datetime import date, datetime, time, timedelta, timezone
 
 logger = logging.getLogger(__name__)
@@ -325,6 +326,35 @@ def _stock_by_mn(db) -> dict:
     return out
 
 
+def _names_by_mn(db) -> dict:
+    """商品管理番号 → 短い商品名。お知らせに出す。
+
+    s01・y48 のような管理番号だけだと、どの商品のことか分からない。
+    """
+    from app.models.rakuten_product import RakutenProduct
+    out: dict = {}
+    for p in db.query(RakutenProduct).filter(RakutenProduct.is_active == True).all():  # noqa: E712
+        mn = (p.rakuten_item_url or "").strip() or str(p.sku or "").split("_")[0]
+        if not mn or mn in out:
+            continue
+        name = re.sub(r"^[【\[][^】\]]*[】\]]\s*", "", (p.name or "").strip())
+        name = " ".join(name.split()[:4])[:24]
+        if name:
+            out[mn] = name
+    return out
+
+
+def _mn_list(names: dict, mns: list, limit: int = 8) -> str:
+    """管理番号の並びを「s01 チェックアップ シトラス」の形にする。"""
+    out = []
+    for mn in mns[:limit]:
+        nm = names.get(mn)
+        out.append(f"{mn} {nm}" if nm else mn)
+    if len(mns) > limit:
+        out.append(f"ほか{len(mns) - limit}件")
+    return "／".join(out)
+
+
 def rpp_tick(db, st) -> dict:
     from app.api.routes import rakuten_ads
     from app.models.rakuten_ad import (RakutenAdExcluded, RakutenAdExcludeRequest,
@@ -340,6 +370,7 @@ def rpp_tick(db, st) -> dict:
     msgs = []
 
     stock = _stock_by_mn(db)
+    names = _names_by_mn(db)
     excluded = {r.manage_number: r for r in db.query(RakutenAdExcluded).all()}
     asked = {r.manage_number for r in db.query(RakutenAdExcludeRequest).all()}
 
@@ -360,13 +391,13 @@ def rpp_tick(db, st) -> dict:
                 db.add(RakutenAdExcludeRequest(manage_number=mn,
                                                reason="在庫0（自動）"))
                 auto_ex.add(mn)
-            msgs.append(f"⛔ 在庫0の{len(stop)}商品の広告を止めます：{', '.join(stop[:15])}"
+            msgs.append(f"⛔ 在庫0の{len(stop)}商品の広告を止めます：{_mn_list(names, stop)}"
                         "（Chromeで楽天の広告画面が開いたときに止まります）")
         else:
             key = f"stop:{today}:{','.join(sorted(stop))}"
             if key not in told:
                 told.add(key)
-                msgs.append(f"⛔ 在庫0なのに広告が当たっています：{', '.join(stop[:15])}")
+                msgs.append(f"⛔ 在庫0なのに広告が当たっています：{_mn_list(names, stop)}")
 
     # 2) 自動で止めたもので、在庫が戻ったもの → 再開
     back = [mn for mn in auto_ex
@@ -378,7 +409,7 @@ def rpp_tick(db, st) -> dict:
             excluded[mn].resume_error = ""
             auto_ex.discard(mn)
     if back and mode == "auto":
-        msgs.append(f"▶ 在庫が戻った{len(back)}商品の広告を再開します：{', '.join(back[:15])}")
+        msgs.append(f"▶ 在庫が戻った{len(back)}商品の広告を再開します：{_mn_list(names, back)}")
     # RMSで手で外したものは控えから消す
     auto_ex = {mn for mn in auto_ex if mn in excluded or mn in asked or mn in stop}
 
@@ -392,7 +423,10 @@ def rpp_tick(db, st) -> dict:
             if key in told:
                 continue
             told.add(key)
-            msgs.append(f"🔥 {a['manage_number']} {a['headline']}：{a['detail']}。{a['action']}")
+            mn = a['manage_number']
+            nm = names.get(mn)
+            msgs.append(f"🔥 {mn}{' ' + nm if nm else ''} {a['headline']}："
+                        f"{a['detail']}。{a['action']}")
         ov = w.get("overall") or {}
         if ov.get("spike"):
             key = f"overall:{ov.get('day')}"
