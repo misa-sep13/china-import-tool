@@ -751,9 +751,24 @@ def taotaro_qty_gaps(days: int = 10, db: Session = Depends(get_db)):
 
 
 @router.post("/qty-gaps/notify")
-def taotaro_qty_notify(force: bool = False, db: Session = Depends(get_db)):
-    """いまの違いをLINEで知らせる。force=true で、知らせ済みでももう一度送る。"""
-    from app.services.taotaro_qty_watch import watch_tick
+def taotaro_qty_notify(force: bool = False, sample: bool = False,
+                       db: Session = Depends(get_db)):
+    """いまの違いをLINEで知らせる。force=true で、知らせ済みでももう一度送る。
+
+    sample=true は見本。違いが無いときでも、どんな文面で届くかを
+    1通送って確かめられるようにする（文面の確認用）。
+    """
+    from app.services import secretary_line
+    from app.services.taotaro_qty_watch import watch_tick, _text
+    if sample:
+        text = "【見本】" + _text([{
+            "sku": "a019_230235", "name": "シューズカバー 防水 レインシューズカバー",
+            "day": "2026-12-12", "taotaro": 10, "tool": 5, "gap": 5,
+        }])
+        if not secretary_line.is_configured():
+            return {"sent": False, "error": "LINEが未設定です", "text": text}
+        secretary_line.push(text)
+        return {"sent": True, "sample": True, "text": text}
     return watch_tick(db, force=force)
 
 
