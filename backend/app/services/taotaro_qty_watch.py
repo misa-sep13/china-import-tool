@@ -104,11 +104,14 @@ def _tool_qty(db: Session, keys) -> dict:
     skus = {k.split("|")[0] for k in keys}
     if not skus:
         return {}
-    units = {}
-    for p in db.query(Product).filter(Product.sku.in_(skus)).all():
-        units[p.sku] = max(1, int(p.set_size or 1))
-    for p in db.query(RakutenProduct).filter(RakutenProduct.sku.in_(skus)).all():
-        units.setdefault(p.sku, max(1, int(p.set_size or 1)))
+    # 入数は、Amazonの発注はAmazonの商品マスタ、楽天の発注は楽天の
+    # 商品マスタで見る。同じSKUが両方にあり入数が違うことがある
+    # （母乳パッドはAmazonが10枚入り、楽天が単品）
+    units_az = {p.sku: max(1, int(p.set_size or 1))
+                for p in db.query(Product).filter(Product.sku.in_(skus)).all()}
+    units_ra = {p.sku: max(1, int(p.set_size or 1))
+                for p in db.query(RakutenProduct)
+                .filter(RakutenProduct.sku.in_(skus)).all()}
 
     out: dict = {}
     for r in (db.query(OrderHistory)
@@ -118,14 +121,14 @@ def _tool_qty(db: Session, keys) -> dict:
             continue
         day = r.ordered_at.astimezone(JST).date().isoformat()
         key = f"{r.sku}|{day}"
-        out[key] = out.get(key, 0) + int(r.qty or 0) * units.get(r.sku, 1)
+        out[key] = out.get(key, 0) + int(r.qty or 0) * units_az.get(r.sku, 1)
     for r in (db.query(RakutenOrderHistory)
               .filter(RakutenOrderHistory.is_deleted == False,  # noqa: E712
                       RakutenOrderHistory.sku.in_(skus)).all()):
         if not r.ordered_at:
             continue
         key = f"{r.sku}|{r.ordered_at.isoformat()}"
-        out[key] = out.get(key, 0) + int(r.qty or 0) * units.get(r.sku, 1)
+        out[key] = out.get(key, 0) + int(r.qty or 0) * units_ra.get(r.sku, 1)
     return out
 
 
