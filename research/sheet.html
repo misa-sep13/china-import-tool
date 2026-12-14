@@ -9276,10 +9276,11 @@ if(FIREBASE_CONFIG.databaseURL){
       [r.sku, r.name || '', r.color || '—',
        (r.price == null ? '—' : r.price), (r.set_size == null ? 1 : r.set_size),
        (r.selling_price == null ? '—' : r.selling_price),
-       r.exists ? '既にあります（空欄だけ補う）' : '新規'].forEach((v, i) => {
+       r.deleted ? '前に消したので作り直します'
+         : r.exists ? '既にあります（空欄だけ補う）' : '新規'].forEach((v, i) => {
         const td = document.createElement('td');
         td.textContent = String(v);
-        if(i === 6) td.className = r.exists ? 'ng' : 'ok';
+        if(i === 6) td.className = (r.exists || r.deleted) ? 'ng' : 'ok';
         tr.appendChild(td);
       });
       tbl.appendChild(tr);
@@ -9330,6 +9331,11 @@ if(FIREBASE_CONFIG.databaseURL){
         done.appendChild(el('div', null,
           'すでにあったので空欄だけ補った ' + res.updated.length + '件'
           + (res.updated.length ? '：' + res.updated.join('、') : '')));
+        // 前に消したSKUは、生き返らせてシートの値で入れ直す。
+        // 空欄だけ補うと、消す前の間違った値がそのまま残ってしまう
+        if((res.revived || []).length) done.appendChild(el('div', null,
+          '前に消したので作り直した ' + res.revived.length + '件：'
+          + res.revived.join('、')));
         if(res.components) done.appendChild(el('div', null,
           '発注用付属品 ' + res.components + '件も入れました'));
         // SKUを付けた付属品は、商品マスタにも部材として作る。
