@@ -118,6 +118,37 @@ def _image_out(i: AmazonListingImage) -> dict:
             "url": f"/api/amazon-listings/public-image/{i.public_token}"}
 
 
+def _image_caps(db: Session, listing_id: int) -> dict:
+    """この出品で、あと何枚入れられるか。
+
+    Amazonの枠は メイン1＋サブ8＝9枚。色が2つ以上あるときは、色ごとに
+    メインとバリエーションで2枚使うので、共通に入れられるのは7枚。
+    色が1つだけの商品は役割を使わないので、共通だけで9枚まで入る
+    （ここを一律7枚にしていたため、8枚目・9枚目が「枚数制限」で
+    入らなかった。Amazonの決まりではなく、ツール側の数え間違い）。
+    """
+    kids = (db.query(AmazonListingChild)
+            .filter(AmazonListingChild.listing_id == listing_id).all())
+    kids = [c for c in kids if (c.sku or "").strip()]
+    imgs = (db.query(AmazonListingImage)
+            .filter(AmazonListingImage.listing_id == listing_id).all())
+    if len(kids) > 1:
+        reserve = 2
+    else:
+        # 役割の画像を入れてあれば、そのぶんだけ枠が減る
+        reserve = len({i.role for i in imgs if i.role} & {"main", "variation"})
+    common_now = len([i for i in imgs if i.child_id is None and not i.role])
+    common = max(0, AMAZON_IMAGE_SLOTS - reserve)
+    return {
+        "slots": AMAZON_IMAGE_SLOTS,
+        "reserve": reserve,
+        # 共通（全色に入る説明画像）
+        "common": common,
+        # 色ごとのサブ。共通と合わせて枠に収まる数まで
+        "child": max(0, AMAZON_IMAGE_SLOTS - reserve - common_now),
+    }
+
+
 def _out(row: AmazonListing, db: Session, src: dict = None) -> dict:
     kids = (db.query(AmazonListingChild)
             .filter(AmazonListingChild.listing_id == row.id)
@@ -152,6 +183,8 @@ def _out(row: AmazonListing, db: Session, src: dict = None) -> dict:
         "synced_at": row.synced_at.isoformat() if row.synced_at else None,
         "children": [_child_out(c) for c in kids],
         "images": [_image_out(i) for i in imgs],
+        # 画面でも同じ数え方をするため、サーバーから渡す
+        "image_caps": _image_caps(db, row.id),
     }
     if src:
         # シート側の今の中身。取り込み直すと何が変わるかを画面で見せるため
@@ -625,10 +658,12 @@ async def add_image(listing_id: int, child_id: Optional[int] = None,
                 .filter(AmazonListingImage.listing_id == listing_id,
                         AmazonListingImage.child_id == child_id,
                         AmazonListingImage.role.is_(None)).count())
-        if have >= MAX_IMAGES_PER_TARGET:
+        caps = _image_caps(db, listing_id)
+        cap = caps["child"] if child_id else caps["common"]
+        if have >= cap:
             where = "この色" if child_id else "共通"
             raise HTTPException(
-                400, f"{where}の画像は{MAX_IMAGES_PER_TARGET}枚までです"
+                400, f"{where}の画像は{cap}枚までです"
                      f"（いま{have}枚）。要らないものを消してから入れてください")
 
     blob = await file.read()
