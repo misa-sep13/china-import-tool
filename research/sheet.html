@@ -8848,6 +8848,14 @@ if(FIREBASE_CONFIG.databaseURL){
   // 色ごとにメインとバリエーションを1枚ずつ使うので、残りは7枚
   const IMG_MAX_PER_TARGET = 7;
 
+  // 実際の上限はサーバーが数える（色が1つだけの商品は9枚まで入る）。
+  // ここで一律7枚にしていたので、8枚目・9枚目が黙って入らなかった
+  function imgCap(data, target){
+    const c = data.image_caps || {};
+    const n = (target == null) ? c.common : c.child;
+    return (typeof n === 'number' && n >= 0) ? n : IMG_MAX_PER_TARGET;
+  }
+
   function drawImages(box, data, reload, imgStatus){
     box.innerHTML = '';
     let target = null;                 // null＝共通
@@ -8874,13 +8882,22 @@ if(FIREBASE_CONFIG.databaseURL){
         b.addEventListener('click', () => { target = t.id; render(); });
         tabs.appendChild(b);
       });
+      const capC = imgCap(data, null);
       tabs.appendChild(el('span', 'an-note',
         '「共通」は説明画像だけを入れます（全色に入る・'
-        + IMG_MAX_PER_TARGET + '枚まで・ドラッグで並べ替え）。'
+        + capC + '枚まで・ドラッグで並べ替え）。'
         + 'メイン写真は色タブへ。'
-        + '各色は メイン1＋共通' + IMG_MAX_PER_TARGET
-        + '＋バリエーション1＝' + (IMG_MAX_PER_TARGET + 2) + '枚になります'));
+        + '各色は メイン1＋共通' + capC
+        + '＋バリエーション1＝' + (capC + 2) + '枚になります'));
       box.appendChild(tabs);
+    }else{
+      // 色が1つの商品はタブが出ないので、何枚まで入るかがどこにも
+      // 書いていなかった。上限に当たって初めて気づくことになる
+      const capC = imgCap(data, null);
+      const now = imgs.filter(i => i.child_id == null && !i.role).length;
+      box.appendChild(el('div', 'an-note',
+        '画像は' + capC + '枚まで（いま' + now + '枚）。'
+        + '左端がメイン画像です。ドラッグで並べ替えられます'));
     }
 
     const strip = el('div', 'reg-imgs');
@@ -8942,9 +8959,10 @@ if(FIREBASE_CONFIG.databaseURL){
       const already = (data.images || []).filter(
         i => (i.child_id == null ? null : i.child_id) === target
              && !i.role).length;
-      const room = pickRole ? 1 : IMG_MAX_PER_TARGET - already;
+      const cap = imgCap(data, target);
+      const room = pickRole ? 1 : cap - already;
       if(room <= 0){
-        imgSay('画像は' + IMG_MAX_PER_TARGET + '枚までです（いま' + already
+        imgSay('画像は' + cap + '枚までです（いま' + already
           + '枚）。要らないものを消してから入れてください', true);
         return;
       }
@@ -8993,7 +9011,10 @@ if(FIREBASE_CONFIG.databaseURL){
       await reload();
       const msgs = [];
       if(ok) msgs.push(ok + '枚を追加しました');
-      if(over) msgs.push(over + '枚は上限（' + IMG_MAX_PER_TARGET + '枚）を超えるので入れていません');
+      // 入らなかったことに気づかず進んでしまったので、何をすればよいかまで書く
+      if(over) msgs.push('⚠ ' + over + '枚は入っていません（Amazonの枠は'
+        + imgCap(data, target) + '枚まで）。要らない画像を消すか、'
+        + '色ごとのタブに入れてください');
       if(skipped) msgs.push(skipped + '件は画像ではないので飛ばしました');
       if(errs.length) msgs.push('入らなかったもの → ' + errs.join(' ／ '));
       imgSay(msgs.join('　'), !!errs.length);
