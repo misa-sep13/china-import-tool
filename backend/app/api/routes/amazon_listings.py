@@ -3497,7 +3497,11 @@ def _master_rows(db: Session, row: AmazonListing, src: dict) -> dict:
             # ⑦で書いた備考。全SKU共通で同じものを入れる
             "note": (row.master_note or "").strip(),
             "delivery_note": (row.delivery_note or "").strip(),
-            "exists": bool(exist),
+            # 消した商品（is_active=False）は一覧に出ないので、
+            # 「既にあります」と言われると直しようがなかった。
+            # 消したものは作り直し扱いにして、別に知らせる
+            "exists": bool(exist) and bool(exist.is_active),
+            "deleted": bool(exist) and not bool(exist.is_active),
             "exists_name": exist.name if exist else "",
         })
     if not out:
@@ -3591,16 +3595,23 @@ def to_master(listing_id: int, body: ToMasterIn, db: Session = Depends(get_db)):
         except (ValueError, TypeError):
             inspect_json = None
 
-    created, updated = [], []
+    created, updated, revived_skus = [], [], []
     for r in body.rows:
         sku = (r.sku or "").strip()
         if not sku:
             continue
         p = db.query(Product).filter(Product.sku == sku).first()
         new = p is None
+        # 消した商品を登録し直すとき。is_active=False の行が残っているため、
+        # 一覧には無いのに「既にあります」と言われて先へ進めなかった。
+        # 生き返らせて、シートの値で入れ直す（消したのは中身が違ったから、
+        # 空欄だけ補うと間違ったままの値が残る）
+        revived = (p is not None) and not p.is_active
         if new:
             p = Product(sku=sku, supplier="タオタロウ")
             db.add(p)
+        elif revived:
+            p.is_active = True
 
         mine = _comps_for(r.color)
         comp_json = json.dumps(mine, ensure_ascii=False) if mine else None
@@ -3608,7 +3619,8 @@ def to_master(listing_id: int, body: ToMasterIn, db: Session = Depends(get_db)):
         def put(field, value):
             if value in (None, "", 0):
                 return
-            if not getattr(p, field, None):
+            # 作り直しのときは、残っていた古い値を上書きする
+            if revived or not getattr(p, field, None):
                 setattr(p, field, value)
 
         put("name", (r.name or "").strip())
@@ -3629,11 +3641,16 @@ def to_master(listing_id: int, body: ToMasterIn, db: Session = Depends(get_db)):
         if r.asin:
             put("asin", r.asin)
             put("amazon_url", f"https://www.amazon.co.jp/dp/{r.asin}")
-        if (r.set_size or 1) > 1 and (p.set_size or 1) <= 1:
+        if (r.set_size or 1) > 1 and (revived or (p.set_size or 1) <= 1):
             p.set_size = r.set_size
-        if comp_json and not p.purchase_components:
+        if comp_json and (revived or not p.purchase_components):
             p.purchase_components = comp_json
-        (created if new else updated).append(sku)
+        if new:
+            created.append(sku)
+        elif revived:
+            revived_skus.append(sku)
+        else:
+            updated.append(sku)
 
     # 付属品も、SKUが決まっていれば商品マスタに部材として作る。
     # 作っておかないと、商品マスタの付属品欄（マスタから選ぶ作り）で
@@ -3662,7 +3679,7 @@ def to_master(listing_id: int, body: ToMasterIn, db: Session = Depends(get_db)):
         cp.is_component = True
 
     db.commit()
-    return {"created": created, "updated": updated,
+    return {"created": created, "updated": updated, "revived": revived_skus,
             "components": len(comps), "parts": parts}
 
 
