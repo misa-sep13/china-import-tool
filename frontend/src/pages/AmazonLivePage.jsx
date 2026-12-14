@@ -35,6 +35,15 @@ function Card({ label, value, sub, color }) {
   )
 }
 
+// 商品の写真。名前が似ているもの（歯ブラシスタンドが2つ等）を
+// 読まずに見分けられるように、行の先頭に小さく出す。
+// 写真が無い商品もあるので、そのときは場所だけ空けて崩さない
+function Photo({ src, alt }) {
+  const box = { width: 28, height: 28, borderRadius: 4, flex: '0 0 auto' }
+  if (!src) return <span style={{ ...box, background: '#f1f5f9', display: 'inline-block' }} />
+  return <img src={src} alt={alt || ''} style={{ ...box, objectFit: 'cover' }} />
+}
+
 export default function AmazonLivePage() {
   const [day, setDay] = useState(today())
   const [hideVine, setHideVine] = useState(false)
@@ -110,6 +119,7 @@ export default function AmazonLivePage() {
                       borderTop: i ? `1px solid ${C.line}` : 'none', fontSize: 13, opacity: f.kind === 'cancel' ? 0.6 : 1 }}>
                       <span style={{ color: C.sub, width: 42 }}>{f.at}</span>
                       <span style={{ background: bg, color: fg, borderRadius: 6, padding: '1px 8px', fontSize: 12, whiteSpace: 'nowrap' }}>{label}</span>
+                      <Photo src={f.photo_url} alt={f.name} />
                       <span style={{ flex: 1, minWidth: 0, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }} title={f.name}>
                         {f.name}<span style={{ color: C.sub }}>（{f.sku}）</span>
                       </span>
@@ -132,6 +142,7 @@ export default function AmazonLivePage() {
                   return (
                     <div key={r.sku} style={{ display: 'flex', gap: 10, alignItems: 'center', padding: '8px 12px',
                       borderTop: i ? `1px solid ${C.line}` : 'none', fontSize: 13 }}>
+                      <Photo src={r.photo_url} alt={r.name || r.sku} />
                       <span style={{ flex: 1, minWidth: 0, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }} title={r.name}>
                         {r.name || r.sku}<span style={{ color: C.sub }}>（{r.sku}）</span>
                       </span>

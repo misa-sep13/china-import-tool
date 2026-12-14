@@ -78,6 +78,10 @@ def today(db, day: str = "") -> dict:
                   if datetime.fromisoformat(o["PurchaseDate"].replace("Z", "+00:00")).astimezone(JST).date()
                   == start.date()]
         names = {p.sku: (p.name or "") for p in db.query(Product.sku, Product.name).all() if p.sku}
+        # 画像があると、名前を読まなくてもどの商品かが分かる。
+        # 似た名前（歯ブラシスタンドが2つ等）の取り違えも減る
+        photos = {p.sku: (p.photo_url or "")
+                  for p in db.query(Product.sku, Product.photo_url).all() if p.sku}
         feed = []
         budget_end = time.time() + ITEM_BUDGET
         unread = 0
@@ -111,6 +115,7 @@ def today(db, day: str = "") -> dict:
                     "at": at.strftime("%H:%M"), "order_id": o.get("AmazonOrderId"),
                     "status": st, "kind": kind, "sku": sku, "asin": it.get("ASIN"),
                     "name": names.get(sku) or it.get("Title") or "",
+                    "photo_url": photos.get(sku, ""),
                     "qty": int(it.get("QuantityOrdered") or 0),
                     "price": round(price - disc) if price else None,
                     "pending": st == "Pending" and not price,
@@ -158,7 +163,8 @@ def today(db, day: str = "") -> dict:
             flag = ""
         if days_left is not None and days_left < 14:
             flag = flag or "low"
-        rows.append({"sku": sku, "name": names.get(sku, ""), "today": n,
+        rows.append({"sku": sku, "name": names.get(sku, ""),
+                     "photo_url": photos.get(sku, ""), "today": n,
                      "usual": round(u, 1), "stock": s,
                      "days_left": None if days_left is None else round(days_left),
                      "flag": flag})
