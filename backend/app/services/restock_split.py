@@ -218,9 +218,14 @@ def make_classifier(db):
     packs = pack_sizes(db)   # 付属品の入数（仕入先の1つに何個入っているか）
     # 付属品 → 使う本体（画面で本体のすぐ下に並べるため）
     parent_of = {}
+    # 同じ付属品をAmazonと楽天の両方で使うことがある（介護シューズの
+    # 収納袋 y48_bag）。本体を1つしか覚えていないと、先に見つかった
+    # Amazon側の担当になり、楽天の配送依頼に出てこなかった
+    comp_amz, comp_rak = set(), set()
     for b, lst in comps_of.items():
         for c, _q in lst:
             parent_of.setdefault(c, b)
+            comp_amz.add(c)
     # 楽天の付属品。楽天の商品マスタの「発注用付属品」に挙がっているSKU
     # （石鹸置き y141_1 のフック y141 ×2 など）。Amazonの付属品しか見ていなかったので、
     # 楽天の付属品が本体と同じ名前の商品として出ていた
@@ -235,6 +240,7 @@ def make_classifier(db):
             c = str((x or {}).get("sku") or "").strip()
             if c and c != r.sku and c in rk:
                 parent_of.setdefault(c, r.sku)
+                comp_rak.add(c)
                 rk_qty.setdefault(c, int(x.get("qty") or 1))
                 # 配送依頼の確かめ（付属品が足りるか）に使う。楽天の本体 → 付属品
                 rk_comps_of.setdefault(r.sku, []).append((c, int(x.get("qty") or 1)))
@@ -326,8 +332,12 @@ def make_classifier(db):
         info = {
             "kind": kind, "sku": key, "name": name,
             "note": note, "note_from": note_from,
+            # 付属品の担当は、使っている本体から決める。両方で使う付属品は
+            # 「どちらでも」にして、両方の画面に出す
             "channel": (channel(key, o) if kind != "component"
-                        else channel(parent_of.get(key, key), o) or "amazon"),
+                        else ("both" if (key in comp_amz and key in comp_rak)
+                              else "rakuten" if key in comp_rak
+                              else channel(parent_of.get(key, key), o) or "amazon")),
             # 付属品は本体のすぐ下に並べる
             "group": parent_of.get(key, key) if kind == "component" else key,
             # 仕入先の1つに何個入っているか。注文の数量は仕入先の単位なので、
