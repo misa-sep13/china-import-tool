@@ -825,8 +825,11 @@ export default function CreateSendOrder({ onCreated, channel = 'amazon' } = {}) 
                       })()}
                       {/* 再梱包・納品の指示。倉庫へ送る前に見るものなので
                           ここに出す。これが無いと、商品マスタを開き直さないと
-                          「どう包むか」が分からなかった */}
-                      {k.note && (
+                          「どう包むか」が分からなかった。
+                          指示はAmazon商品マスタのものなので、楽天の配送依頼には
+                          出さない（両方で売る商品で、FBA用の包み方が楽天にも
+                          出ていた。y127「ピンクの袋に入れる」など） */}
+                      {k.note && channel !== 'rakuten' && (
                         <div style={{ fontSize: 11, marginTop: 4, padding: '4px 7px',
                           background: '#fff7ed', border: '1px solid #fed7aa',
                           borderRadius: 4, color: '#9a3412', whiteSpace: 'pre-wrap' }}>
