@@ -1,7 +1,7 @@
 import { Fragment, useMemo, useState } from 'react'
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query'
 import api from '../api/client'
-import { BreakdownNote } from '../welfareLabels'
+import { BreakdownNote, TaskPhoto } from '../welfareLabels'
 import initialTasks from '../data/welfarePackingTasks.json'
 
 const yen = (v) => `¥${Math.round(v || 0).toLocaleString()}`
@@ -273,11 +273,20 @@ export default function WelfarePackingAdmin() {
                                   })} />
                               </td>
                               <td style={{ padding: '8px 10px' }}>
-                                <div style={{ fontWeight: 600 }}>{x.task_name}</div>
-                                {/* 作業マスタは商品ページ単位なので色違いが1件にまとまる。
-                                    何色を作るのか分かるよう内訳を出す */}
-                                <div style={{ fontSize: 11, color: '#64748b' }}>
-                                  {x.breakdown_label || `${x.sources.length}件の荷受けから`}
+                                <div style={{ display: 'flex', gap: 10, alignItems: 'flex-start' }}>
+                                  <TaskPhoto src={x.photo_url} alt={x.task_name} size={40} />
+                                  <div style={{ minWidth: 0 }}>
+                                    <div style={{ fontWeight: 600 }}>{x.task_name}</div>
+                                    {/* 作業マスタは商品ページ単位なので色違いが1件にまとまる。
+                                        何色を作るのか分かるよう内訳を出す */}
+                                    {x.breakdown_label
+                                      ? <BreakdownNote note={x.breakdown_label} size={12} />
+                                      : (
+                                        <div style={{ fontSize: 11, color: '#64748b' }}>
+                                          {x.sources.length}件の荷受けから
+                                        </div>
+                                      )}
+                                  </div>
                                 </div>
                               </td>
                               <td style={{ padding: '8px 10px' }}>{x.sku}</td>
@@ -461,10 +470,15 @@ export default function WelfarePackingAdmin() {
                       </td>
                       <td style={{ padding: '8px 10px', whiteSpace: 'nowrap' }}>{r.order_date}</td>
                       <td style={{ padding: '8px 10px' }}>
-                        <div style={{ fontWeight: 600 }}>{r.name_jp}</div>
-                        {/* 色の内訳は共通の部品で出す（就労支援用画面と同じ）*/}
-                        <BreakdownNote note={r.note} />
-                        {r.sku && <div style={{ fontSize: 11, color: '#94a3b8' }}>{r.sku}</div>}
+                        <div style={{ display: 'flex', gap: 10, alignItems: 'flex-start' }}>
+                          <TaskPhoto src={r.photo_url} alt={r.name_jp} />
+                          <div style={{ minWidth: 0 }}>
+                            <div style={{ fontWeight: 600 }}>{r.name_jp}</div>
+                            {/* 色の内訳は共通の部品で出す（就労支援用画面と同じ）*/}
+                            <BreakdownNote note={r.note} />
+                            {r.sku && <div style={{ fontSize: 11, color: '#94a3b8' }}>{r.sku}</div>}
+                          </div>
+                        </div>
                       </td>
                       <td style={{ padding: '8px 10px', textAlign: 'right' }}>{r.set_qty || '-'}</td>
                       <td style={{ padding: '8px 10px', textAlign: 'right' }}>

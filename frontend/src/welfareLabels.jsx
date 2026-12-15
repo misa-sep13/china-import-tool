@@ -67,3 +67,15 @@ export function BreakdownNote({ note, size = 13, color = '#334155' }) {
     </div>
   )
 }
+
+
+// 作業の商品写真。名前と色の内訳だけでは何を作るのか伝わらないので添える。
+// 管理画面と就労支援用画面で同じものを使う
+export function TaskPhoto({ src, alt, size = 44 }) {
+  const box = {
+    width: size, height: size, borderRadius: 6, flex: '0 0 auto',
+    border: '1px solid #e2e8f0', background: '#f8fafc',
+  }
+  if (!src) return <span style={{ ...box, display: 'inline-block' }} />
+  return <img src={src} alt={alt || ''} style={{ ...box, objectFit: 'cover' }} />
+}

@@ -1708,6 +1708,36 @@ def _packing_out(r: WelfarePackingOrder) -> dict:
     }
 
 
+def _packing_photos(db: Session, rows) -> dict:
+    """作業依頼のSKU → 商品写真のURL。
+
+    作業は商品ページ単位（y47）で、写真は色違いの商品（y47_white）に
+    付いている。名前と内訳だけでは何を作るのか伝わらないので、
+    ページの代表の1枚を添える。
+    """
+    codes = {(r.sku or "").strip() for r in rows}
+    codes.discard("")
+    if not codes:
+        return {}
+    out: dict[str, str] = {}
+    prods = (db.query(RakutenProduct.sku, RakutenProduct.photo_url,
+                      RakutenProduct.rakuten_item_url, RakutenProduct.is_component)
+             .filter(RakutenProduct.photo_url.isnot(None),
+                     RakutenProduct.photo_url != "").all())
+    for code in codes:
+        # 完全一致 → 商品ページのコード → 「y47_」で始まるもの、の順に探す。
+        # 部材（ケース・収納袋）の写真は本体に見えないので後回しにする
+        def _pick(cands):
+            cands = sorted(cands, key=lambda p: (bool(p.is_component), p.sku or ""))
+            return cands[0].photo_url if cands else ""
+        hit = (_pick([p for p in prods if (p.sku or "") == code])
+               or _pick([p for p in prods if (p.rakuten_item_url or "").strip() == code])
+               or _pick([p for p in prods if (p.sku or "").startswith(code + "_")]))
+        if hit:
+            out[code] = hit
+    return out
+
+
 def _month_of(date_str: str | None) -> str:
     d = (date_str or "").strip()
     if len(d) >= 7:
@@ -1746,7 +1776,10 @@ def list_packing_orders(
     ))
     rows.sort(key=lambda r: (r.order_date or ""), reverse=True)
 
+    photos = _packing_photos(db, rows)
     items = [_packing_out(r) for r in rows]
+    for it in items:
+        it["photo_url"] = photos.get((it.get("sku") or "").strip(), "")
     total = round(sum(r.amount or 0 for r in rows), 2)
     total_sets = sum(r.set_count or 0 for r in rows)
     return {
@@ -2302,6 +2335,11 @@ def packing_order_candidates(
     for b in batches:
         b["items"].sort(key=lambda x: -x["suggested_amount"])
         b["count"] = len(b["items"])
+        # 候補の段階でも写真を出す。名前だけでは選び間違える
+        from types import SimpleNamespace as _NS
+        _ph = _packing_photos(db, [_NS(sku=i.get("sku")) for i in b["items"]])
+        for i in b["items"]:
+            i["photo_url"] = _ph.get((i.get("sku") or "").strip(), "")
         b["total_amount"] = round(sum(x["suggested_amount"] for x in b["items"]), 2)
 
     return {
