@@ -1055,6 +1055,35 @@ def _change_lines(db: Session, run_id: str, max_lines: int = 8,
     except Exception as e:
         logger.warning(f"[ads_ops] 商品名を引けません: {e}")
 
+    # 作ったばかりのキャンペーンは、まだ手元の一覧に無い（取り込みは毎朝）。
+    # そのときは変更の記録に残っている呼び名（a07・a05_black）から商品を引く。
+    # 引けないと「・a07 入札 16円→18円」のように記号だけのお知らせになる
+    cache = {}
+
+    def _by_label(label: str):
+        label = (label or "").strip()
+        if not label:
+            return None
+        if label in cache:
+            return cache[label]
+        try:
+            from app.models.product import Product
+            prods = (db.query(Product)
+                     .filter(Product.is_active == True).all())   # noqa: E712
+        except Exception:
+            return None
+        hit = next((p for p in prods if (p.sku or "") == label), None)
+        if hit is None:
+            # 「a07」のように色の付かない呼び名は、前方一致で先頭の子を代表に
+            kids = sorted([p for p in prods
+                           if (p.sku or "").startswith(label + "_")],
+                          key=lambda p: p.sku or "")
+            hit = kids[0] if kids else None
+        got = ({"sku": hit.sku or "", "product_name": hit.name or ""}
+               if hit is not None else None)
+        cache[label] = got
+        return got
+
     try:
         from app.services.vine_watch import _short
     except Exception:
@@ -1064,7 +1093,8 @@ def _change_lines(db: Session, run_id: str, max_lines: int = 8,
     groups = {}
     order = []
     for r in rows:
-        info = who.get(str(r.campaign_id or "")) or {}
+        info = (who.get(str(r.campaign_id or ""))
+                or _by_label(r.product or "") or {})
         sku = info.get("sku") or ""
         name = _short(info.get("product_name") or "") or (r.product or "") or sku
         key = (name, sku, _ENTITY_JA.get(r.entity or "", r.entity or ""))
