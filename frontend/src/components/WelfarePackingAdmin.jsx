@@ -1,6 +1,7 @@
 import { Fragment, useMemo, useState } from 'react'
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query'
 import api from '../api/client'
+import { BreakdownNote } from '../welfareLabels'
 import initialTasks from '../data/welfarePackingTasks.json'
 
 const yen = (v) => `¥${Math.round(v || 0).toLocaleString()}`
@@ -461,20 +462,8 @@ export default function WelfarePackingAdmin() {
                       <td style={{ padding: '8px 10px', whiteSpace: 'nowrap' }}>{r.order_date}</td>
                       <td style={{ padding: '8px 10px' }}>
                         <div style={{ fontWeight: 600 }}>{r.name_jp}</div>
-                        {/* 作業名だけでは何色か分からないので、色の内訳を出す。
-                            1行に「／」でつなぐと読み飛ばされ、作り方の違う
-                            ものまで同じ作り方で作られかねないので、1行ずつ */}
-                        {r.note && (
-                          <div style={{ fontSize: 13, color: '#334155', marginTop: 2 }}>
-                            {String(r.note).split('／').map((t, i) => (
-                              <div key={i} style={{
-                                padding: '2px 0',
-                                color: /個で1セット|色そろえて/.test(t) ? '#b45309' : undefined,
-                                fontWeight: /個で1セット|色そろえて/.test(t) ? 700 : undefined,
-                              }}>・{t.trim()}</div>
-                            ))}
-                          </div>
-                        )}
+                        {/* 色の内訳は共通の部品で出す（就労支援用画面と同じ）*/}
+                        <BreakdownNote note={r.note} />
                         {r.sku && <div style={{ fontSize: 11, color: '#94a3b8' }}>{r.sku}</div>}
                       </td>
                       <td style={{ padding: '8px 10px', textAlign: 'right' }}>{r.set_qty || '-'}</td>

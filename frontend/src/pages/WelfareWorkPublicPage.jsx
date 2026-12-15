@@ -5,54 +5,14 @@ import { useWelfareVersion } from '../api/welfareVersion'
 import WelfarePackingOrders from '../components/WelfarePackingOrders'
 import WelfareInventoryPublic from '../components/WelfareInventoryPublic'
 import { matchesQuery as hit } from '../searchUtil'
+import { fmtWorkDate, workGroupKey } from '../welfareLabels'
 
 const fmtDate = (v) => {
   if (!v) return ''
   try { return new Date(v).toLocaleDateString('ja-JP') } catch { return v }
 }
 
-// シート名が日付として読めない便（例: 物流面单）は、取り込んだ日をタブ名にする。
-// 管理画面(WelfareInventoryPage)と同じ扱いにしないと、同じデータなのに
-// 管理画面では「8/25」、公開ページでは「物流面单」と別のタブ名になってしまう
-const fmtImportDate = (row) => {
-  const ts = row.created_at || row.updated_at
-  if (!ts) return ''
-  const d = new Date(ts)
-  if (Number.isNaN(d.getTime())) return ''
-  return `${d.getMonth() + 1}/${d.getDate()}`
-}
 
-const fmtWorkDate = (row) => {
-  const sheet = String(row.source_sheet || '').trim()
-  if (/^\d{2}$/.test(sheet)) return `${Number(sheet.slice(0, 1))}/${Number(sheet.slice(1))}`
-  if (/^\d{3}$/.test(sheet)) return `${Number(sheet.slice(0, 1))}/${Number(sheet.slice(1))}`
-  if (/^\d{4}$/.test(sheet)) return `${Number(sheet.slice(0, 2))}/${Number(sheet.slice(2))}`
-  const mixed = sheet.match(/^(\d{1,2})[/-](\d{1,2})(.*)$/)
-  // 「71/3983に同梱…」のような配送依頼Noを日付と読まない（管理画面と同じ）
-  if (mixed && Number(mixed[1]) >= 1 && Number(mixed[1]) <= 12
-      && Number(mixed[2]) >= 1 && Number(mixed[2]) <= 31) {
-    return `${Number(mixed[1])}/${Number(mixed[2])}${mixed[3] || ''}`
-  }
-  const dotted = sheet.match(/^(\d{1,2})・(\d{1,2})(.*)$/)
-  if (dotted) return sheet
-  const compact = sheet.match(/^(\d{3,4})(.+)$/)
-  if (compact) {
-    const d = compact[1]
-    const month = d.length === 3 ? Number(d.slice(0, 1)) : Number(d.slice(0, 2))
-    const day = d.length === 3 ? Number(d.slice(1)) : Number(d.slice(2))
-    // 「723360に同梱してください」を「72/33」と読んで別のタブを作っていた。
-    // 月日として有り得る値のときだけ使う（管理側の画面と同じ歯止め）
-    if (month >= 1 && month <= 12 && day >= 1 && day <= 31) {
-      return `${month}/${day}${compact[2]}`
-    }
-  }
-  return fmtImportDate(row) || sheet || fmtDate(row.order_date) || '-'
-}
-
-// タブは取り込み元（source_file）ごとに分ける。月日だけで束ねると、
-// 昨年のシート「1117」と今年の便の取り込み日「11/17」が1つのタブに混ざる。
-// 管理画面(WelfareInventoryPage)と同じ規則
-const workGroupKey = (row) => `${fmtWorkDate(row)}\u0000${row.source_file || ''}`
 
 // そのタブの行がいちばん多く属する年。今年でなければタブ名に年を添える
 const workTabYear = (rows) => {

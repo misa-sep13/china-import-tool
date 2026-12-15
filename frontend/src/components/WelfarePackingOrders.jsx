@@ -1,6 +1,7 @@
 import { useMemo, useState } from 'react'
 import { useQuery } from '@tanstack/react-query'
 import api from '../api/client'
+import { BreakdownNote } from '../welfareLabels'
 
 const yen = (v) => `¥${Math.round(v || 0).toLocaleString()}`
 
@@ -134,20 +135,8 @@ export default function WelfarePackingOrders({ readOnly = true }) {
                         <div style={{ fontSize: 12, color: '#0f766e' }}>{r.packing_material}</div>
                       )}
                       <div style={{ whiteSpace: 'pre-wrap' }}>{r.packing_method}</div>
-                      {/* 色の内訳。1行に「／」でつなぐと読み飛ばされ、作り方の
-                          違うもの（4個で1セット と 1個で1セット）まで同じ
-                          作り方で作られかねないので、1行ずつ出す */}
-                      {r.note && (
-                        <div style={{ fontSize: 14, color: '#b45309', marginTop: 4,
-                          lineHeight: 1.6 }}>
-                          {String(r.note).split('／').map((t, i) => (
-                            <div key={i} style={{
-                              padding: '2px 0',
-                              fontWeight: /個で1セット|色そろえて/.test(t) ? 700 : 600,
-                            }}>・{t.trim()}</div>
-                          ))}
-                        </div>
-                      )}
+                      {/* 色の内訳は共通の部品で出す（管理画面と同じ）*/}
+                      <BreakdownNote note={r.note} size={14} color="#b45309" />
                     </td>
                     <td style={{ padding: '10px 12px', textAlign: 'right' }}>{yen(r.unit_price)}</td>
                     <td style={{ padding: '10px 12px', textAlign: 'right', fontWeight: 600 }}>

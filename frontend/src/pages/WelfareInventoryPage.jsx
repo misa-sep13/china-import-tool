@@ -4,55 +4,13 @@ import api, { mediaUrl } from '../api/client'
 import WelfarePackingAdmin from '../components/WelfarePackingAdmin'
 import { matchesQuery as hit } from '../searchUtil'
 import { arrivalLabel } from '../welfareReceipts'
+import { fmtWorkDate, fmtImportDate, workGroupKey } from '../welfareLabels'
 
 const fmtDate = (v) => {
   if (!v) return '-'
   try { return new Date(v).toLocaleString('ja-JP') } catch { return '-' }
 }
 
-// 取り込んだ日（登録日時）をM/Dで返す。シート名から日付が取れないときのタブ名に使う。
-const fmtImportDate = (row) => {
-  const ts = row.created_at || row.updated_at
-  if (!ts) return ''
-  const d = new Date(ts)
-  if (Number.isNaN(d.getTime())) return ''
-  return `${d.getMonth() + 1}/${d.getDate()}`
-}
-
-const fmtWorkDate = (row) => {
-  const sheet = String(row.source_sheet || '').trim()
-  if (/^\d{2}$/.test(sheet)) return `${Number(sheet.slice(0, 1))}/${Number(sheet.slice(1))}`
-  if (/^\d{3}$/.test(sheet)) return `${Number(sheet.slice(0, 1))}/${Number(sheet.slice(1))}`
-  if (/^\d{4}$/.test(sheet)) return `${Number(sheet.slice(0, 2))}/${Number(sheet.slice(2))}`
-  const mixed = sheet.match(/^(\d{1,2})[/-](\d{1,2})(.*)$/)
-  // 「71/3983に同梱でお願いします。」のような配送依頼Noを日付と読んで
-  // しまい、おかしなタブが増えていた。月日として有り得る値のときだけ使う
-  if (mixed && Number(mixed[1]) >= 1 && Number(mixed[1]) <= 12
-      && Number(mixed[2]) >= 1 && Number(mixed[2]) <= 31) {
-    return `${Number(mixed[1])}/${Number(mixed[2])}${mixed[3] || ''}`
-  }
-  const dotted = sheet.match(/^(\d{1,2})・(\d{1,2})(.*)$/)
-  if (dotted) return sheet
-  const compact = sheet.match(/^(\d{3,4})(.+)$/)
-  if (compact) {
-    const d = compact[1]
-    const month = d.length === 3 ? Number(d.slice(0, 1)) : Number(d.slice(0, 2))
-    const day = d.length === 3 ? Number(d.slice(1)) : Number(d.slice(2))
-    // 「723360に同梱してください」を「72/3360に同梱してください」と読んで
-    // 別のタブを作っていた。月日として有り得る値のときだけ使う
-    if (month >= 1 && month <= 12 && day >= 1 && day <= 31) {
-      return `${month}/${day}${compact[2]}`
-    }
-  }
-  // シート名が日付として読めない場合（例: 物流面单）は取り込んだ日をタブ名にする
-  return fmtImportDate(row) || sheet || row.order_date || '-'
-}
-
-// タブは「月/日」だけで束ねていたため、別の取り込みが同じ月日になると
-// 混ざっていた（昨年のシート名「1117」と、今日の便の取り込み日「11/17」が合流し、
-// 今日入っていない31行が今日のタブに出ていた）。
-// 取り込み元（source_file）までキーに含めて、別の荷受けは別タブにする
-const workGroupKey = (row) => `${fmtWorkDate(row)}\u0000${row.source_file || ''}`
 
 // 同じ月日のタブが並ぶとどちらが今日のものか分からないので、
 // 今年でないものには年を添える
