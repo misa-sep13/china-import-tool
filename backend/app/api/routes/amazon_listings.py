@@ -3766,3 +3766,40 @@ def aplus_check():
                    "updated": (r.get("contentMetadata") or {}).get("updatedTime")}
                   for r in recs],
     }
+
+
+class TitleUpdate(BaseModel):
+    title: str
+    validate_only: bool = False
+
+
+@router.post("/title/{sku}")
+def change_listing_title(sku: str, data: TitleUpdate):
+    """出品中の商品名だけを差し替える（Amazonに出す）。
+
+    中身をまるごと送り直すと、送らなかった項目が消える。
+    ここは名前の1項目だけを送る。
+    """
+    from app.services import amazon_api
+    title = (data.title or "").strip()
+    if not title:
+        raise HTTPException(400, "商品名が空です")
+    if len(title) > 200:
+        raise HTTPException(400, "商品名が長すぎます")
+    out = amazon_api.patch_listing_title(sku, title,
+                                         validate_only=data.validate_only)
+    if not out.get("ok"):
+        raise HTTPException(400, f"Amazonが受け付けませんでした：{out}")
+    return out
+
+
+@router.get("/title/{sku}")
+def read_listing_title(sku: str):
+    """今Amazonに出ている商品名と商品タイプを読む。"""
+    from app.services import amazon_api
+    cur = amazon_api.fetch_listing(sku)
+    if not cur.get("found"):
+        raise HTTPException(404, cur.get("error") or "Amazonにありません")
+    return {"sku": sku, "asin": cur.get("asin"),
+            "item_name": cur.get("item_name"),
+            "product_type": cur.get("product_type")}
