@@ -1,6 +1,7 @@
 import { useState, useEffect, useMemo } from 'react'
 import api from '../api/client'
-import CreateSendOrder from './CreateSendOrder'
+import CreateSendOrder from './CreateSendOrder'
+import FbaFlowBar, { markFlow, readFlow, notSent } from '../components/FbaFlowBar'
 
 const STATUS_LABELS = { ordered: '発注済', arrived: '到着済', shipped: '配送依頼済' }
 const STATUS_COLORS = { ordered: '#f59e0b', arrived: '#22c55e', shipped: '#6b7280' }
@@ -489,6 +490,7 @@ export default function FbaPlanPage() {
             clearInterval(poll)
             setShipBusy(false)
             if (st.status === 'done' && st.result) {
+              markFlow(planSid, 'amazon')
               // できた納品（FBA番号）を⑥へ渡す
               setPlaceResult({ shipments: st.result.shipments })
               const first = (st.result.shipments || []).map(s => s.confirmation_id).find(Boolean)
@@ -597,6 +599,7 @@ export default function FbaPlanPage() {
       try {
         rep = JSON.parse(decodeURIComponent(r.headers['x-fill-report'] || ''))
       } catch (e) { rep = null }
+      markFlow(planSid, 'sheet')
       setFillMsg(rep && rep['入れた']
         ? `備考を入れた ${rep['入れた'].length}件`
           + ` / 空にした ${rep['空にした'].length}件`
@@ -719,6 +722,7 @@ export default function FbaPlanPage() {
       try {
         rep = JSON.parse(decodeURIComponent(r.headers['x-fill-report'] || ''))
       } catch (e) { rep = null }
+      markFlow(planSid, 'label')
       setLabelMsg(rep
         ? ['刷りました：'].concat(rep['刷った'].map(x => '　' + x))
           .concat(rep['刷れなかった'].length
@@ -900,6 +904,10 @@ export default function FbaPlanPage() {
         )}
       </div>
 
+      {/* 便ごとの進み。ラベルと指示書の送り忘れを防ぐ */}
+      <FbaFlowBar sid={planSid}
+        label={(sendOrders || []).find(x => x.sid === planSid)?.sn} />
+
       {/* 商品ラベル。セラーセントラルで納品プランを作らないと落とせなかったが、
           FNSKUは納品プランと関係ないので、ここで刷って代行会社へ早く渡す */}
       <div className="card" style={{ marginBottom: 16 }}>
@@ -1019,6 +1027,47 @@ export default function FbaPlanPage() {
           </button>
           {!planSid && <span style={{ fontSize: 12, color: '#b45309' }}>上で便を選ぶと押せます</span>}
         </div>
+
+        {/* ラベルと指示書を送らないまま③へ進むと、倉庫が貼れない */}
+        {planSid && notSent(readFlow(planSid)).length > 0 && (
+          <div style={{ marginTop: 10, padding: '8px 12px', borderRadius: 6,
+            background: '#fff7ed', border: '1px solid #fdba74',
+            color: '#9a3412', fontSize: 13, fontWeight: 600 }}>
+            ⚠ {notSent(readFlow(planSid)).join('・')} をまだタオタロウへ送っていません
+          </div>
+        )}
+
+        {/* 前の納品プランが残っていると、数を直してもそのまま進んでしまう */}
+        {shipPreview?.existing_plan && !shipPreview.existing_plan.same && (
+          <div style={{ marginTop: 10, padding: '8px 12px', borderRadius: 6,
+            background: '#fef2f2', border: '1px solid #fecaca', color: '#b91c1c',
+            fontSize: 13, lineHeight: 1.7 }}>
+            <b>前の納品プラン {shipPreview.existing_plan.plan_id} が残っています。</b>
+            <div style={{ fontSize: 12 }}>
+              中身がいまと違うので、消してからやり直してください。
+              {(shipPreview.existing_plan.diff || []).map((t, i) => (
+                <div key={i}>・{t}</div>
+              ))}
+            </div>
+            <button className="btn btn-secondary" style={{ fontSize: 13, marginTop: 6 }}
+              disabled={shipBusy}
+              onClick={async () => {
+                if (!confirm(`納品プラン ${shipPreview.existing_plan.plan_id} を消します。`
+                  + 'セラーセントラルからも消えます。よろしいですか？')) return
+                setShipBusy(true)
+                try {
+                  await api.post('/fba-plan/ship-all/cancel-plan',
+                    { sid: planSid, ready_date: shipDate })
+                  await previewShipAll()
+                } catch (e) {
+                  alert('消せませんでした：' + (e.response?.data?.detail || e.message))
+                }
+                setShipBusy(false)
+              }}>
+              🗑 前の納品プランを消す
+            </button>
+          </div>
+        )}
 
         {/* できている納品の輸送箱ラベルだけを取る（セラーセントラルで作った納品にも使える） */}
         <LabelFetcher />

@@ -2866,6 +2866,47 @@ def list_inbound_plans(limit: int = 20) -> List[dict]:
     return out
 
 
+def find_active_plan_for(sid: int) -> Optional[dict]:
+    """その便で前に作った、まだ使える納品プラン。
+
+    名前に「便{sid} 」を入れて作っているので、それで探す。
+    数を直してやり直すときに、このプランが残っていると前の中身の
+    まま進んでしまうので、押す前に気づけるようにする。
+    """
+    want = f"便{sid} "
+    for pl in list_inbound_plans(20):
+        if ((pl.get("status") or "").upper() == "ACTIVE"
+                and want in (pl.get("name") or "")):
+            return pl
+    return None
+
+
+def plan_items(plan_id: str) -> List[dict]:
+    """納品プランに入っている商品（SKUと数）。"""
+    out: List[dict] = []
+    try:
+        data = _call_sp_api(
+            f"/inbound/fba/2024-03-20/inboundPlans/{plan_id}/items?pageSize=100")
+    except Exception:
+        return out
+    for it in data.get("items") or []:
+        out.append({"sku": it.get("msku") or "", "qty": int(it.get("quantity") or 0)})
+    return out
+
+
+def cancel_inbound_plan(plan_id: str) -> dict:
+    """納品プランを取り消す。やり直すときに前のプランを消すため。"""
+    op = _put_sp_api(
+        f"/inbound/fba/2024-03-20/inboundPlans/{plan_id}/cancellation", {})
+    oid = op.get("operationId") or ""
+    if oid:
+        try:
+            wait_inbound_operation(oid, timeout_sec=120)
+        except Exception as e:
+            return {"ok": False, "error": str(e)[:300], "operation_id": oid}
+    return {"ok": True, "operation_id": oid}
+
+
 def find_shipment(confirmation_id: str) -> Optional[dict]:
     """FBA番号（FBAで始まる番号）から、プランと納品を探す。
 

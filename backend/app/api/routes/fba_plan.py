@@ -1759,10 +1759,53 @@ def ship_all_preview(req: ShipAllIn, db: Session = Depends(get_db)):
         problems.append("FNSKUが入っていない商品があります：" + "、".join(d["no_fnsku"]))
     if d["missing_size"]:
         problems.append("3辺か重量が入っていない箱があります：箱" + "・".join(map(str, d["missing_size"])))
+    # この便で前に作った納品プランが残っていないか。残っていると、
+    # 数を直してやり直しても前の中身のまま進んでしまう（作り直さない作り）。
+    # 押す前に気づけるよう、中身が合っているかまで見て返す
+    existing = None
+    try:
+        from app.services import amazon_api as amz
+        pl = amz.find_active_plan_for(req.sid)
+        if pl:
+            pid = pl.get("inboundPlanId") or ""
+            was = {x["sku"]: x["qty"] for x in amz.plan_items(pid)}
+            now = {x["sku"]: x["qty"] for x in d["items"]}
+            diff = sorted(
+                f"{k}: プラン {was.get(k, 0)} → いま {now.get(k, 0)}"
+                for k in set(was) | set(now) if was.get(k, 0) != now.get(k, 0))
+            existing = {"plan_id": pid, "name": pl.get("name") or "",
+                        "same": not diff, "diff": diff[:20]}
+            if diff:
+                problems.append(
+                    f"この便には納品プラン {pid} が残っていて、中身がいまと違います。"
+                    "このまま押すと前の中身のまま進みます。"
+                    "下の「前の納品プランを消す」を押してからやり直してください")
+    except Exception as e:
+        logger.warning(f"[ship-all] 前のプランを調べられません: {e}")
+
     return {"items": sorted(d["items"], key=lambda x: x["sku"]),
             "units": sum(x["qty"] for x in d["items"]),
             "box_count": d["box_count"], "problems": problems,
+            "existing_plan": existing,
             "ready_date": req.ready_date}
+
+
+@router.post("/ship-all/cancel-plan")
+def ship_all_cancel_plan(req: ShipAllIn):
+    """その便に残っている納品プランを取り消す。
+
+    数を直してやり直すとき、前のプランが残っていると
+    前の中身のまま送られてしまうため。
+    """
+    from app.services import amazon_api as amz
+    pl = amz.find_active_plan_for(req.sid)
+    if not pl:
+        raise HTTPException(404, "この便に残っている納品プランはありません")
+    pid = pl.get("inboundPlanId") or ""
+    out = amz.cancel_inbound_plan(pid)
+    if not out.get("ok"):
+        raise HTTPException(502, f"消せませんでした（{out.get('error')}）")
+    return {"ok": True, "plan_id": pid}
 
 
 def _run_ship_all(job_id: str, sid: int, ready_date: str, qty_override: Optional[dict] = None):
@@ -1813,6 +1856,18 @@ def _run_ship_all(job_id: str, sid: int, ready_date: str, qty_override: Optional
         except Exception:
             prev = None
         if prev:
+            # 中身が違うなら続けない。数を直してやり直したつもりが、
+            # 前の中身のまま送られてしまう（2026-12-16 まで黙って続けていた）
+            was = {x["sku"]: x["qty"] for x in amz.plan_items(prev)}
+            now = {x["sku"]: x["qty"] for x in d["items"]}
+            if was and was != now:
+                diff = sorted(f"{k}: プラン {was.get(k, 0)} → いま {now.get(k, 0)}"
+                              for k in set(was) | set(now)
+                              if was.get(k, 0) != now.get(k, 0))
+                return fail(
+                    f"前の納品プラン（{prev}）と中身が違います。"
+                    "「前の納品プランを消す」を押してからやり直してください。\n"
+                    + "\n".join(diff[:20]), plan_id=prev)
             plan_id = prev
             with _jobs_lock:
                 _jobs[job_id]["plan_id"] = plan_id
