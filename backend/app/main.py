@@ -1837,7 +1837,7 @@ async def _watch_permits():
 
 
 async def _china_calendar_sync():
-    """タオタロウの営業日カレンダーを取り込む。1日1回。
+    """タオタロウの営業日カレンダーを取り込む。週1回。
 
     春節に工場が何日止まるかは年ごとに違う。旧暦の表からの見当ではなく、
     実際の休みの日付で発注のリードタイムを延ばすために取っておく。
@@ -1847,7 +1847,7 @@ async def _china_calendar_sync():
         from app.services import china_calendar
         db = SessionLocal()
         try:
-            return china_calendar.tick(db)
+            return china_calendar.tick(db, min_hours=24 * 7)
         finally:
             db.close()
     try:
@@ -2492,7 +2492,8 @@ async def _scheduler_loop():
         # タオタロウ側で数を増やされると発注済がずれ、付属品だけ足りなくなる
         if tick % 60 == 52:
             await _job("タオタロウの数の見張り", _taotaro_qty_watch())
-        # 1時間ごとに見に行き、前回から20時間経っていたら走る。
+        # 1時間ごとに見に行き、前回から7日経っていたら走る。休みの予定は
+        # めったに変わらないので、週1回で足りる。
         # タオタロウの営業日カレンダーを取り込む。春節に工場が何日止まるかを
         # 見当ではなく実際の日付で持ち、発注のリードタイムに足すため
         if tick % 60 == 54:

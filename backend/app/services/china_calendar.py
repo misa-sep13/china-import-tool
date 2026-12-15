@@ -1,4 +1,4 @@
-"""タオタロウの営業日カレンダーを取り込む。1日1回。
+"""タオタロウの営業日カレンダーを取り込む。週1回。
 
 春節に工場が何日止まるかは年ごとに違う。これまでは旧暦の表から
 「春節の前7日・後15日」と見当をつけていたが、タオタロウが
@@ -70,7 +70,7 @@ def refresh(db: Session, today: date = None) -> dict:
     }
 
 
-def tick(db: Session, min_hours: int = 20) -> dict:
+def tick(db: Session, min_hours: int = 24 * 7) -> dict:
     """前回から min_hours 経っていたら取り直す。"""
     row = _sync_row(db)
     now = datetime.now(timezone.utc)
