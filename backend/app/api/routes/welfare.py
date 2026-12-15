@@ -1709,32 +1709,39 @@ def _packing_out(r: WelfarePackingOrder) -> dict:
 
 
 def _packing_photos(db: Session, rows) -> dict:
-    """作業依頼のSKU → 商品写真のURL。
+    """作業のコード（y47）→ 画像の場所。
 
-    作業は商品ページ単位（y47）で、写真は色違いの商品（y47_white）に
-    付いている。名前と内訳だけでは何を作るのか伝わらないので、
-    ページの代表の1枚を添える。
+    作業は商品ページ単位（y47）で、写真は荷受けの行（色違いごと）に
+    base64で入っている。名前と色の内訳だけでは何を作るのか伝わらないので、
+    そのページの荷受けで写真のあるものを1件選んで場所だけ返す。
+    base64をそのまま一覧に載せると通信量が跳ね上がるので載せない。
     """
-    codes = {(r.sku or "").strip() for r in rows}
+    codes = {(getattr(r, "sku", "") or "").strip() for r in rows}
     codes.discard("")
     if not codes:
         return {}
+    # 商品SKU（y47_white）→ 商品ページのコード（y47）
+    code_by_sku = {p.sku: (p.rakuten_item_url or "").strip()
+                   for p in db.query(RakutenProduct.sku,
+                                     RakutenProduct.rakuten_item_url).all()
+                   if p.sku}
+    # 部材（ケース・収納袋）の写真は本体に見えないので後回しにする
+    comp = {p.sku for p in db.query(RakutenProduct.sku, RakutenProduct.is_component)
+            .filter(RakutenProduct.is_component == True).all()}   # noqa: E712
+    hits = (db.query(WelfareWorkInstruction.id, WelfareWorkInstruction.sku)
+            .filter(WelfareWorkInstruction.image_data_url.isnot(None),
+                    WelfareWorkInstruction.image_data_url != "")
+            .order_by(WelfareWorkInstruction.id.desc()).all())
     out: dict[str, str] = {}
-    prods = (db.query(RakutenProduct.sku, RakutenProduct.photo_url,
-                      RakutenProduct.rakuten_item_url, RakutenProduct.is_component)
-             .filter(RakutenProduct.photo_url.isnot(None),
-                     RakutenProduct.photo_url != "").all())
-    for code in codes:
-        # 完全一致 → 商品ページのコード → 「y47_」で始まるもの、の順に探す。
-        # 部材（ケース・収納袋）の写真は本体に見えないので後回しにする
-        def _pick(cands):
-            cands = sorted(cands, key=lambda p: (bool(p.is_component), p.sku or ""))
-            return cands[0].photo_url if cands else ""
-        hit = (_pick([p for p in prods if (p.sku or "") == code])
-               or _pick([p for p in prods if (p.rakuten_item_url or "").strip() == code])
-               or _pick([p for p in prods if (p.sku or "").startswith(code + "_")]))
-        if hit:
-            out[code] = hit
+    for want_component in (False, True):
+        for row_id, sku in hits:
+            sku = (sku or "").strip()
+            code = code_by_sku.get(sku) or sku
+            if code not in codes or code in out:
+                continue
+            if (sku in comp) is not want_component:
+                continue
+            out[code] = f"/api/welfare/work-instructions/{row_id}/image"
     return out
 
 

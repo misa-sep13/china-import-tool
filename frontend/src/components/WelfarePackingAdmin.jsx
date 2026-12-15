@@ -1,6 +1,6 @@
 import { Fragment, useMemo, useState } from 'react'
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query'
-import api from '../api/client'
+import api, { mediaUrl } from '../api/client'
 import { BreakdownNote, TaskPhoto } from '../welfareLabels'
 import initialTasks from '../data/welfarePackingTasks.json'
 
@@ -274,7 +274,7 @@ export default function WelfarePackingAdmin() {
                               </td>
                               <td style={{ padding: '8px 10px' }}>
                                 <div style={{ display: 'flex', gap: 10, alignItems: 'flex-start' }}>
-                                  <TaskPhoto src={x.photo_url} alt={x.task_name} size={40} />
+                                  <TaskPhoto src={mediaUrl(x.photo_url)} alt={x.task_name} size={40} />
                                   <div style={{ minWidth: 0 }}>
                                     <div style={{ fontWeight: 600 }}>{x.task_name}</div>
                                     {/* 作業マスタは商品ページ単位なので色違いが1件にまとまる。
@@ -471,7 +471,7 @@ export default function WelfarePackingAdmin() {
                       <td style={{ padding: '8px 10px', whiteSpace: 'nowrap' }}>{r.order_date}</td>
                       <td style={{ padding: '8px 10px' }}>
                         <div style={{ display: 'flex', gap: 10, alignItems: 'flex-start' }}>
-                          <TaskPhoto src={r.photo_url} alt={r.name_jp} />
+                          <TaskPhoto src={mediaUrl(r.photo_url)} alt={r.name_jp} />
                           <div style={{ minWidth: 0 }}>
                             <div style={{ fontWeight: 600 }}>{r.name_jp}</div>
                             {/* 色の内訳は共通の部品で出す（就労支援用画面と同じ）*/}

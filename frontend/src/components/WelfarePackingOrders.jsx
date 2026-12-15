@@ -1,6 +1,6 @@
 import { useMemo, useState } from 'react'
 import { useQuery } from '@tanstack/react-query'
-import api from '../api/client'
+import api, { mediaUrl } from '../api/client'
 import { BreakdownNote, TaskPhoto } from '../welfareLabels'
 
 const yen = (v) => `¥${Math.round(v || 0).toLocaleString()}`
@@ -117,7 +117,7 @@ export default function WelfarePackingOrders({ readOnly = true }) {
                     <td style={{ padding: '6px 12px' }}>
                       {/* 取り込み時の写真が無ければ商品マスタの写真を出す。
                           名前だけでは何を作るのか分からない */}
-                      <TaskPhoto src={r.image_data_url || r.photo_url}
+                      <TaskPhoto src={r.image_data_url || mediaUrl(r.photo_url)}
                         alt={r.name_jp} size={48} />
                     </td>
                     <td style={{ padding: '10px 12px' }}>
