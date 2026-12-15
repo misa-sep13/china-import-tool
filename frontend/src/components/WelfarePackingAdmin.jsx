@@ -461,8 +461,20 @@ export default function WelfarePackingAdmin() {
                       <td style={{ padding: '8px 10px', whiteSpace: 'nowrap' }}>{r.order_date}</td>
                       <td style={{ padding: '8px 10px' }}>
                         <div style={{ fontWeight: 600 }}>{r.name_jp}</div>
-                        {/* 作業名だけでは何色か分からないので、色の内訳を出す */}
-                        {r.note && <div style={{ fontSize: 11, color: '#64748b' }}>{r.note}</div>}
+                        {/* 作業名だけでは何色か分からないので、色の内訳を出す。
+                            1行に「／」でつなぐと読み飛ばされ、作り方の違う
+                            ものまで同じ作り方で作られかねないので、1行ずつ */}
+                        {r.note && (
+                          <div style={{ fontSize: 11, color: '#64748b' }}>
+                            {String(r.note).split('／').map((t, i) => (
+                              <div key={i} style={{
+                                padding: '1px 0',
+                                color: /個で1セット/.test(t) ? '#b45309' : undefined,
+                                fontWeight: /個で1セット/.test(t) ? 600 : undefined,
+                              }}>・{t.trim()}</div>
+                            ))}
+                          </div>
+                        )}
                         {r.sku && <div style={{ fontSize: 11, color: '#94a3b8' }}>{r.sku}</div>}
                       </td>
                       <td style={{ padding: '8px 10px', textAlign: 'right' }}>{r.set_qty || '-'}</td>

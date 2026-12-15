@@ -2182,6 +2182,9 @@ def packing_order_candidates(
             "order_date": r.order_date,
             "is_component": part,
             "assorted": r.sku in assorted_sku,
+            # 何個で1セットか。同じ作業の中で違うことがある
+            # （キッチンタオルの「4枚セット」4個で1 と「4色セット」1個で1）
+            "unit_per_set": int(r.unit_per_set or 1),
         })
 
     by_batch: dict[str, dict] = {}
@@ -2202,7 +2205,8 @@ def packing_order_candidates(
             nm = (sc.get("name_jp") or sc.get("sku") or "").strip()
             cur = by_name.setdefault(nm, {"qty": 0,
                                           "is_component": sc.get("is_component"),
-                                          "assorted": sc.get("assorted")})
+                                          "assorted": sc.get("assorted"),
+                                          "unit": sc.get("unit_per_set") or 1})
             cur["qty"] += sc.get("remaining_qty") or 0
         # 詰め合わせの内訳は、足し合わせたセット数に置き換える
         for sku_, v_ in (e.get("assorted_units") or {}).items():
@@ -2214,11 +2218,24 @@ def packing_order_candidates(
                 if v.get("assorted"):
                     v["qty"] = sets_
         e["breakdown"] = [{"name": k, "qty": v["qty"],
-                           "is_component": v["is_component"]}
+                           "is_component": v["is_component"],
+                           "unit_per_set": v.get("unit") or 1}
                           for k, v in by_name.items()]
-        e["breakdown_label"] = "／".join(
-            f"{k} {v['qty']}" + ("（部材）" if v["is_component"] else "")
-            for k, v in by_name.items())
+        # 作り方が混ざっている作業は、内訳に「◯個で1セット」を添える。
+        # 「キッチンタオル4枚セット（4個で1）」と「4色セット（1個で1）」が
+        # 1行に並ぶと、全部4枚セットで作ってしまいかねない
+        _units = {(v.get("unit") or 1) for v in by_name.values()
+                  if not v["is_component"]}
+        _mixed = len(_units) > 1
+
+        def _part(k, v):
+            s_ = f"{k} {v['qty']}"
+            if v["is_component"]:
+                return s_ + "（部材）"
+            if _mixed:
+                s_ += f"（{v.get('unit') or 1}個で1セット）"
+            return s_
+        e["breakdown_label"] = "／".join(_part(k, v) for k, v in by_name.items())
         # 荷受けの「残」はすでにセット数へ換算済み（残(単品) ÷ 換算 = 残(セット)）。
         # ここでさらに1セットの入数で割ると二重に割ることになる。
         # 例: ガーゼ 2400枚 → 残200セット。これを12で割って16になっていた

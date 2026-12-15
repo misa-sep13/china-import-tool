@@ -134,8 +134,18 @@ export default function WelfarePackingOrders({ readOnly = true }) {
                         <div style={{ fontSize: 12, color: '#0f766e' }}>{r.packing_material}</div>
                       )}
                       <div style={{ whiteSpace: 'pre-wrap' }}>{r.packing_method}</div>
+                      {/* 色の内訳。1行に「／」でつなぐと読み飛ばされ、作り方の
+                          違うもの（4個で1セット と 1個で1セット）まで同じ
+                          作り方で作られかねないので、1行ずつ出す */}
                       {r.note && (
-                        <div style={{ fontSize: 12, color: '#b45309', marginTop: 2 }}>{r.note}</div>
+                        <div style={{ fontSize: 12, color: '#b45309', marginTop: 2 }}>
+                          {String(r.note).split('／').map((t, i) => (
+                            <div key={i} style={{
+                              padding: '1px 0',
+                              fontWeight: /個で1セット/.test(t) ? 700 : undefined,
+                            }}>・{t.trim()}</div>
+                          ))}
+                        </div>
                       )}
                     </td>
                     <td style={{ padding: '10px 12px', textAlign: 'right' }}>{yen(r.unit_price)}</td>
