@@ -1547,8 +1547,17 @@ async def fill_taotaro_note(file: UploadFile = File(...),
             continue
         # 付属品の行を先に見分ける。付属品の注文には本体と同じFNSKU・
         # 同じ仕入先ページが入っているので、本体として当てると
-        # 付属品の行に本体の指示が入ってしまう
-        p = (None if matcher.find_component(info) is not None
+        # 付属品の行に本体の指示が入ってしまう。
+        # ただし、付属品と同じ物をそのまま売る商品（替えロール10巻の単品など）は
+        # 仕様が付属品と同じでも別の商品。FNSKU・ASINがその商品に当たり、
+        # それが付属品の親でないなら、そちらを取る
+        comp = matcher.find_component(info)
+        same = (matcher.by_fnsku.get(_cell(r, c_fnsku).strip().upper())
+                or matcher.by_asin.get(_cell(r, c_asin).strip().upper()))
+        if (comp is not None and same is not None
+                and same.sku not in (matcher.parents_of.get(comp.sku) or [])):
+            comp = None
+        p = (None if comp is not None
              else matcher.find(tid, info, _cell(r, c_fnsku), _cell(r, c_asin)))
         # 元の備考のうち、セット組みの指示だけは残す（買付の指示は消す）。
         # 「5856609とセット組みです」は納品のときに要る指示なので、
@@ -1557,7 +1566,7 @@ async def fill_taotaro_note(file: UploadFile = File(...),
         if p is None:
             # 付属品の行。登録から「どの本体と組むか」を書く。
             # 登録が無いときだけ、元の備考のセット組みの記述を残す
-            c = matcher.find_component(info)
+            c = comp
             auto = matcher.comp_note(c) if c is not None else ""
             if c is None:
                 missed.append(f"{r}行目 {tid or info[:24]}")
@@ -2543,8 +2552,17 @@ def _fill_notes_in_workbook(wb, db: Session) -> dict:
             continue
         # 付属品の行を先に見分ける。付属品の注文には本体と同じFNSKU・
         # 同じ仕入先ページが入っているので、本体として当てると
-        # 付属品の行に本体の指示が入ってしまう
-        p = (None if matcher.find_component(info) is not None
+        # 付属品の行に本体の指示が入ってしまう。
+        # ただし、付属品と同じ物をそのまま売る商品（替えロール10巻の単品など）は
+        # 仕様が付属品と同じでも別の商品。FNSKU・ASINがその商品に当たり、
+        # それが付属品の親でないなら、そちらを取る
+        comp = matcher.find_component(info)
+        same = (matcher.by_fnsku.get(_cell(r, c_fnsku).strip().upper())
+                or matcher.by_asin.get(_cell(r, c_asin).strip().upper()))
+        if (comp is not None and same is not None
+                and same.sku not in (matcher.parents_of.get(comp.sku) or [])):
+            comp = None
+        p = (None if comp is not None
              else matcher.find(tid, info, _cell(r, c_fnsku), _cell(r, c_asin)))
         # 元の備考のうち、セット組みの指示だけは残す（買付の指示は消す）。
         # 「5856609とセット組みです」は納品のときに要る指示なので、
@@ -2553,7 +2571,7 @@ def _fill_notes_in_workbook(wb, db: Session) -> dict:
         if p is None:
             # 付属品の行。登録から「どの本体と組むか」を書く。
             # 登録が無いときだけ、元の備考のセット組みの記述を残す
-            c = matcher.find_component(info)
+            c = comp
             auto = matcher.comp_note(c) if c is not None else ""
             if c is None:
                 missed.append(f"{r}行目 {tid or info[:24]}")
