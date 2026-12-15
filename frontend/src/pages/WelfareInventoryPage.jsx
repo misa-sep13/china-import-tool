@@ -38,7 +38,11 @@ const fmtWorkDate = (row) => {
     const d = compact[1]
     const month = d.length === 3 ? Number(d.slice(0, 1)) : Number(d.slice(0, 2))
     const day = d.length === 3 ? Number(d.slice(1)) : Number(d.slice(2))
-    return `${month}/${day}${compact[2]}`
+    // 「723360に同梱してください」を「72/3360に同梱してください」と読んで
+    // 別のタブを作っていた。月日として有り得る値のときだけ使う
+    if (month >= 1 && month <= 12 && day >= 1 && day <= 31) {
+      return `${month}/${day}${compact[2]}`
+    }
   }
   // シート名が日付として読めない場合（例: 物流面单）は取り込んだ日をタブ名にする
   return fmtImportDate(row) || sheet || row.order_date || '-'
