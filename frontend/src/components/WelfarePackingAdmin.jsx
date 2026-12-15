@@ -465,12 +465,12 @@ export default function WelfarePackingAdmin() {
                             1行に「／」でつなぐと読み飛ばされ、作り方の違う
                             ものまで同じ作り方で作られかねないので、1行ずつ */}
                         {r.note && (
-                          <div style={{ fontSize: 11, color: '#64748b' }}>
+                          <div style={{ fontSize: 13, color: '#334155', marginTop: 2 }}>
                             {String(r.note).split('／').map((t, i) => (
                               <div key={i} style={{
-                                padding: '1px 0',
-                                color: /個で1セット/.test(t) ? '#b45309' : undefined,
-                                fontWeight: /個で1セット/.test(t) ? 600 : undefined,
+                                padding: '2px 0',
+                                color: /個で1セット|色そろえて/.test(t) ? '#b45309' : undefined,
+                                fontWeight: /個で1セット|色そろえて/.test(t) ? 700 : undefined,
                               }}>・{t.trim()}</div>
                             ))}
                           </div>

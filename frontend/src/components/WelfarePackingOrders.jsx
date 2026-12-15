@@ -138,11 +138,12 @@ export default function WelfarePackingOrders({ readOnly = true }) {
                           違うもの（4個で1セット と 1個で1セット）まで同じ
                           作り方で作られかねないので、1行ずつ出す */}
                       {r.note && (
-                        <div style={{ fontSize: 12, color: '#b45309', marginTop: 2 }}>
+                        <div style={{ fontSize: 14, color: '#b45309', marginTop: 4,
+                          lineHeight: 1.6 }}>
                           {String(r.note).split('／').map((t, i) => (
                             <div key={i} style={{
-                              padding: '1px 0',
-                              fontWeight: /個で1セット/.test(t) ? 700 : undefined,
+                              padding: '2px 0',
+                              fontWeight: /個で1セット|色そろえて/.test(t) ? 700 : 600,
                             }}>・{t.trim()}</div>
                           ))}
                         </div>
