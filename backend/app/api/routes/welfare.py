@@ -33,6 +33,18 @@ def _norm_url(url: str | None) -> str:
     return str(url).strip().split("?")[0].strip().rstrip("/").lower()
 
 
+def _multi_spec_count(product: RakutenProduct) -> int:
+    """発注構成にある色（仕様）の数。2以上なら「色をそろえて1セット」。"""
+    try:
+        comps = json.loads(getattr(product, "purchase_components", None) or "[]")
+    except (ValueError, TypeError):
+        return 0
+    specs = {(c.get("supplier_spec") or "").strip()
+             for c in comps if isinstance(c, dict)}
+    specs.discard("")
+    return len(specs)
+
+
 def _is_multi_spec_set(product: RakutenProduct) -> bool:
     """発注構成に色（仕様）が2種類以上あるセットか。
 
@@ -2076,10 +2088,11 @@ def packing_order_candidates(
     # 色違いを1つずつ詰めるセット（4色セット）。色ごとに荷受けの行が
     # 分かれていて、1行ぶんがそのままセット数になる。足すと色数ぶん
     # 増える（50×4色＝200セットと出ていたが、作れるのは50セット）
-    multi_spec_sku: set[str] = set()
+    multi_spec_sku: dict[str, int] = {}
     for p in db.query(RakutenProduct).all():
-        if _is_multi_spec_set(p):
-            multi_spec_sku.add(p.sku)
+        _n = _multi_spec_count(p)
+        if _n >= 2:
+            multi_spec_sku[p.sku] = _n
         if not (p.supplier_spec or "").strip() and _unit_per_set(p) > 1:
             assorted_sku[p.sku] = _unit_per_set(p)
         code = (p.rakuten_item_url or "").strip()
@@ -2210,9 +2223,18 @@ def packing_order_candidates(
             # 1行しかないなら、手で直した「残」をそのまま信じる
             e["remaining_qty"] += (v_["units"] // unit_ if v_["rows"] > 1
                                    else v_["rem"])
-        # 4色セットは、いちばん少ない色までしか作れない
-        multi_sets = {sku_: (min(by_spec.values()) if by_spec else 0)
-                      for sku_, by_spec in (e.get("multi_specs") or {}).items()}
+        # 4色セットのセット数。残の入れ方が2通りあるので、それぞれに合わせる
+        #   ・色ごとに入れてある（50/50/50/50）→ いちばん少ない色までしか作れない
+        #   ・1行に合計だけ入れてある（200と0が3つ）→ 色数で割る
+        # どちらも50セット。足して200にしていたのを直した
+        multi_sets = {}
+        for sku_, by_spec in (e.get("multi_specs") or {}).items():
+            n_spec = multi_spec_sku.get(sku_, 1) or 1
+            vals = list(by_spec.values())
+            if not vals:
+                continue
+            multi_sets[sku_] = (min(vals) if len(vals) >= n_spec
+                                else sum(vals) // n_spec)
         for n_ in multi_sets.values():
             e["remaining_qty"] += n_
 
@@ -2231,7 +2253,7 @@ def packing_order_candidates(
             nm_ = (nm_ or sku_).strip()
             if nm_ in by_name:
                 by_name[nm_]["qty"] = multi_sets.get(sku_, 0)
-                by_name[nm_]["multi"] = sorted(by_spec)
+                by_name[nm_]["multi"] = multi_spec_sku.get(sku_, len(by_spec))
         # 詰め合わせの内訳は、足し合わせたセット数に置き換える
         for sku_, v_ in (e.get("assorted_units") or {}).items():
             if v_["rows"] <= 1:
@@ -2244,7 +2266,7 @@ def packing_order_candidates(
         e["breakdown"] = [{"name": k, "qty": v["qty"],
                            "is_component": v["is_component"],
                            "unit_per_set": v.get("unit") or 1,
-                           "multi_specs": v.get("multi") or []}
+                           "multi_specs": v.get("multi") or 0}
                           for k, v in by_name.items()]
         # 作り方が混ざっている作業は、内訳に「◯個で1セット」を添える。
         # 「キッチンタオル4枚セット（4個で1）」と「4色セット（1個で1）」が
@@ -2259,7 +2281,7 @@ def packing_order_candidates(
                 return s_ + "（部材）"
             if v.get("multi"):
                 # 4色セットは「何個で1」では伝わらない。色をそろえて1セット
-                return s_ + f"（{len(v['multi'])}色そろえて1セット）"
+                return s_ + f"（{v['multi']}色そろえて1セット）"
             if _mixed:
                 s_ += f"（{v.get('unit') or 1}個で1セット）"
             return s_
