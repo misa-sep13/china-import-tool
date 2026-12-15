@@ -1053,6 +1053,41 @@ def _holiday_effect(row: Optional[OrderSettings], today=None):
     )
 
 
+@router.get("/china-calendar")
+def china_calendar_view(db: Session = Depends(get_db)):
+    """取り込んである中国の休み（タオタロウの営業日カレンダー）。"""
+    import json as _json
+    from app.services import china_holiday
+    row = db.query(OrderSettings).first()
+    raw = getattr(row, "china_calendar", None) if row else None
+    saved = {}
+    if raw:
+        try:
+            saved = _json.loads(raw)
+        except Exception:
+            saved = {}
+    china_holiday.set_calendar(saved.get("days") or [])
+    blocks = [{"name": b.name, "start": b.start.isoformat(),
+               "end": b.end.isoformat(), "days": b.days}
+              for b in china_holiday.calendar_blocks()]
+    return {
+        "fetched_at": saved.get("fetched_at"),
+        "from": saved.get("from"), "to": saved.get("to"),
+        "off_days": len(saved.get("days") or []),
+        "blocks": blocks,
+    }
+
+
+@router.post("/china-calendar/refresh")
+def china_calendar_refresh(db: Session = Depends(get_db)):
+    """今すぐ取り直す。"""
+    from app.services import china_calendar
+    try:
+        return china_calendar.refresh(db)
+    except Exception as e:
+        raise HTTPException(400, f"営業日カレンダーを取れません：{e}")
+
+
 def _build_calc_settings(row: Optional[OrderSettings]) -> CalcSettings:
     if not row:
         return CalcSettings()

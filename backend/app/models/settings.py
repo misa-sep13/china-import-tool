@@ -53,6 +53,9 @@ class OrderSettings(Base):
     # 配送依頼ごとに前回見た状態（JSON）。支払い待ちになった瞬間を
     # 知らせるために持つ。消えても次の巡回で入り直る
     send_order_states = Column(Text, nullable=True)
+    # タオタロウの営業日カレンダー（JSON）。春節など工場が止まる日を
+    # 実際の日付で持ち、発注のリードタイムに足す。1日1回取り直す
+    china_calendar = Column(Text, nullable=True)
     # 輸入許可書から原価を自動で計算するか／途中で止まったもの（JSON）
     auto_cost_from_permit = Column(Boolean, default=True)
     cost_watch = Column(Text, nullable=True)

@@ -1043,6 +1043,34 @@ def addresses(kind: Optional[int] = None) -> list:
     return d.get("items") or []
 
 
+def calendar_days(start_date: str, end_date: str) -> list:
+    """営業日カレンダー。start_date・end_date は YYYY-MM-DD（366日まで）。
+
+    どちらも必須で、片方でも無いと400になる（2026-11-29版の仕様書）。
+    返る type は 1＝営業日・2＝中国事務所の休日・3＝日本事務所の休日・
+    4＝全社休日。remark に「春節」などの理由が入る日がある。
+    """
+    d = _request("/api/v1/calendar",
+                 {"start_date": start_date, "end_date": end_date})
+    rows = d if isinstance(d, list) else (d.get("items") or d.get("days")
+                                          or d.get("list") or [])
+    out = []
+    for r in rows:
+        if not isinstance(r, dict):
+            continue
+        day = str(r.get("date") or r.get("day") or r.get("calendar_date") or "")[:10]
+        if not day:
+            continue
+        try:
+            kind = int(r.get("type") or r.get("day_type") or 1)
+        except (TypeError, ValueError):
+            kind = 1
+        out.append({"date": day, "type": kind,
+                    "remark": str(r.get("remark") or r.get("memo") or "").strip()})
+    out.sort(key=lambda x: x["date"])
+    return out
+
+
 def create_send_order(oids: list, way: str, address_id: int,
                       made_in_china_flag: int = 3,
                       importer_address_id: Optional[int] = None,

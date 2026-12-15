@@ -341,6 +341,7 @@ def _migrate():
         ("order_settings","free_storage_days", "ALTER TABLE order_settings ADD COLUMN free_storage_days INTEGER DEFAULT 90"),
         ("order_settings","air_threshold_days", "ALTER TABLE order_settings ADD COLUMN air_threshold_days INTEGER DEFAULT 18"),
         ("order_settings","hold_daily_threshold", "ALTER TABLE order_settings ADD COLUMN hold_daily_threshold FLOAT DEFAULT 0.1"),
+        ("order_settings","china_calendar", "ALTER TABLE order_settings ADD COLUMN china_calendar TEXT"),
         # 配送依頼明細の在庫反映済みフラグ（未反映分だけ再取込するため）
         ("shipment_order_items","is_reflected", "ALTER TABLE shipment_order_items ADD COLUMN is_reflected BOOLEAN DEFAULT FALSE"),
         # 配送依頼明細の対象外フラグ（梱包材など在庫に入れる必要がない行を未反映カウントから除外）
@@ -1835,6 +1836,35 @@ async def _watch_permits():
         logger.warning(f"[scheduler] 原価の自動計算でエラー: {e}")
 
 
+async def _china_calendar_sync():
+    """タオタロウの営業日カレンダーを取り込む。1日1回。
+
+    春節に工場が何日止まるかは年ごとに違う。旧暦の表からの見当ではなく、
+    実際の休みの日付で発注のリードタイムを延ばすために取っておく。
+    """
+    def _run():
+        from app.core.database import SessionLocal
+        from app.services import china_calendar
+        db = SessionLocal()
+        try:
+            return china_calendar.tick(db)
+        finally:
+            db.close()
+    try:
+        out = await asyncio.to_thread(_run)
+        if out and not out.get("skipped"):
+            logger.info(f"[scheduler] 中国の休み: {out}")
+            names = "／".join(
+                f"{b['name']} {b['start']}〜{b['end']}（{b['days']}日）"
+                for b in (out.get("blocks") or [])[:2])
+            _log_auto("china_calendar", "amazon",
+                      f"タオタロウの営業日カレンダーを取り込みました"
+                      f"（休み{out.get('off_days', 0)}日）"
+                      + (f"：{names}" if names else ""))
+    except Exception as e:
+        logger.warning(f"[scheduler] 中国の休みの取り込みでエラー: {e}")
+
+
 async def _order_shipped_watch():
     """発注済を自動で消し込む。1日1回。
 
@@ -2462,6 +2492,11 @@ async def _scheduler_loop():
         # タオタロウ側で数を増やされると発注済がずれ、付属品だけ足りなくなる
         if tick % 60 == 52:
             await _job("タオタロウの数の見張り", _taotaro_qty_watch())
+        # 1時間ごとに見に行き、前回から20時間経っていたら走る。
+        # タオタロウの営業日カレンダーを取り込む。春節に工場が何日止まるかを
+        # 見当ではなく実際の日付で持ち、発注のリードタイムに足すため
+        if tick % 60 == 54:
+            await _job("中国の休みの取り込み", _china_calendar_sync())
         # 1時間ごと: ツールの原価を tool4seller のコストセンターへ。
         # 違うものだけ送る。0円のままだと tool4seller の粗利が売上と同じになる
         if tick % 60 == 15:

@@ -8,8 +8,13 @@
 入るかを数えて、そのぶんリードタイムに足す」だけ。休みを過ぎれば
 足す日数が0に戻るので、終わったあとの戻し忘れが起きない。
 """
+import json
+import logging
+import time
 from dataclasses import dataclass
-from datetime import date, timedelta
+from datetime import date, datetime, timedelta
+
+log = logging.getLogger("china_holiday")
 
 # 春節（旧正月）の元日。旧暦なので毎年ずれる。
 CNY_DATES = {
@@ -48,28 +53,163 @@ class ClosedPeriod:
         return (e - s).days + 1 if e >= s else 0
 
 
+# ---------- タオタロウの営業日カレンダー ----------
+# 春節の日付は旧暦なので下の表で持っているが、工場が何日止まるかは年ごとに
+# 違う。タオタロウの営業日カレンダー（GET /api/v1/calendar）を取り込んで、
+# 実際の休みが分かる年はそちらを使う。取れていない年は下の表で見当をつける。
+#
+# カレンダーの type は 1＝営業日・2＝中国事務所の休日・3＝日本事務所の休日・
+# 4＝全社休日。工場が止まるのは中国側なので 2 と 4 だけを休みとして数える。
+CHINA_OFF_TYPES = (2, 4)
+
+_CAL: dict = {}        # 'YYYY-MM-DD' -> {"type": int, "remark": str}
+_CAL_AT: float = 0.0   # 最後に読み込んだ時刻
+_CAL_TTL = 6 * 3600    # これを過ぎたらDBから読み直す
+
+
+def set_calendar(days) -> None:
+    """取り込んだカレンダーを覚える。days は calendar_days() の形。"""
+    global _CAL, _CAL_AT
+    out = {}
+    for r in (days or []):
+        if isinstance(r, dict):
+            day = str(r.get("date") or "")[:10]
+            if day:
+                out[day] = {"type": int(r.get("type") or 1),
+                            "remark": str(r.get("remark") or "")}
+    _CAL = out
+    _CAL_AT = time.monotonic()
+
+
+def saved_calendar(db) -> list:
+    """DBに保存してあるカレンダーを読む（無ければ空）。"""
+    from app.models.settings import OrderSettings
+    row = db.query(OrderSettings).first()
+    raw = getattr(row, "china_calendar", None) if row else None
+    if not raw:
+        return []
+    try:
+        d = json.loads(raw)
+    except Exception:
+        return []
+    return d.get("days") or []
+
+
+def _calendar() -> dict:
+    """今のカレンダー。古ければDBから読み直す。
+
+    発注の計算はいろいろな経路から呼ばれるので、呼び出し側に読み込みを
+    任せると入れ忘れる。ここで面倒を見る。DBが読めなくても計算は
+    止めない（下の表で見当をつけるぶんは動く）。
+    """
+    global _CAL_AT
+    # 空でも「読んだ」ことを _CAL_AT で覚える。中身の有無で見ると、
+    # カレンダーが空の間じゅう毎回DBを読みに行ってしまう
+    # （発注の計算はこの関数を何百回も呼ぶ）
+    if _CAL_AT and (time.monotonic() - _CAL_AT) < _CAL_TTL:
+        return _CAL
+    try:
+        from app.core.database import SessionLocal
+        db = SessionLocal()
+        try:
+            set_calendar(saved_calendar(db))
+        finally:
+            db.close()
+    except Exception as e:
+        log.warning(f"営業日カレンダーを読めません: {e}")
+        _CAL_AT = time.monotonic()
+    return _CAL
+
+
+def _block_name(start: date, end: date, remarks: list) -> str:
+    """休みのかたまりに名前を付ける。"""
+    text = "".join(remarks)
+    if "春節" in text or "春节" in text or "旧正月" in text:
+        return f"春節{start.year}"
+    if "国慶" in text or "国庆" in text:
+        return f"国慶節{start.year}"
+    days = (end - start).days + 1
+    if start.month in (1, 2, 3) and days >= 5:
+        return f"春節{start.year}"
+    if start.month == 10 and start.day <= 3:
+        return f"国慶節{start.year}"
+    return f"中国の休み（{start.month}月）"
+
+
+def calendar_blocks(cal: dict = None) -> list:
+    """カレンダーの休みを、続いている日ごとのかたまりにする。"""
+    cal = _calendar() if cal is None else cal
+    days = sorted(d for d, v in cal.items()
+                  if int(v.get("type") or 1) in CHINA_OFF_TYPES)
+    out: list = []
+    run: list = []
+    for d in days:
+        try:
+            cur = datetime.strptime(d, "%Y-%m-%d").date()
+        except ValueError:
+            continue
+        if run and (cur - run[-1]).days == 1:
+            run.append(cur)
+        else:
+            if run:
+                out.append(run)
+            run = [cur]
+    if run:
+        out.append(run)
+    blocks = []
+    for run in out:
+        start, end = run[0], run[-1]
+        remarks = [cal.get(d.isoformat(), {}).get("remark", "") for d in run]
+        name = _block_name(start, end, remarks)
+        days_n = (end - start).days + 1
+        # 土日だけのかたまりは工場の休みではない。春節・国慶節と分かる
+        # ものはそのまま、それ以外は5日以上続くときだけ数える
+        if name.startswith(("春節", "国慶節")) or days_n >= 5:
+            blocks.append(ClosedPeriod(name=name, start=start, end=end))
+    return blocks
+
+
 def closed_periods(
     year_from: int,
     year_to: int,
     cny_before: int = 7,
     cny_after: int = 15,
     national_days: int = 7,
+    use_calendar: bool = True,
 ) -> list[ClosedPeriod]:
     """工場が止まる期間の一覧。
 
     春節は法定休日より長く止まる工場が多いので、前後に日数を足せるように
     している（既定は前7日・後15日のおよそ3週間）。
+
+    タオタロウの営業日カレンダーが取り込めている年は、見当ではなく
+    実際の休みの日付を使う（春節には前後の余裕をそのまま足す。工場は
+    タオタロウの事務所より早く止まり、遅く動き出すため）。
     """
     out: list[ClosedPeriod] = []
+    blocks = calendar_blocks() if use_calendar else []
+    known_cny = {b.start.year for b in blocks if b.name.startswith("春節")}
+    known_nat = {b.start.year for b in blocks if b.name.startswith("国慶節")}
+    for b in blocks:
+        if not (year_from <= b.start.year <= year_to):
+            continue
+        if b.name.startswith("春節"):
+            out.append(ClosedPeriod(
+                name=b.name,
+                start=b.start - timedelta(days=max(0, cny_before)),
+                end=b.end + timedelta(days=max(0, cny_after)),
+            ))
+        else:
+            out.append(b)
     for y in range(year_from, year_to + 1):
         cny = CNY_DATES.get(y)
-        if cny:
+        if cny and y not in known_cny:
             out.append(ClosedPeriod(
                 name=f"春節{y}",
                 start=cny - timedelta(days=max(0, cny_before)),
                 end=cny + timedelta(days=max(0, cny_after)),
             ))
-        if national_days > 0:
+        if national_days > 0 and y not in known_nat:
             nd = date(y, NATIONAL_DAY_MONTH, NATIONAL_DAY_DAY)
             out.append(ClosedPeriod(
                 name=f"国慶節{y}",
