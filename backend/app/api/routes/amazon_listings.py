@@ -3731,3 +3731,38 @@ def listings_health_check():
            or "DISCOVERABLE" not in x["status"]]
     return {"count": len(items), "problems": len(bad), "items": items}
 
+
+
+@router.get("/aplus/check")
+def aplus_check():
+    """A+（商品紹介コンテンツ）をAPIで扱えるかを確かめる。
+
+    ツールのSP-APIアプリに「A+ Content」の役割が付いていないと403で断られる。
+    登録を作り込む前に、ここで1回だけ確かめる。読むだけで何も変えない。
+    """
+    from app.services import amazon_api
+    mp = "A1VC38T7YXB528"
+    path = f"/aplus/2020-11-01/contentDocuments?marketplaceId={mp}&pageSize=10"
+    try:
+        out = amazon_api._call_sp_api(path)
+    except Exception as e:
+        msg = str(e)
+        if "403" in msg:
+            return {"ok": False, "reason": "権限なし",
+                    "detail": msg[:500],
+                    "hint": "セラーセントラルの開発者コンソールで、"
+                            "このアプリに A+ Content の役割を足してから、"
+                            "もう一度つなぎ直す（リフレッシュトークンの取り直し）"
+                            "必要があります。"}
+        return {"ok": False, "reason": "読めません", "detail": msg[:500]}
+    recs = out.get("contentMetadataRecords") or []
+    return {
+        "ok": True,
+        "documents": len(recs),
+        "items": [{"key": r.get("contentReferenceKey"),
+                   "name": (r.get("contentMetadata") or {}).get("name"),
+                   "status": (r.get("contentMetadata") or {}).get("status"),
+                   "badge": (r.get("contentMetadata") or {}).get("badgeSet"),
+                   "updated": (r.get("contentMetadata") or {}).get("updatedTime")}
+                  for r in recs],
+    }
