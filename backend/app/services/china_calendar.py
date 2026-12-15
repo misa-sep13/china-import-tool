@@ -16,8 +16,10 @@ from sqlalchemy.orm import Session
 log = logging.getLogger("china_calendar")
 
 SYNC_KIND = "china_calendar"
-# 仕様書の上限は366日。今日から1年先まで取る
-SPAN_DAYS = 365
+# 1回に取れるのは366日まで（超えると「一次最多查询 366 天」で断られる）。
+# 今かかっている休みも見たいので、少し前から1年弱先までを取る
+BACK_DAYS = 14
+SPAN_DAYS = 350
 
 
 def _sync_row(db: Session):
@@ -37,7 +39,7 @@ def refresh(db: Session, today: date = None) -> dict:
     from app.services import china_holiday, taotaro
 
     today = today or date.today()
-    start = today - timedelta(days=30)      # 今かかっている休みも見たい
+    start = today - timedelta(days=BACK_DAYS)   # 今かかっている休みも見たい
     end = today + timedelta(days=SPAN_DAYS)
     days = taotaro.calendar_days(start.isoformat(), end.isoformat())
     # 営業日は持たない（休みだけで足りる。保存が小さくなる）
