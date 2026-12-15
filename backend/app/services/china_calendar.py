@@ -42,9 +42,10 @@ def refresh(db: Session, today: date = None) -> dict:
     start = today - timedelta(days=BACK_DAYS)   # 今かかっている休みも見たい
     end = today + timedelta(days=SPAN_DAYS)
     days = taotaro.calendar_days(start.isoformat(), end.isoformat())
-    # 営業日は持たない（休みだけで足りる。保存が小さくなる）
+    # 営業日は持たない（休みだけで足りる。保存が小さくなる）。
+    # 日本事務所の休み（3）も持つ。長く止まると配送依頼と支払いが進まない
     off = [d for d in days
-           if int(d.get("type") or 1) in china_holiday.CHINA_OFF_TYPES]
+           if int(d.get("type") or 1) in china_holiday.OFF_TYPES]
 
     row = db.query(OrderSettings).first()
     if not row:

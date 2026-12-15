@@ -59,8 +59,12 @@ class ClosedPeriod:
 # 実際の休みが分かる年はそちらを使う。取れていない年は下の表で見当をつける。
 #
 # カレンダーの type は 1＝営業日・2＝中国事務所の休日・3＝日本事務所の休日・
-# 4＝全社休日。工場が止まるのは中国側なので 2 と 4 だけを休みとして数える。
+# 4＝全社休日。工場と買付・検品が止まるのは中国側（2・4）。
+# 日本事務所（3）が長く止まると、配送依頼や支払いの手続きが進まないので、
+# 5日以上続くときだけ数える（土日や日本の祝日1日は数えない）。
 CHINA_OFF_TYPES = (2, 4)
+JP_OFF_TYPE = 3
+OFF_TYPES = (2, 3, 4)
 
 _CAL: dict = {}        # 'YYYY-MM-DD' -> {"type": int, "remark": str}
 _CAL_AT: float = 0.0   # 最後に読み込んだ時刻
@@ -122,7 +126,7 @@ def _calendar() -> dict:
 
 
 def _block_name(start: date, end: date, remarks: list) -> str:
-    """休みのかたまりに名前を付ける。"""
+    """休みのかたまりに名前を付ける（中国側）。"""
     text = "".join(remarks)
     if "春節" in text or "春节" in text or "旧正月" in text:
         return f"春節{start.year}"
@@ -133,14 +137,20 @@ def _block_name(start: date, end: date, remarks: list) -> str:
         return f"春節{start.year}"
     if start.month == 10 and start.day <= 3:
         return f"国慶節{start.year}"
-    return f"中国の休み（{start.month}月）"
+    for word in ("労働節", "劳动节", "メーデー", "中秋", "端午", "清明", "元旦"):
+        if word in text:
+            return f"{word}（タオタロウの休み）"
+    short = next((r for r in remarks if r), "")
+    if short:
+        return f"{short}（タオタロウの休み）"
+    return f"タオタロウの休み（{start.month}月）"
 
 
 def calendar_blocks(cal: dict = None) -> list:
     """カレンダーの休みを、続いている日ごとのかたまりにする。"""
     cal = _calendar() if cal is None else cal
     days = sorted(d for d, v in cal.items()
-                  if int(v.get("type") or 1) in CHINA_OFF_TYPES)
+                  if int(v.get("type") or 1) in OFF_TYPES)
     out: list = []
     run: list = []
     for d in days:
@@ -160,11 +170,19 @@ def calendar_blocks(cal: dict = None) -> list:
     for run in out:
         start, end = run[0], run[-1]
         remarks = [cal.get(d.isoformat(), {}).get("remark", "") for d in run]
-        name = _block_name(start, end, remarks)
+        types = {int(cal.get(d.isoformat(), {}).get("type") or 1) for d in run}
         days_n = (end - start).days + 1
-        # 土日だけのかたまりは工場の休みではない。春節・国慶節と分かる
-        # ものはそのまま、それ以外は5日以上続くときだけ数える
-        if name.startswith(("春節", "国慶節")) or days_n >= 5:
+        if types & set(CHINA_OFF_TYPES):
+            # 中国側の休み。工場・買付・検品が止まる
+            name = _block_name(start, end, remarks)
+            keep = name.startswith(("春節", "国慶節")) or days_n >= 5
+        else:
+            # 日本事務所だけの休み。配送依頼や支払いの手続きが止まる
+            short = next((r for r in remarks if r), "")
+            name = (f"{short}（タオタロウ日本の休み）" if short
+                    else f"タオタロウ日本の休み（{start.month}月）")
+            keep = days_n >= 5
+        if keep:
             blocks.append(ClosedPeriod(name=name, start=start, end=end))
     return blocks
 

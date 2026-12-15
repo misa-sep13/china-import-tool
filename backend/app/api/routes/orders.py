@@ -1070,11 +1070,24 @@ def china_calendar_view(db: Session = Depends(get_db)):
     blocks = [{"name": b.name, "start": b.start.isoformat(),
                "end": b.end.isoformat(), "days": b.days}
               for b in china_holiday.calendar_blocks()]
+    # 発注に効いている形（春節は前後の余裕を入れた広いほう）も返す
+    from datetime import date as _d
+    y = _d.today().year
+    row2 = row
+    periods = [{"name": p.name, "start": p.start.isoformat(),
+                "end": p.end.isoformat(), "days": p.days}
+               for p in china_holiday.closed_periods(
+                   y, y + 1,
+                   cny_before=(getattr(row2, "cny_closed_before", 7) or 0) if row2 else 7,
+                   cny_after=(getattr(row2, "cny_closed_after", 15) or 0) if row2 else 15,
+                   national_days=(getattr(row2, "national_closed_days", 7) or 0) if row2 else 7)
+               if p.end >= _d.today()]
     return {
         "fetched_at": saved.get("fetched_at"),
         "from": saved.get("from"), "to": saved.get("to"),
         "off_days": len(saved.get("days") or []),
         "blocks": blocks,
+        "periods": periods,
     }
 
 
