@@ -194,11 +194,19 @@ def closed_periods(
         if not (year_from <= b.start.year <= year_to):
             continue
         if b.name.startswith("春節"):
-            out.append(ClosedPeriod(
-                name=b.name,
-                start=b.start - timedelta(days=max(0, cny_before)),
-                end=b.end + timedelta(days=max(0, cny_after)),
-            ))
+            # カレンダーはタオタロウの事務所の休み。工場はそれより早く
+            # 止まり、遅く動き出す。設定の前後の余裕（春節の日からの
+            # 前7日・後15日）と、実際の休みの、広いほうを取る。
+            # 休みに余裕を足し算すると二重に延びてしまう
+            cny = CNY_DATES.get(b.start.year)
+            start, end = b.start, b.end
+            if cny:
+                start = min(start, cny - timedelta(days=max(0, cny_before)))
+                end = max(end, cny + timedelta(days=max(0, cny_after)))
+            else:
+                start -= timedelta(days=max(0, cny_before))
+                end += timedelta(days=max(0, cny_after))
+            out.append(ClosedPeriod(name=b.name, start=start, end=end))
         else:
             out.append(b)
     for y in range(year_from, year_to + 1):
