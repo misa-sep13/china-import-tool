@@ -137,9 +137,12 @@ def _block_name(start: date, end: date, remarks: list) -> str:
         return f"春節{start.year}"
     if start.month == 10 and start.day <= 3:
         return f"国慶節{start.year}"
-    for word in ("労働節", "劳动节", "メーデー", "中秋", "端午", "清明", "元旦"):
+    for word, name_ja in (("労働節", "労働節"), ("劳动节", "労働節"),
+                          ("メーデー", "労働節"), ("中秋", "中秋節"),
+                          ("端午", "端午節"), ("清明", "清明節"),
+                          ("元旦", "元旦"), ("元日", "元旦")):
         if word in text:
-            return f"{word}（タオタロウの休み）"
+            return f"{name_ja}（タオタロウの休み）"
     short = next((r for r in remarks if r), "")
     if short:
         return f"{short}（タオタロウの休み）"
@@ -175,7 +178,11 @@ def calendar_blocks(cal: dict = None) -> list:
         if types & set(CHINA_OFF_TYPES):
             # 中国側の休み。工場・買付・検品が止まる
             name = _block_name(start, end, remarks)
-            keep = name.startswith(("春節", "国慶節")) or days_n >= 5
+            # 春節は短くても数える。国慶節は10月の頭の本番だけ（連休明けの
+            # 飛び石の休みまで数えると、休みが二重に出る）
+            keep = (name.startswith("春節")
+                    or (name.startswith("国慶節") and start.day <= 3)
+                    or days_n >= 5)
         else:
             # 日本事務所だけの休み。配送依頼や支払いの手続きが止まる
             short = next((r for r in remarks if r), "")
