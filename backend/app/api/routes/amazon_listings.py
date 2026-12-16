@@ -3860,6 +3860,22 @@ async def aplus_upload(file: UploadFile = File(...)):
     return out
 
 
+class AplusB64(BaseModel):
+    b64: str
+    content_type: str = "image/png"
+
+
+@router.post("/aplus/upload-b64")
+def aplus_upload_b64(req: AplusB64):
+    """画像を base64 で受け取って上げる（コマンドから使う用）。"""
+    import base64
+    from app.services import amazon_aplus
+    out = amazon_aplus.upload_image(base64.b64decode(req.b64), req.content_type)
+    if not out.get("ok"):
+        raise HTTPException(400, f"上げられませんでした：{out}")
+    return out
+
+
 @router.post("/aplus/validate")
 def aplus_validate(doc: AplusDoc):
     """作らずに、中身だけAmazonに見てもらう。"""
