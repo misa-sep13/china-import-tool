@@ -94,9 +94,13 @@ def upload_image(data: bytes, content_type: str = "image/png") -> dict:
             body = e.read().decode()[:600]
         except Exception:
             body = ""
+        import urllib.parse as _up
+        qs = _up.urlparse(dest.get("url", "")).query
         return {"ok": False, "error": "画像を送れませんでした",
                 "status": e.code, "detail": body,
-                "dest_headers": dest.get("headers")}
+                "dest_headers": dest.get("headers"),
+                "url_params": sorted(_up.parse_qs(qs).keys()),
+                "dest_keys": sorted(dest.keys())}
     except Exception as e:
         return {"ok": False, "error": f"画像を送れませんでした（{type(e).__name__}）"}
     return {"ok": True, "upload_destination_id": dest.get("uploadDestinationId")}
