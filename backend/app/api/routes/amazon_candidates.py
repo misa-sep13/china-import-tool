@@ -39,6 +39,67 @@ def _out(c: AmazonCandidate) -> dict:
     }
 
 
+
+def _fill_images(db: Session, cands) -> None:
+    """画像が入っていない候補に、拡張が読んだ検索1ページ目から写真を入れる。
+
+    クロコが候補を入れるとき image を付け忘れても、画面に写真が出るように。
+    まず同じ検索語の1ページ目を見て、無ければ最近読んだ1ページ目から探す。
+    見つかったものはDBにも書いておく（次からは探さなくてよい）。
+    """
+    from app.models.amazon_serp import AmazonSerp
+
+    need = [c for c in cands if not (c.image or "").strip()]
+    if not need:
+        return
+
+    def imgs_of(rows) -> dict:
+        found = {}
+        for r in rows:
+            if not r.items:
+                continue
+            try:
+                items = json.loads(r.items)
+            except ValueError:
+                continue
+            for it in items or []:
+                if not isinstance(it, dict):
+                    continue
+                a = (it.get("asin") or "").strip().upper()
+                im = (it.get("image") or "").strip()
+                if a and im:
+                    found.setdefault(a, im)
+        return found
+
+    by_asin = {}
+    for kw in {(c.keyword or "").strip() for c in need if (c.keyword or "").strip()}:
+        r = (db.query(AmazonSerp)
+             .filter(AmazonSerp.keyword == kw, AmazonSerp.status == "done")
+             .order_by(AmazonSerp.id.desc()).first())
+        if r:
+            by_asin.update({k: v for k, v in imgs_of([r]).items() if k not in by_asin})
+
+    still = [c for c in need if (c.asin or "").strip().upper() not in by_asin]
+    if still:
+        rows = (db.query(AmazonSerp)
+                .filter(AmazonSerp.status == "done", ~AmazonSerp.keyword.startswith("dp:"))
+                .order_by(AmazonSerp.id.desc()).limit(200).all())
+        for k, v in imgs_of(rows).items():
+            by_asin.setdefault(k, v)
+
+    changed = False
+    for c in need:
+        im = by_asin.get((c.asin or "").strip().upper())
+        if im:
+            c.image = im
+            changed = True
+    if changed:
+        try:
+            db.commit()
+        except Exception:
+            db.rollback()
+
+
 @router.get("/candidates")
 def list_candidates(status: str = "new", limit: int = 200, db: Session = Depends(get_db)):
     """候補の一覧。status=all で全部（クロコが同じASINを出し直さないために使う）。"""
@@ -46,6 +107,10 @@ def list_candidates(status: str = "new", limit: int = 200, db: Session = Depends
     if status != "all":
         q = q.filter(AmazonCandidate.status == status)
     rows = q.order_by(AmazonCandidate.id.desc()).limit(max(1, min(limit, 2000))).all()
+    try:
+        _fill_images(db, rows)
+    except Exception:
+        db.rollback()      # 写真が入らなくても一覧は出す
     return {"items": [_out(c) for c in rows],
             "new_count": db.query(AmazonCandidate).filter(AmazonCandidate.status == "new").count()}
 
@@ -103,6 +168,11 @@ def add_candidates(body: CandsIn, db: Session = Depends(get_db)):
         if it.notes is not None:
             c.notes = json.dumps(it.notes, ensure_ascii=False)
     db.commit()
+    try:
+        _fill_images(db, db.query(AmazonCandidate)
+                     .filter(AmazonCandidate.asin.in_(added + updated)).all())
+    except Exception:
+        db.rollback()
     return {"added": added, "updated": updated, "over_limit": over}
 
 

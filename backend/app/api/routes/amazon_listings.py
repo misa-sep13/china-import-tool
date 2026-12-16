@@ -3892,3 +3892,49 @@ def aplus_publish(key: str, asins: list = None):
     if not out.get("ok"):
         raise HTTPException(400, f"審査に出せませんでした：{out}")
     return out["data"]
+
+
+# ───────── Geminiで画像を作る ─────────
+
+class GenImage(BaseModel):
+    prompt: str
+    model: str = "gemini-3-pro-image-preview"
+    aspect_ratio: Optional[str] = None
+    image_urls: list = []       # 参考にする実物写真（URL）
+
+
+@router.get("/gemini/models")
+def gemini_models():
+    """使えるモデルの一覧（画像が作れるものを選ぶため）。"""
+    from app.services import gemini_image
+    out = gemini_image.list_models()
+    if not out.get("ok"):
+        raise HTTPException(400, f"読めませんでした：{out}")
+    return out
+
+
+@router.post("/gemini/image")
+def gemini_make_image(req: GenImage):
+    """画像を1枚作って、そのまま返す（PNG）。
+
+    文字は入れさせない方針。写真・イラストだけ作らせて、
+    文字はあとから本物のフォントで載せる。
+    """
+    import urllib.request
+    from app.services import gemini_image
+
+    refs = []
+    for u in (req.image_urls or [])[:6]:
+        try:
+            with urllib.request.urlopen(u, timeout=30) as r:
+                raw = r.read()
+            mime = "image/jpeg" if u.lower().endswith((".jpg", ".jpeg")) else "image/png"
+            refs.append((raw, mime))
+        except Exception:
+            continue
+
+    out = gemini_image.generate(req.prompt, refs, req.model, req.aspect_ratio)
+    if not out.get("ok"):
+        raise HTTPException(400, f"作れませんでした：{out}")
+    return Response(content=out["bytes"],
+                    media_type=out.get("mime") or "image/png")

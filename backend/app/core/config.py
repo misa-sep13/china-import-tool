@@ -52,6 +52,10 @@ class Settings(BaseSettings):
     LINE_CHANNEL_TOKEN: Optional[str] = None
     LINE_TO: Optional[str] = None            # 送り先のユーザーID（Uから始まる）
 
+    # Gemini（Google AI Studio）。A+やサムネの画像を作るのに使う。
+    # キーはそのまま課金につながるのでサーバー側だけで持つ
+    GEMINI_API_KEY: Optional[str] = None
+
     # 楽天ウェブサービス（IchibaItem/Search、SEO順位チェック用）
     RAKUTEN_APP_ID: Optional[str] = None
     RAKUTEN_ACCESS_KEY: Optional[str] = None
