@@ -9,6 +9,7 @@
 import logging
 import urllib.parse
 
+import io
 import json
 
 from sqlalchemy.orm import Session
@@ -44,6 +45,53 @@ def _set(db: Session, key: str, value) -> None:
     db.commit()
 
 
+def _hash(url: str):
+    """画像の見た目を短い数字にする（大きさや圧縮が違っても同じ絵なら近い値）。
+
+    Amazonは上げた画像を作り直して別のURLで配るので、URLでは比べられない。
+    絵そのものを落として見比べる。
+    """
+    import urllib.request
+    from PIL import Image
+    try:
+        req = urllib.request.Request(url, headers={"User-Agent": "image-check"})
+        with urllib.request.urlopen(req, timeout=30) as r:
+            raw = r.read()
+        im = Image.open(io.BytesIO(raw)).convert("L").resize((16, 16))
+    except Exception as e:
+        log.warning("画像が落とせません %s: %s", url[:60], e)
+        return None
+    px = list(im.getdata())
+    avg = sum(px) / len(px)
+    bits = 0
+    for i, v in enumerate(px):
+        if v > avg:
+            bits |= 1 << i
+    return bits
+
+
+def _diff(a, b) -> int:
+    """2つの絵がどれだけ違うか（0なら同じ絵）。"""
+    return bin(a ^ b).count("1")
+
+
+def _live_main_url(asin: str):
+    """実際にページに出ているメイン画像のURL（いちばん大きいもの）。"""
+    params = urllib.parse.urlencode({"marketplaceIds": MP, "includedData": "images"})
+    try:
+        data = amazon_api._call_sp_api(f"/catalog/2022-04-01/items/{asin}?{params}")
+    except Exception:
+        return None
+    best = None
+    for s in data.get("images", []):
+        for img in s.get("images", []):
+            if img.get("variant") != "MAIN":
+                continue
+            if best is None or (img.get("height") or 0) > (best.get("height") or 0):
+                best = img
+    return (best or {}).get("link")
+
+
 def _live_images(asin: str) -> list:
     """実際にページに出ている画像（MAIN＋サブ）。"""
     params = urllib.parse.urlencode({"marketplaceIds": MP, "includedData": "images"})
@@ -64,8 +112,12 @@ def _live_images(asin: str) -> list:
     return sorted({v for v, _ in out})
 
 
-def check(db: Session, skus: list = None) -> dict:
-    """登録した枚数と、出ている枚数を比べる。"""
+def check(db: Session, skus: list = None, deep: bool = True) -> dict:
+    """登録した画像と、出ている画像を比べる。
+
+    枚数が減っていないかに加えて、deep のときはメイン画像の絵そのものが
+    すり替わっていないか（登録したのに前の絵のままなど）も見る。
+    """
     from app.models.product import Product
 
     q = db.query(Product).filter(Product.is_active.is_(True))
@@ -74,6 +126,7 @@ def check(db: Session, skus: list = None) -> dict:
         rows = [p for p in rows if p.sku in skus]
 
     gaps = []
+    swapped = []
     for p in rows:
         live = _live_images(p.asin)
         if live is None:
@@ -83,8 +136,26 @@ def check(db: Session, skus: list = None) -> dict:
         except Exception as e:
             log.warning("出品が読めません %s: %s", p.sku, e)
             continue
-        slots = [x.get("slot") for x in (listed.get("image_urls") or [])
-                 if isinstance(x, dict) and x.get("url")]
+        imgs = [x for x in (listed.get("image_urls") or [])
+                if isinstance(x, dict) and x.get("url")]
+        slots = [x.get("slot") for x in imgs]
+
+        # メイン画像が、登録したものと違う絵になっていないか
+        if deep:
+            mine = next((x["url"] for x in imgs
+                         if x.get("slot") == "main_product_image_locator"), None)
+            shown = _live_main_url(p.asin)
+            if mine and shown:
+                h1, h2 = _hash(mine), _hash(shown)
+                if h1 is not None and h2 is not None and _diff(h1, h2) > 24:
+                    swapped.append({
+                        "sku": p.sku,
+                        "name": (p.name or "")[:40],
+                        "asin": p.asin,
+                        "listed_url": mine,
+                        "shown_url": shown,
+                        "diff": _diff(h1, h2),
+                    })
         n_listed = len(slots)
         n_live = len(live)
         if n_listed and n_live < n_listed:
@@ -97,7 +168,7 @@ def check(db: Session, skus: list = None) -> dict:
                 "slots": slots,
                 "live_variants": live,
             })
-    return {"checked": len(rows), "gaps": gaps}
+    return {"checked": len(rows), "gaps": gaps, "swapped": swapped}
 
 
 def notify(db: Session, force: bool = False) -> dict:
@@ -106,25 +177,30 @@ def notify(db: Session, force: bool = False) -> dict:
 
     out = check(db)
     gaps = out["gaps"]
-    sign = json.dumps([[g["sku"], g["listed"], g["live"]] for g in gaps],
+    swapped = out.get("swapped") or []
+    sign = json.dumps([[g["sku"], g["listed"], g["live"]] for g in gaps]
+                      + [[s["sku"], "main"] for s in swapped],
                       ensure_ascii=False)
     if not force and _get(db, STATE_KEY) == sign:
         return {"sent": False, "reason": "前と同じ", **out}
 
-    if gaps:
+    if gaps or swapped:
         lines = ["⚠️ 登録した画像が商品ページに出ていません", ""]
         for g in gaps:
             lines.append(f"{g['name']}（{g['sku']}）")
             lines.append(f"　登録 {g['listed']}枚 / 表示 {g['live']}枚"
                          f"（{g['listed'] - g['live']}枚ぶん消えています）")
             
+        for s2 in swapped:
+            lines.append(f"{s2['name']}（{s2['sku']}）")
+            lines.append("　メイン画像が、登録したものと違う絵のままです")
         lines.append("")
         lines.append("エラーは出ないまま落とされることがあります。"
                      "出品の画像URLを入れ直すと戻ることが多いです。")
         secretary_line.push("\n".join(lines))
 
     _set(db, STATE_KEY, sign)
-    return {"sent": bool(gaps), **out}
+    return {"sent": bool(gaps or swapped), **out}
 
 
 def tick(db: Session, min_hours: int = MIN_HOURS) -> dict:

@@ -3964,10 +3964,13 @@ def gemini_make_image(req: GenImage):
 # ───────── 画像が黙って消えていないかの見張り ─────────
 
 @router.get("/image-gaps")
-def image_gaps(db: Session = Depends(get_db)):
-    """登録した画像と、実際にページに出ている画像を比べる。"""
+def image_gaps(deep: bool = True, db: Session = Depends(get_db)):
+    """登録した画像と、実際にページに出ている画像を比べる。
+
+    deep=true のときは、メイン画像の絵そのものがすり替わっていないかも見る。
+    """
     from app.services import amazon_image_watch
-    return amazon_image_watch.check(db)
+    return amazon_image_watch.check(db, deep=deep)
 
 
 @router.post("/image-gaps/notify")
