@@ -3896,10 +3896,15 @@ def aplus_create(doc: AplusDoc):
     return out["data"]
 
 
+class AplusAsins(BaseModel):
+    asins: list = []
+
+
 @router.post("/aplus/documents/{key}/publish")
-def aplus_publish(key: str, asins: list = None):
+def aplus_publish(key: str, req: AplusAsins):
     """ASINに紐づけて審査に出す。商品ページが変わるので、社長のOKのあとに押す。"""
     from app.services import amazon_aplus
+    asins = req.asins
     if asins:
         link = amazon_aplus.link_asins(key, asins)
         if not link.get("ok"):
