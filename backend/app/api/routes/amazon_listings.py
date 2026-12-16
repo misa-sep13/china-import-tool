@@ -3816,3 +3816,79 @@ def read_live_listing(sku: str):
     if not cur.get("found"):
         raise HTTPException(404, cur.get("error") or "Amazonにありません")
     return cur
+
+
+# ───────── A+（商品紹介コンテンツ） ─────────
+
+class AplusDoc(BaseModel):
+    name: str
+    modules: list
+    asins: list = []
+
+
+@router.get("/aplus/documents")
+def aplus_documents():
+    """今あるA+文書の一覧。"""
+    from app.services import amazon_aplus
+    out = amazon_aplus.list_documents()
+    if not out.get("ok"):
+        raise HTTPException(400, f"読めませんでした：{out}")
+    recs = (out["data"].get("contentMetadataRecords") or [])
+    return {"count": len(recs), "items": recs}
+
+
+@router.get("/aplus/documents/{key}")
+def aplus_document(key: str):
+    from app.services import amazon_aplus
+    out = amazon_aplus.get_document(key)
+    if not out.get("ok"):
+        raise HTTPException(400, f"読めませんでした：{out}")
+    return out["data"]
+
+
+@router.post("/aplus/upload")
+async def aplus_upload(file: UploadFile = File(...)):
+    """A+で使う画像を上げる。戻ってくるIDを文書の中で指す。"""
+    from app.services import amazon_aplus
+    data = await file.read()
+    if len(data) > MAX_IMAGE_BYTES:
+        raise HTTPException(400, "画像が大きすぎます")
+    ctype = file.content_type or "image/png"
+    out = amazon_aplus.upload_image(data, ctype)
+    if not out.get("ok"):
+        raise HTTPException(400, f"上げられませんでした：{out}")
+    return out
+
+
+@router.post("/aplus/validate")
+def aplus_validate(doc: AplusDoc):
+    """作らずに、中身だけAmazonに見てもらう。"""
+    from app.services import amazon_aplus
+    out = amazon_aplus.validate(doc.name, doc.modules, doc.asins)
+    if not out.get("ok"):
+        raise HTTPException(400, f"見てもらえませんでした：{out}")
+    return out["data"]
+
+
+@router.post("/aplus/documents")
+def aplus_create(doc: AplusDoc):
+    """A+文書を作る（下書き。この時点ではページに出ない）。"""
+    from app.services import amazon_aplus
+    out = amazon_aplus.create_document(doc.name, doc.modules)
+    if not out.get("ok"):
+        raise HTTPException(400, f"作れませんでした：{out}")
+    return out["data"]
+
+
+@router.post("/aplus/documents/{key}/publish")
+def aplus_publish(key: str, asins: list = None):
+    """ASINに紐づけて審査に出す。商品ページが変わるので、社長のOKのあとに押す。"""
+    from app.services import amazon_aplus
+    if asins:
+        link = amazon_aplus.link_asins(key, asins)
+        if not link.get("ok"):
+            raise HTTPException(400, f"ASINに紐づけられませんでした：{link}")
+    out = amazon_aplus.submit_for_approval(key)
+    if not out.get("ok"):
+        raise HTTPException(400, f"審査に出せませんでした：{out}")
+    return out["data"]
