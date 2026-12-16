@@ -89,6 +89,14 @@ def upload_image(data: bytes, content_type: str = "image/png") -> dict:
     try:
         with urllib.request.urlopen(put, timeout=120):
             pass
+    except urllib.error.HTTPError as e:
+        try:
+            body = e.read().decode()[:600]
+        except Exception:
+            body = ""
+        return {"ok": False, "error": "画像を送れませんでした",
+                "status": e.code, "detail": body,
+                "dest_headers": dest.get("headers")}
     except Exception as e:
         return {"ok": False, "error": f"画像を送れませんでした（{type(e).__name__}）"}
     return {"ok": True, "upload_destination_id": dest.get("uploadDestinationId")}
