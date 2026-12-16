@@ -82,25 +82,42 @@ def upload_image(data: bytes, content_type: str = "image/png") -> dict:
         return {"ok": False, "error": f"{type(e).__name__}: {str(e)[:300]}"}
 
     dest = d.get("payload") or d
-    put = urllib.request.Request(dest["url"], data=data, method="PUT",
-                                 headers={"Content-Type": content_type})
-    for k, v in (dest.get("headers") or {}).items():
-        put.add_header(k, v)
+    url = dest.get("url") or ""
+    parts = urllib.parse.urlparse(url)
+    fields = urllib.parse.parse_qsl(parts.query)
+
+    if fields and any(k.lower() == "policy" for k, _ in fields):
+        # 署名付きのフォーム送信（S3のPOST）。PUTで送ると acl と policy がぶつかる
+        target = f"{parts.scheme}://{parts.netloc}{parts.path}"
+        boundary = "----aplus" + hashlib.md5(data[:64]).hexdigest()
+        buf = []
+        for k, v in fields:
+            buf.append(f"--{boundary}\r\nContent-Disposition: form-data; "
+                       f'name="{k}"\r\n\r\n{v}\r\n'.encode())
+        buf.append(f'--{boundary}\r\nContent-Disposition: form-data; '
+                   f'name="file"; filename="image.png"\r\n'
+                   f"Content-Type: {content_type}\r\n\r\n".encode())
+        buf.append(data)
+        buf.append(f"\r\n--{boundary}--\r\n".encode())
+        body = b"".join(buf)
+        put = urllib.request.Request(
+            target, data=body, method="POST",
+            headers={"Content-Type": f"multipart/form-data; boundary={boundary}"})
+    else:
+        put = urllib.request.Request(url, data=data, method="PUT",
+                                     headers={"Content-Type": content_type})
+        for k, v in (dest.get("headers") or {}).items():
+            put.add_header(k, v)
     try:
         with urllib.request.urlopen(put, timeout=120):
             pass
     except urllib.error.HTTPError as e:
         try:
-            body = e.read().decode()[:600]
+            detail = e.read().decode()[:600]
         except Exception:
-            body = ""
-        import urllib.parse as _up
-        qs = _up.urlparse(dest.get("url", "")).query
+            detail = ""
         return {"ok": False, "error": "画像を送れませんでした",
-                "status": e.code, "detail": body,
-                "dest_headers": dest.get("headers"),
-                "url_params": sorted(_up.parse_qs(qs).keys()),
-                "dest_keys": sorted(dest.keys())}
+                "status": e.code, "detail": detail}
     except Exception as e:
         return {"ok": False, "error": f"画像を送れませんでした（{type(e).__name__}）"}
     return {"ok": True, "upload_destination_id": dest.get("uploadDestinationId")}
