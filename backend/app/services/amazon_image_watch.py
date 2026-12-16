@@ -78,9 +78,14 @@ def check(db: Session, skus: list = None) -> dict:
         live = _live_images(p.asin)
         if live is None:
             continue
-        listed = amazon_api.fetch_listing(p.sku) or {}
-        urls = listed.get("image_urls") or {}
-        n_listed = len([k for k, v in urls.items() if v])
+        try:
+            listed = amazon_api.fetch_listing(p.sku) or {}
+        except Exception as e:
+            log.warning("出品が読めません %s: %s", p.sku, e)
+            continue
+        slots = [x.get("slot") for x in (listed.get("image_urls") or [])
+                 if isinstance(x, dict) and x.get("url")]
+        n_listed = len(slots)
         n_live = len(live)
         if n_listed and n_live < n_listed:
             gaps.append({
@@ -89,7 +94,8 @@ def check(db: Session, skus: list = None) -> dict:
                 "asin": p.asin,
                 "listed": n_listed,
                 "live": n_live,
-                "missing": sorted(set(urls) - set(live)),
+                "slots": slots,
+                "live_variants": live,
             })
     return {"checked": len(rows), "gaps": gaps}
 
@@ -111,8 +117,7 @@ def notify(db: Session, force: bool = False) -> dict:
             lines.append(f"{g['name']}（{g['sku']}）")
             lines.append(f"　登録 {g['listed']}枚 / 表示 {g['live']}枚"
                          f"（{g['listed'] - g['live']}枚ぶん消えています）")
-            if g["missing"]:
-                lines.append("　出ていない枠：" + "・".join(g["missing"]))
+            
         lines.append("")
         lines.append("エラーは出ないまま落とされることがあります。"
                      "出品の画像URLを入れ直すと戻ることが多いです。")
