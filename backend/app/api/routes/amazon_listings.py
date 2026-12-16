@@ -3803,3 +3803,16 @@ def read_listing_title(sku: str):
     return {"sku": sku, "asin": cur.get("asin"),
             "item_name": cur.get("item_name"),
             "product_type": cur.get("product_type")}
+
+
+@router.get("/live/{sku}")
+def read_live_listing(sku: str):
+    """今Amazonに出ている中身をそのまま読む（画像のURLや状態を含む）。
+
+    A+を作るときに、元の画像と売り文句をここから取る。
+    """
+    from app.services import amazon_api
+    cur = amazon_api.fetch_listing(sku)
+    if not cur.get("found"):
+        raise HTTPException(404, cur.get("error") or "Amazonにありません")
+    return cur
