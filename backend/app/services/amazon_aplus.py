@@ -66,6 +66,7 @@ def upload_image(data: bytes, content_type: str = "image/png") -> dict:
            f"aplus/2020-11-01/contentDocuments?{urllib.parse.urlencode(q)}")
     req = urllib.request.Request(url, data=b"", method="POST", headers={
         "x-amz-access-token": amazon_api._get_access_token(),
+        "Content-Type": "application/json; charset=utf-8",
     })
     try:
         with urllib.request.urlopen(req, timeout=60) as res:
