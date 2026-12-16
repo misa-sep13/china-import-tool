@@ -3959,3 +3959,19 @@ def gemini_make_image(req: GenImage):
         raise HTTPException(400, f"作れませんでした：{out}")
     return Response(content=out["bytes"],
                     media_type=out.get("mime") or "image/png")
+
+
+# ───────── 画像が黙って消えていないかの見張り ─────────
+
+@router.get("/image-gaps")
+def image_gaps(db: Session = Depends(get_db)):
+    """登録した画像と、実際にページに出ている画像を比べる。"""
+    from app.services import amazon_image_watch
+    return amazon_image_watch.check(db)
+
+
+@router.post("/image-gaps/notify")
+def image_gaps_notify(force: bool = False, db: Session = Depends(get_db)):
+    """減っていればLINEで知らせる。"""
+    from app.services import amazon_image_watch
+    return amazon_image_watch.notify(db, force=force)

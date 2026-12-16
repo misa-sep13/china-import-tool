@@ -1836,6 +1836,35 @@ async def _watch_permits():
         logger.warning(f"[scheduler] 原価の自動計算でエラー: {e}")
 
 
+async def _amazon_image_watch():
+    """登録した画像が商品ページに出ているかを見る。1日1回。
+
+    セラーセントラルにエラーが出ていなくても、Amazonが画像を黙って
+    落とすことがある。9枚入れたのに6枚しか出ない、差し替えたのに
+    前の絵のまま、といった取りこぼしに気づけるようにする。
+    """
+    def _run():
+        from app.core.database import SessionLocal
+        from app.services import amazon_image_watch
+        db = SessionLocal()
+        try:
+            return amazon_image_watch.tick(db)
+        finally:
+            db.close()
+    try:
+        out = await asyncio.to_thread(_run)
+        if out and not out.get("skipped"):
+            gaps = out.get("gaps") or []
+            logger.info(f"[scheduler] 画像の見張り: {len(gaps)}件")
+            if gaps:
+                _log_auto("amazon_image_gaps", "amazon",
+                          "登録した画像が出ていない商品がありました："
+                          + "／".join(f"{g['name']}（登録{g['listed']}→表示{g['live']}）"
+                                      for g in gaps[:3]))
+    except Exception as e:
+        logger.warning(f"[scheduler] 画像の見張りでエラー: {e}")
+
+
 async def _china_calendar_sync():
     """タオタロウの営業日カレンダーを取り込む。週1回。
 
@@ -2498,6 +2527,10 @@ async def _scheduler_loop():
         # 見当ではなく実際の日付で持ち、発注のリードタイムに足すため
         if tick % 60 == 54:
             await _job("中国の休みの取り込み", _china_calendar_sync())
+        # 1日1回: 登録した画像が商品ページに出ているかを見る。
+        # エラーを出さずに落とされることがあるので、枚数で気づく
+        if tick % 60 == 36:
+            await _job("画像が出ているかの見張り", _amazon_image_watch())
         # 1時間ごと: ツールの原価を tool4seller のコストセンターへ。
         # 違うものだけ送る。0円のままだと tool4seller の粗利が売上と同じになる
         if tick % 60 == 15:
