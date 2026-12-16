@@ -2569,6 +2569,14 @@ def fetch_listing(sku: str) -> dict:
     img_keys = ["main_product_image_locator"] + [
         f"other_product_image_locator_{i}" for i in range(1, 9)]
     images = [k for k in img_keys if attrs.get(k)]
+    # 画像の実物のURL。A+を作るときの元画像として使う
+    image_urls = []
+    for k in img_keys:
+        v = attrs.get(k)
+        if isinstance(v, list) and v and isinstance(v[0], dict):
+            u = v[0].get("media_location")
+            if u:
+                image_urls.append({"slot": k, "url": u})
 
     # 親子の紐づき。子には親SKUとテーマが入る
     rel = (d.get("relationships") or [{}])[0].get("relationships") or []
@@ -2630,6 +2638,7 @@ def fetch_listing(sku: str) -> dict:
         "price": price,
         "image_count": len(images),
         "image_keys": images,
+        "image_urls": image_urls,
         "issues": [{"message": i.get("message"), "severity": i.get("severity")}
                    for i in (d.get("issues") or []) if isinstance(i, dict)],
     }
