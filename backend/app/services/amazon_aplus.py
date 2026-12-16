@@ -141,7 +141,7 @@ def create_document(name: str, modules: list) -> dict:
         "contentDocument": {
             "name": name,
             "contentType": CONTENT_TYPE,
-            "locale": "ja_JP",
+            "locale": "ja-JP",
             "contentModuleList": modules,
         },
     })
@@ -152,7 +152,7 @@ def update_document(key: str, name: str, modules: list) -> dict:
         "contentDocument": {
             "name": name,
             "contentType": CONTENT_TYPE,
-            "locale": "ja_JP",
+            "locale": "ja-JP",
             "contentModuleList": modules,
         },
     })
@@ -164,7 +164,7 @@ def validate(name: str, modules: list, asins: list = None) -> dict:
         "contentDocument": {
             "name": name,
             "contentType": CONTENT_TYPE,
-            "locale": "ja_JP",
+            "locale": "ja-JP",
             "contentModuleList": modules,
         },
     }
