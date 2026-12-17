@@ -132,6 +132,15 @@ def check_once(db) -> dict:
 
 
 def _send(n: dict) -> None:
+    """チャットワークへ。FBA宛だけ。
+
+    楽天の便（作業所あて）まで流していたので、「納品プランの④まで
+    進められます」が存在しない便にも出て、どれが自分の番か分からなく
+    なっていた（2026-12-17 VIP6004091377）。楽天の便は作業所に届いて
+    自動で入荷するので、こちらが動くことは無い。
+    """
+    if n.get("dest") != "fba":
+        return
     if not chatwork.is_configured():
         return
     try:
@@ -151,7 +160,7 @@ def _send(n: dict) -> None:
             if n.get("carrier"):
                 lines.append(f"業者: {n['carrier']}")
             lines.append(f"追跡番号: {n['sn']}")
-            lines.append("納品プランの⑤でAmazonに入れられます。")
+            lines.append("納品プランの⑥で追跡番号を入れてください。")
         if n.get("boxes_ready"):
             lines.append("インボイスができています。"
                          "納品プランの④（箱の中身）まで進められます。")
@@ -185,7 +194,11 @@ def _send(n: dict) -> None:
 
 
 def _line(n: dict) -> bool:
-    """FBA宛のインボイスができたらLINEへ。送ったら True。
+    """FBA宛で、自分が納品プランを進める番になったらLINEへ。送ったら True。
+
+    知らせるのは2つだけ。
+      インボイスができた → ③〜⑤（箱の中身まで）
+      出荷済みになった   → ⑥（追跡番号）
 
     チャットワークのタスクは自分あてでも通知が出るが、チャットワークを
     開いていないと気づかない。納品プランは自分しか進められないので、
@@ -194,18 +207,29 @@ def _line(n: dict) -> bool:
     送るのはFBA宛だけ。楽天の便は作業所へ届いて自動で入荷するので、
     こちらが動く必要がない。鳴りすぎると見なくなる。
     """
-    if n.get("dest") != "fba" or not n.get("boxes_ready"):
+    if n.get("dest") != "fba":
+        return False
+    shipped = n.get("state") == 2
+    if not (n.get("boxes_ready") or shipped):
         return False
     if not secretary_line.is_configured():
         logger.info(f"[send-order-watch] LINE未設定のため送れません: {n['sn']}")
         return False
-    lines = ["🧾 インボイスができました（FBA）", f"配送依頼 {n['sn']}"]
-    if n.get("total"):
-        lines.append(f"金額: {n['total']} 元")
-    if n.get("weight"):
-        lines.append(f"重量: {n['weight']} kg")
-    lines.append("")
-    lines.append("納品プランの④（箱の中身）まで進めてください。")
+    if shipped:
+        lines = ["🚢 出荷されました（FBA）", f"配送依頼 {n['sn']}"]
+        if n.get("carrier"):
+            lines.append(f"業者: {n['carrier']}")
+        lines.append(f"追跡番号: {n['sn']}")
+        lines.append("")
+        lines.append("納品プランの⑥で追跡番号を入れてください。")
+    else:
+        lines = ["🧾 インボイスができました（FBA）", f"配送依頼 {n['sn']}"]
+        if n.get("total"):
+            lines.append(f"金額: {n['total']} 元")
+        if n.get("weight"):
+            lines.append(f"重量: {n['weight']} kg")
+        lines.append("")
+        lines.append("納品プランの④（箱の中身）まで進めてください。")
     lines.append(SITE_URL)
     try:
         secretary_line.push("\n".join(lines))
