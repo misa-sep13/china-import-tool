@@ -13,31 +13,20 @@
 本当に当たるかを確かめる。当たらないものは印を付けて人に回す。
 曖昧なところは推測で埋めずに質問として返させる。
 
-SDKは入れずhttpxで直接叩く（copywriter.py と同じ方針。依存を増やさない）。
+組むのはクラウドで定期的に動くクロコ（精査と同じ予定タスク）。
+APIで1回ずつ頼むと有料になるため、ゆなさんの判断（2026-12-18）で
+今のプランの範囲で動くクロコに任せている。サーバーは材料を出し、
+返ってきた案を確かめて置くだけ。
 """
-import asyncio
-import json
 import logging
-import os
-
-import httpx
 
 from app.services import taotaro
 
 logger = logging.getLogger(__name__)
 
-ANTHROPIC_URL = "https://api.anthropic.com/v1/messages"
-DEFAULT_MODEL = "claude-opus-5-5"
+MAKER = "cloud-croco"  # 案を作った者（表の model 列）
 MAX_URLS = 4          # 1688のページは多くても4枚まで見る（時間とAPIの回数）
 MAX_OPTS = 150        # 1ページの選択肢は多くてもこれだけ渡す
-
-
-def is_enabled() -> bool:
-    return bool(os.environ.get("ANTHROPIC_API_KEY"))
-
-
-def model() -> str:
-    return os.environ.get("ANTHROPIC_PLAN_MODEL") or DEFAULT_MODEL
 
 
 def research_of(sheet: dict, research_id: str) -> dict | None:
@@ -135,7 +124,7 @@ def context_of(research: dict, pages: list) -> dict:
     }
 
 
-SYSTEM = """あなたは中国輸入のAmazon物販で、商品構成を組む担当です。
+RULES = """あなたは中国輸入のAmazon物販で、商品構成を組む担当です。
 社長がリサーチ枠に書いたコメントを読み、次の欄に入れる値を決めます。
 
 ・子（バリエーション）：Amazonで選ぶ色やセット。label は日本語の値だけ（例「ブラック」「3個セット」）。
@@ -196,40 +185,6 @@ SCHEMA = {
 }
 
 
-async def ask_claude(ctx: dict) -> dict:
-    payload = {
-        "model": model(),
-        "max_tokens": 16000,
-        "thinking": {"type": "adaptive"},
-        "output_config": {"effort": "high",
-                          "format": {"type": "json_schema", "schema": SCHEMA}},
-        # 安全側の判定で断られたとき、同じ依頼を別のモデルで続けてもらう
-        "fallbacks": "default",
-        "system": SYSTEM,
-        "messages": [{"role": "user", "content":
-                      "この商品の構成を組んでください。材料（JSON）:\n"
-                      + json.dumps(ctx, ensure_ascii=False)}],
-    }
-    headers = {
-        "x-api-key": os.environ.get("ANTHROPIC_API_KEY", ""),
-        "anthropic-version": "2023-06-01",
-        "anthropic-beta": "server-side-fallback-2026-07-01",
-        "content-type": "application/json",
-    }
-    async with httpx.AsyncClient(timeout=300) as client:
-        res = await client.post(ANTHROPIC_URL, json=payload, headers=headers)
-    if res.status_code >= 400:
-        raise RuntimeError(f"クロコに頼めませんでした（{res.status_code}）: {res.text[:300]}")
-    data = res.json()
-    if data.get("stop_reason") == "refusal":
-        raise RuntimeError("クロコが組むのを断りました。コメントを書き直してください")
-    if data.get("stop_reason") == "max_tokens":
-        raise RuntimeError("答えが長すぎて途中で切れました")
-    text = "".join(b.get("text", "") for b in data.get("content") or []
-                   if b.get("type") == "text")
-    return json.loads(text)
-
-
 def check(plan: dict, pages: list) -> dict:
     """中国語名が本当に1688の選択肢に当たるか、発注と同じ当て方で確かめる。"""
     by_url = {p["url"]: p for p in pages if not p.get("error")}
@@ -268,8 +223,14 @@ def check(plan: dict, pages: list) -> dict:
     return plan
 
 
-async def build(research: dict) -> dict:
-    urls = urls_of(research)
-    pages = await asyncio.to_thread(fetch_pages, urls) if urls else []
-    plan = await ask_claude(context_of(research, pages))
-    return check(plan, pages)
+
+def material(research: dict) -> tuple:
+    """クロコに渡す材料と、確かめに使う1688のページ（内部用）を返す。"""
+    pages = fetch_pages(urls_of(research))
+    return context_of(research, pages), pages
+
+
+def missing_keys(plan) -> list:
+    if not isinstance(plan, dict):
+        return ["（案がJSONのオブジェクトではありません）"]
+    return [k for k in SCHEMA["required"] if k not in plan]

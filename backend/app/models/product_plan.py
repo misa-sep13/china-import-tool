@@ -11,7 +11,8 @@ class ProductPlan(Base):
     いた。解釈違いの往復（a032 シニヨン、a030 インコ、a035 吊り下げ）は
     ほとんどここで起きている。
 
-    クロコがコメント・競合・1688の実際の選択肢を突き合わせて案を作る。
+    クラウドの定期クロコが、コメント・競合・1688の実際の選択肢を突き合わせて
+    案を作る（APIで頼むと1回ごとに有料なので、今のプランの範囲で動かす）。
     シートへは書かない（シートは丸ごと上書き保存なので、サーバーが書くと
     開いている画面の次の保存で消える）。欄へ入れるのはシートの画面が行う。
     """
@@ -20,11 +21,11 @@ class ProductPlan(Base):
     id = Column(Integer, primary_key=True, index=True)
     workspace = Column(String, index=True, default="default")
     research_id = Column(String, index=True)
-    #   building  組んでいる最中
+    #   waiting   クロコ待ち（クラウドの定期クロコが毎時45分ごろ組む）
     #   ready     案ができた（質問が残っていることもある）
     #   failed    組めなかった（error に理由）
     #   applied   欄に入れた
-    status = Column(String, default="building", index=True)
+    status = Column(String, default="waiting", index=True)
     # 組んだときのコメント。あとでコメントが変わったら、案が古いと分かる
     comment = Column(Text)
     plan = Column(Text)                       # 案（JSON）
