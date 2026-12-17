@@ -6180,3 +6180,44 @@ def rakuten_lead_time(refresh: int = 0, db: Session = Depends(get_db)):
     out = lead_time.cached(db, refresh=bool(refresh))
     out["current_lead_days"] = s.lead_days
     return out
+
+
+class CompassThemeReport(BaseModel):
+    action: str = ""          # applied / removed / none / error
+    theme: str = ""           # 付けた（外した）テーマ名
+    before: str = ""          # それまで使っていたテーマ名
+    note: str = ""
+
+
+@router.post("/compass/theme-report")
+def compass_theme_report(body: CompassThemeReport):
+    """compassのテーマを拡張機能が切り替えたら、LINEで知らせる。
+
+    店の看板下のバナーが変わる操作なので、黙ってやらない。
+    何もしなかったとき（action=none）は送らない。毎朝鳴ると見なくなる。
+    """
+    from app.services import secretary_line
+    act = (body.action or "").strip()
+    if act not in ("applied", "removed", "error"):
+        return {"ok": True, "sent": False}
+    if act == "applied":
+        lines = ["🏳️ 楽天の看板バナーを切り替えました（compass）",
+                 body.theme or ""]
+        if body.before:
+            lines.append(f"前: {body.before}")
+    elif act == "removed":
+        lines = ["🏳️ 楽天の看板バナーを外しました（compass）",
+                 "期間が終わったので元に戻しました。"]
+        if body.before:
+            lines.append(f"外した: {body.before}")
+    else:
+        lines = ["⚠ compassのテーマを切り替えられませんでした",
+                 body.note or "", "ご自分で切り替えてください。"]
+    lines.append("https://www.compass-next.com/menu?theme=1")
+    try:
+        secretary_line.push("\n".join([x for x in lines if x]))
+    except Exception as e:
+        import logging
+        logging.getLogger(__name__).warning(f"[compass] LINEに送れません: {e}")
+        return {"ok": False, "sent": False}
+    return {"ok": True, "sent": True}

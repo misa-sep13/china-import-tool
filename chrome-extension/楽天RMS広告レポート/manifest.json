@@ -1,8 +1,8 @@
 {
   "manifest_version": 3,
   "name": "輸入管理ツール連携（楽天RMS・Amazon）",
-  "version": "1.18",
-  "description": "楽天RMSの広告実績・R-Karteの商品別日次・検索順位の取り込み、RPPの止め/再開・商品名の付け外し、AmazonのVineレビュー数・購入者からの問い合わせ（まだ返信していないもの）・検索1ページ目とライバルのレビュー（リサーチの精査用）を、画面を触らずに輸入管理ツールとやり取りする",
+  "version": "1.19",
+  "description": "楽天RMSの広告実績・R-Karteの商品別日次・検索順位の取り込み、RPPの止め/再開・商品名の付け外し、AmazonのVineレビュー数・購入者からの問い合わせ（まだ返信していないもの）・検索1ページ目とライバルのレビュー（リサーチの精査用）を、画面を触らずに輸入管理ツールとやり取りする、compassの楽天セール用テーマ（看板下バナー）の自動切り替え",
   "permissions": [
     "storage",
     "alarms"
@@ -14,7 +14,8 @@
     "https://search.rakuten.co.jp/*",
     "https://sellercentral.amazon.co.jp/*",
     "https://www.amazon.co.jp/*",
-    "https://china-import-tool.onrender.com/*"
+    "https://china-import-tool.onrender.com/*",
+    "https://www.compass-next.com/*"
   ],
   "background": {
     "service_worker": "background.js"
@@ -80,6 +81,15 @@
       ],
       "js": [
         "amazon-serp.js"
+      ],
+      "run_at": "document_idle"
+    },
+    {
+      "matches": [
+        "https://www.compass-next.com/menu*"
+      ],
+      "js": [
+        "compass-theme.js"
       ],
       "run_at": "document_idle"
     }

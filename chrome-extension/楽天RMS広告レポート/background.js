@@ -304,3 +304,54 @@ chrome.runtime.onMessage.addListener((msg, sender) => {
     });
   }
 });
+
+// ---- compassのテーマ（楽天の看板バナー）を自動で切り替える ----
+// セールの始まりと終わりの切り替えを毎回忘れていた。compassはほとんど
+// 開かないので、こちらで裏にタブを開いて切り替え、終わったら閉じる。
+// 1日1回でよいが、Chromeを開く時間が決まっていないので1時間ごとに見て、
+// その日まだやっていなければ動かす。
+const COMPASS_URL = "https://www.compass-next.com/menu?theme=1";
+const COMPASS_EVERY_MIN = 60;
+const COMPASS_CLOSE_MIN = 5;
+
+function ensureCompassAlarm() {
+  chrome.alarms.get("compass-check", (a) => {
+    if (!a) chrome.alarms.create("compass-check", { delayInMinutes: 3, periodInMinutes: COMPASS_EVERY_MIN });
+  });
+}
+chrome.runtime.onInstalled.addListener(ensureCompassAlarm);
+chrome.runtime.onStartup.addListener(ensureCompassAlarm);
+ensureCompassAlarm();
+
+async function closeCompass() {
+  const { compass_tab } = await chrome.storage.local.get(["compass_tab"]);
+  if (compass_tab) await chrome.tabs.remove(compass_tab).catch(() => {});
+  await chrome.storage.local.remove(["compass_tab", "compass_auto"]);
+}
+
+chrome.alarms.onAlarm.addListener(async (alarm) => {
+  if (alarm.name === "compass-close") { closeCompass(); return; }
+  if (alarm.name !== "compass-check") return;
+  try {
+    const cfg = await chrome.storage.local.get(["auto", "compass_off", "compass_done", "compass_tab"]);
+    if (cfg.auto === false || cfg.compass_off) return;
+    const today = new Date().toLocaleDateString("sv-SE");   // 2026-12-17
+    if (cfg.compass_done === today) return;
+    if (cfg.compass_tab && await chrome.tabs.get(cfg.compass_tab).catch(() => null)) return;
+    // 人がcompassを開いているときは触らない
+    const open = await chrome.tabs.query({ url: "https://www.compass-next.com/*" });
+    if (open.length) return;
+    await chrome.storage.local.set({ compass_done: today, compass_auto: true });
+    const tab = await chrome.tabs.create({ url: COMPASS_URL, active: false });
+    await chrome.storage.local.set({ compass_tab: tab.id });
+    chrome.alarms.create("compass-close", { delayInMinutes: COMPASS_CLOSE_MIN });
+  } catch (e) { /* 次の回にやる */ }
+});
+
+chrome.runtime.onMessage.addListener((msg, sender) => {
+  if (msg && msg.type === "compass-finished" && sender.tab) {
+    chrome.storage.local.get(["compass_tab"]).then(({ compass_tab }) => {
+      if (compass_tab === sender.tab.id) closeCompass();
+    });
+  }
+});
