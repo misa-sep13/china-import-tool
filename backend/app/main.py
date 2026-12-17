@@ -109,6 +109,7 @@ def _migrate():
     Base.metadata.create_all(bind=engine)
 
     migrations = [
+        ("amazon_listing_images","archived",  "ALTER TABLE amazon_listing_images ADD COLUMN archived BOOLEAN DEFAULT FALSE"),
         ("rakuten_products","orphan_ok",      "ALTER TABLE rakuten_products ADD COLUMN orphan_ok BOOLEAN DEFAULT FALSE"),
         ("rakuten_products","photo_url",      "ALTER TABLE rakuten_products ADD COLUMN photo_url VARCHAR"),
         ("import_permits","kind",                "ALTER TABLE import_permits ADD COLUMN kind VARCHAR DEFAULT 'permit'"),

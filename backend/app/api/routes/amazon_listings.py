@@ -114,7 +114,7 @@ def _child_out(c: AmazonListingChild) -> dict:
 def _image_out(i: AmazonListingImage) -> dict:
     return {"id": i.id, "child_id": i.child_id, "file_name": i.file_name,
             "mime": i.mime, "size": i.size, "sort_order": i.sort_order,
-            "role": i.role,
+            "role": i.role, "archived": bool(i.archived),
             "url": f"/api/amazon-listings/public-image/{i.public_token}"}
 
 
@@ -856,6 +856,7 @@ def archive_images(body: ArchiveImagesIn, db: Session = Depends(get_db)):
             img.data = base64.b64encode(out).decode()
             img.mime = "image/jpeg"
             img.size = len(out)
+            img.archived = True
             done += 1
             saved += len(raw) - len(out)
     db.commit()
@@ -2005,6 +2006,11 @@ def _attributes(row: AmazonListing, child: AmazonListingChild,
                and not _same_image(i, main) and not _same_image(i, var)]
         room = AMAZON_IMAGE_SLOTS - (1 if main else 0) - (1 if var else 0)
         mine = ([main] if main else []) + mid[:max(0, room)]             + ([var] if var else [])
+        # 登録が済んだあとに縮めた画像（長辺320px）は送らない。送ると
+        # Amazonに入っている元の大きさの写真を、粗いもので上書きして
+        # しまう（a014・a015・a017・a018 で粗く見えた原因）
+        if any(getattr(i, "archived", False) for i in mine):
+            mine = []
         urls = [f"{base}/api/amazon-listings/public-image/{i.public_token}"
                 for i in mine]
         if urls:
@@ -2145,6 +2151,11 @@ def _parent_attributes(row: AmazonListing, has_variation: bool = True,
         if not mine:
             mine = _dedupe_images(imgs)
         mine = mine[:AMAZON_IMAGE_SLOTS]
+        # 登録が済んだあとに縮めた画像（長辺320px）は送らない。送ると
+        # Amazonに入っている元の大きさの写真を、粗いもので上書きして
+        # しまう（a014・a015・a017・a018 で粗く見えた原因）
+        if any(getattr(i, "archived", False) for i in mine):
+            mine = []
         urls = [f"{base}/api/amazon-listings/public-image/{i.public_token}"
                 for i in mine]
         if urls:
@@ -3978,3 +3989,26 @@ def image_gaps_notify(force: bool = False, db: Session = Depends(get_db)):
     """減っていればLINEで知らせる。"""
     from app.services import amazon_image_watch
     return amazon_image_watch.notify(db, force=force)
+
+
+@router.post("/mark-archived")
+def mark_archived(db: Session = Depends(get_db)):
+    """すでに縮めてある画像に、あとから印を付ける。
+
+    印を足す前に縮めた画像（a014・a015・a017・a018）は印が無く、
+    送り直すと粗い写真でAmazonを上書きしてしまう。1回だけ走らせる。
+    """
+    from PIL import Image
+    done = 0
+    for img in db.query(AmazonListingImage).all():
+        if img.archived or not img.data:
+            continue
+        try:
+            im = Image.open(io.BytesIO(base64.b64decode(img.data)))
+            if max(im.size) <= ARCHIVE_IMAGE_PX:
+                img.archived = True
+                done += 1
+        except Exception:
+            continue
+    db.commit()
+    return {"印を付けた枚数": done}

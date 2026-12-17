@@ -135,4 +135,8 @@ class AmazonListingImage(Base):
     # メインとバリエーションだけを色ごとに持たせる
     role       = Column(String, nullable=True)
     public_token = Column(String, index=True)
+    # 登録が済んだあと、置き場を軽くするため長辺320pxに縮めた画像。
+    # Amazonには元の大きさで取り込まれているが、手元は粗い。
+    # このまま送り直すと粗い画像で上書きされるので、印を残す
+    archived   = Column(Boolean, default=False)
     created_at = Column(DateTime(timezone=True), server_default=func.now())
