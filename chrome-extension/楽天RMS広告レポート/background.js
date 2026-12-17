@@ -308,8 +308,9 @@ chrome.runtime.onMessage.addListener((msg, sender) => {
 // ---- compassのテーマ（楽天の看板バナー）を自動で切り替える ----
 // セールの始まりと終わりの切り替えを毎回忘れていた。compassはほとんど
 // 開かないので、こちらで裏にタブを開いて切り替え、終わったら閉じる。
-// 1日1回でよいが、Chromeを開く時間が決まっていないので1時間ごとに見て、
-// その日まだやっていなければ動かす。
+// 1時間ごとに見る。企画は始まる時刻が決まっている（大感謝祭は12/19
+// 20:00）ので、1日1回だと切り替わるのが半日遅れる。看板が変わるのは
+// 貼るものが今と違うときだけなので、何度見に行っても害はない。
 const COMPASS_URL = "https://www.compass-next.com/menu?theme=1";
 const COMPASS_EVERY_MIN = 60;
 const COMPASS_CLOSE_MIN = 5;
@@ -333,16 +334,14 @@ chrome.alarms.onAlarm.addListener(async (alarm) => {
   if (alarm.name === "compass-close") { closeCompass(); return; }
   if (alarm.name !== "compass-check") return;
   try {
-    const cfg = await chrome.storage.local.get(["auto", "compass_off", "compass_done", "compass_tab"]);
+    const cfg = await chrome.storage.local.get(["auto", "compass_off",  "compass_tab"]);
     if (cfg.auto === false || cfg.compass_off) return;
-    const today = new Date().toLocaleDateString("sv-SE");   // 2026-12-17
-    if (cfg.compass_done === today) return;
     if (cfg.compass_tab && await chrome.tabs.get(cfg.compass_tab).catch(() => null)) return;
     // 人がcompassを見ている最中だけ避ける。裏に開きっぱなしだと
     // いつまでも動けなくなるので、表に出ているときだけ見送る
     const open = await chrome.tabs.query({ url: "https://www.compass-next.com/*", active: true });
     if (open.length) return;
-    await chrome.storage.local.set({ compass_done: today, compass_auto: true });
+    await chrome.storage.local.set({ compass_auto: true });
     const tab = await chrome.tabs.create({ url: COMPASS_URL, active: false });
     await chrome.storage.local.set({ compass_tab: tab.id });
     chrome.alarms.create("compass-close", { delayInMinutes: COMPASS_CLOSE_MIN });
