@@ -548,3 +548,73 @@ def login_code_put(data: LoginCodeIn, request: Request,
     row.login_code_state = _json.dumps(d, ensure_ascii=False)
     db.commit()
     return _login_out(d)
+
+
+# ------------------------------------------------- 認証SMSの自動受け取り
+#
+# 番号を手で入れる手間も無くす。携帯の自動化（iPhoneのショートカット、
+# AndroidのSMS転送アプリ）で、届いたSMSの本文をここへ送ってもらう。
+# 本文から番号を抜き出して、上の受け渡し欄にそのまま入れる。
+#
+# 1688のSMSだけを通す。銀行やカードの認証番号まで外注さんの画面に
+# 出てしまうと困るので、送る側で絞るだけでなく、ここでも本文に
+# 1688／アリババの名前が無いものは捨てる。
+
+import hmac as _hmac
+import re as _re
+
+_SMS_MARKS = ("1688", "阿里", "alibaba", "アリババ", "淘宝", "taobao")
+
+
+def sms_code(text: str) -> str:
+    """SMSの本文から認証番号を抜く。1688のものでなければ空。"""
+    t = text or ""
+    low = t.lower()
+    if not any(m in low for m in _SMS_MARKS):
+        return ""
+    # 「1688」そのものを番号と取り違えないよう、先に消しておく
+    body = _re.sub(r"1688", " ", t)
+    nums = _re.findall(r"(?<!\d)(\d{4,8})(?!\d)", body)
+    if not nums:
+        return ""
+    six = [n for n in nums if len(n) == 6]
+    return (six or nums)[0]
+
+
+@router.post("/login-code/sms")
+async def login_code_sms(request: Request, db: Session = Depends(get_db)):
+    """携帯の自動化から、届いたSMSを受け取る。
+
+    合言葉はヘッダー x-sms-token か、URLの token で渡す。本文は
+    プレーンテキストでも、JSON（text / message / body のどれか）でもよい。
+    """
+    from app.core.config import settings
+    want = getattr(settings, "LOGIN_CODE_SMS_TOKEN", "") or ""
+    got = (request.headers.get("x-sms-token")
+           or request.query_params.get("token") or "")
+    if not want or not got or not _hmac.compare_digest(got, want):
+        raise HTTPException(403, "合言葉が違います")
+
+    raw = (await request.body()).decode("utf-8", "ignore")
+    text = raw
+    try:
+        import json as _json
+        j = _json.loads(raw)
+        if isinstance(j, dict):
+            text = str(j.get("text") or j.get("message") or j.get("body") or "")
+    except Exception:
+        pass
+
+    code = sms_code(text)
+    if not code:
+        # 1688以外のSMSは黙って捨てる。中身は残さない
+        return {"ok": True, "taken": False}
+
+    import json as _json
+    row, d = _login_state(db)
+    d["site"] = d.get("site") or "1688"
+    d["code"] = code
+    d["code_at"] = datetime.now(timezone.utc).isoformat()
+    row.login_code_state = _json.dumps(d, ensure_ascii=False)
+    db.commit()
+    return {"ok": True, "taken": True}

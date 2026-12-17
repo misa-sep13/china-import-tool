@@ -20,6 +20,9 @@ class Settings(BaseSettings):
     # 商品キープの共有ページを開くための合言葉。相手に渡すURLに入れる。
     # 空なら共有ページは開けない（既定で閉じておく）
     KEEP_SHARE_TOKEN: Optional[str] = None
+    # 携帯に届いた1688の認証SMSを、携帯の自動化から受け取るための合言葉。
+    # 空なら受け取らない（既定で閉じておく）
+    LOGIN_CODE_SMS_TOKEN: Optional[str] = None
     TAOTARO_API_BASE: str = "https://api.yiwutaro.com"
     # 出品に使う。セラーセントラルの「出品用アカウント情報」に出ている出品者ID
     SP_API_SELLER_ID: Optional[str] = None

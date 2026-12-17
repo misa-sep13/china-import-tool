@@ -2719,6 +2719,12 @@ async def auth_middleware(request: _StarletteRequest, call_next):
     if (request.method == "GET"
             and path.startswith("/api/repack/public/")):
         return await call_next(request)
+    # 携帯に届いた1688の認証SMSを受け取る口。携帯の自動化からはログイン
+    # できないので通す。合言葉（LOGIN_CODE_SMS_TOKEN）はルートの側で
+    # 照らし合わせ、合わなければ何もしない。POSTのこの1本だけ
+    if (request.method == "POST"
+            and path == "/api/work-status/login-code/sms"):
+        return await call_next(request)
     # 動画を外注さんに見てもらう口。ログインを渡せない相手なので、
     # URLに入れた合言葉だけで開けるようにする。GETだけで、その1本だけ。
     # 合言葉は動画ごとに違う長いランダム文字列
