@@ -85,7 +85,7 @@ function cpBaseTheme() {
 
 const cpWait = (ms) => new Promise(r => setTimeout(r, ms));
 
-async function cpApply(li) {
+async function cpApply(li, beforeConfirm) {
   li.querySelector('button.btn-change-ds-modal').click();
   // モーダルは押してから中身が入る
   for (let i = 0; i < 20; i++) {
@@ -93,7 +93,14 @@ async function cpApply(li) {
     const m = document.querySelector('#modal_design');
     const go = m && [...m.querySelectorAll('button')]
       .find(b => (b.innerText || '').trim() === '適用する');
-    if (go) { go.click(); return true; }
+    if (go) {
+      // 押すとcompassがプレビュー画面へ飛んでこの script は終わる。
+      // 知らせは押す前に送っておく
+      if (beforeConfirm) beforeConfirm();
+      await cpWait(600);
+      go.click();
+      return true;
+    }
   }
   return false;
 }
@@ -135,9 +142,9 @@ async function cpRun() {
     const title = (want.querySelector('.title').innerText || '').trim();
     if (title === before) { cpLog('すでに', title); return; }
     cpLog('切り替えます →', title);
-    const ok = await cpApply(want);
-    cpReport(ok ? { action: 'applied', theme: title, before }
-                : { action: 'error', theme: title, note: '「適用する」が出ませんでした' });
+    const ok = await cpApply(want,
+      () => cpReport({ action: 'applied', theme: title, before }));
+    if (!ok) cpReport({ action: 'error', theme: title, note: '「適用する」が出ませんでした' });
     return;
   }
   // 今日やる企画が無い。常設の「5と0のつく日」に戻す
@@ -146,9 +153,9 @@ async function cpRun() {
     const title = (base.querySelector('.title').innerText || '').trim();
     if (title === before) { cpLog('すでに常設バナー'); return; }
     cpLog('企画が無いので常設バナーに戻します');
-    const ok = await cpApply(base);
-    cpReport(ok ? { action: 'applied', theme: title, before, note: 'base' }
-                : { action: 'error', theme: title, note: '「適用する」が出ませんでした' });
+    const ok = await cpApply(base,
+      () => cpReport({ action: 'applied', theme: title, before, note: 'base' }));
+    if (!ok) cpReport({ action: 'error', theme: title, note: '「適用する」が出ませんでした' });
     return;
   }
   // 常設バナーが見つからないときだけ、期間ものを外す（出しっぱなしを防ぐ）
@@ -162,9 +169,11 @@ async function cpRun() {
   cpLog('やることなし');
 }
 
-// 自分で開いたときだけ動く。人が見ている画面を勝手に操作しない
+// 自分で開いたときだけ動く。人が見ている画面を勝手に操作しない。
+// ただし ?crk=1 を付けて開いたときは、その場でやる（待たずに試す用）
+const cpManual = /[?&]crk=1/.test(location.search);
 chrome.storage.local.get(['compass_auto'], async ({ compass_auto }) => {
-  if (!compass_auto) return;
+  if (!compass_auto && !cpManual) return;
   await chrome.storage.local.remove('compass_auto');
   try { await cpRun(); } catch (e) { cpLog('失敗', e); }
   await cpWait(3000);

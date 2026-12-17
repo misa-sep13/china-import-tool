@@ -338,8 +338,9 @@ chrome.alarms.onAlarm.addListener(async (alarm) => {
     const today = new Date().toLocaleDateString("sv-SE");   // 2026-12-17
     if (cfg.compass_done === today) return;
     if (cfg.compass_tab && await chrome.tabs.get(cfg.compass_tab).catch(() => null)) return;
-    // 人がcompassを開いているときは触らない
-    const open = await chrome.tabs.query({ url: "https://www.compass-next.com/*" });
+    // 人がcompassを見ている最中だけ避ける。裏に開きっぱなしだと
+    // いつまでも動けなくなるので、表に出ているときだけ見送る
+    const open = await chrome.tabs.query({ url: "https://www.compass-next.com/*", active: true });
     if (open.length) return;
     await chrome.storage.local.set({ compass_done: today, compass_auto: true });
     const tab = await chrome.tabs.create({ url: COMPASS_URL, active: false });
