@@ -888,6 +888,8 @@ def create_orders(goods_list: list) -> dict:
 
     oids: list = []
     raws: list = []
+    ok_index: list = []     # 通った行の位置（1件ずつ送り直したときに要る）
+    failed: list = []       # 弾かれた行。{"index", "out_id", "error"}
     for i in range(0, len(goods_list), ORDER_CHUNK):
         chunk = goods_list[i:i + ORDER_CHUNK]
         try:
@@ -897,6 +899,27 @@ def create_orders(goods_list: list) -> dict:
             # タオタロウは「goods_list.4」としか返さないので、どの商品か
             # 分からない。送った並びからSKUを引いて書き足す
             e.message = _name_goods_list(e.message, chunk)
+            # 1688の最低数で弾かれたときは、その1行のせいで同じ便の
+            # ほかの行まで送れなくなる（a017_1が300個に足りず、
+            # 一緒に出した a017_hook も落ちた）。検査で止まった場合は
+            # 注文は作られていないので、1件ずつ送り直して通る行だけ通す
+            if len(chunk) > 1 and "最小発注数" in str(e.message):
+                for j, g in enumerate(chunk):
+                    try:
+                        d1 = _request("/api/v1/orders",
+                                      body={"goods_list": [g]}, method="POST")
+                    except TaotaroError as e1:
+                        failed.append({
+                            "index": i + j,
+                            "out_id": g.get("out_id") or "",
+                            "error": _name_goods_list(e1.message, [g])})
+                        continue
+                    raws.append(d1)
+                    ok_index.append(i + j)
+                    for oid in _pick_oids(d1):
+                        if oid not in oids:
+                            oids.append(oid)
+                continue
             if i == 0:
                 raise
             # ここまでの注文は本当に作られている。例外で投げると呼び出し側が
@@ -914,11 +937,14 @@ def create_orders(goods_list: list) -> dict:
                     f"{i + 1}件目から先だけを発注してください。"),
             }
         raws.append(data)
+        ok_index.extend(range(i, i + len(chunk)))
         for oid in _pick_oids(data):
             if oid not in oids:
                 oids.append(oid)
     return {"oids": oids, "raw": raws[0] if len(raws) == 1 else raws,
-            "done": len(goods_list)}
+            "done": len(goods_list), "ok_index": ok_index, "failed": failed,
+            "error": ("発注できなかった行があります：" + "／".join(
+                f"{x['out_id']} {x['error']}" for x in failed)) if failed else ""}
 
 
 def _name_goods_list(message: str, chunk: list) -> str:

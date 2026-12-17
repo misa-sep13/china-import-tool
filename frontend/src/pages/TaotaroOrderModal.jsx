@@ -318,7 +318,7 @@ export default function TaotaroOrderModal({
                 ` ／ 送らない ${rows.length - targets.length} 件`}
               {warnCount > 0 && (
                 <span style={{ color: C.warn, marginLeft: 8 }}>
-                  ⚠ 1688の最低数に届かない {warnCount} 件（このまま送れます）
+                  ⚠ 1688の最低数に届かない {warnCount} 件（タオタロウに断られます）
                 </span>
               )}
             </span>
@@ -445,7 +445,8 @@ function Row({ r, i, patch, pickSku, changeQty, minWarn }) {
           {minWarn && (
             <div style={{ fontSize: 12, color: C.warn, marginTop: 5 }}>
               ⚠ 1688の最低数は {minWarn.min} 個。同じページの合計が {minWarn.total} 個で、
-              あと {minWarn.short} 個足りません（注意だけです。このまま送れます）
+              あと {minWarn.short} 個足りません。この行はタオタロウに断られます
+              （ほかの行はそのまま発注されます）
               <button onClick={() => changeQty(i, Number(r.qty || 0) + minWarn.short)}
                 style={{ marginLeft: 8, fontSize: 11, padding: '2px 8px',
                   border: `1px solid ${C.key}`, color: C.key, background: '#fff',

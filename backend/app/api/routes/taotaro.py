@@ -676,8 +676,13 @@ def order_submit(req: SubmitRequest, db: Session = Depends(get_db)):
 
     # 途中で止まったときは、作られた分だけを記録する。捨てると
     # タオタロウには注文があるのに発注履歴が空、という状態になる
-    done = int(r.get("done") or len(goods_list))
-    req.items = sent[:done]
+    # 1行だけ弾かれて他は通った場合は、通った行だけを記録する。
+    # 「何件目まで」では表せないので、位置をそのまま受け取る
+    if r.get("failed"):
+        req.items = [sent[i] for i in (r.get("ok_index") or [])]
+    else:
+        done = int(r.get("done") or len(goods_list))
+        req.items = sent[:done]
 
     # 発注できたので、確かめた組み合わせと検品オプションを覚える。
     # 次からは自動で決まり、確認画面で選び直す手間が消える
@@ -738,8 +743,9 @@ def order_submit(req: SubmitRequest, db: Session = Depends(get_db)):
         ))
     db.commit()
 
-    return {"ordered": done, "sent": len(goods_list), "oids": oids,
-            "recorded": len(req.items), "error": r.get("error")}
+    return {"ordered": len(req.items), "sent": len(goods_list), "oids": oids,
+            "recorded": len(req.items), "error": r.get("error"),
+            "failed": r.get("failed") or []}
 
 
 @router.get("/qty-gaps")
