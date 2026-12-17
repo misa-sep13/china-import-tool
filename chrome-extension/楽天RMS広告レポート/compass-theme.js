@@ -61,19 +61,32 @@ function cpItems() {
     .filter(li => /ds-today/.test(li.className) && /ds-type-RAKUTEN/.test(li.className));
 }
 
-// 今日が期間内の「全店舗共通宣伝バナー」。1つに決まらなければ 'ambiguous'
+// 出すべき企画の「全店舗共通宣伝バナー」。
+// 期間中のものが最優先。まだ始まっていなくても、告知が解禁されて
+// 一覧に出ていれば先に出しておく（楽天はセール前から告知する。
+// 始まってから貼ると出遅れる）。1つに決まらなければ 'ambiguous'
 function cpTodaysTheme() {
   const today = new Date();
-  const hit = cpItems().filter((li) => {
-    if (li.getAttribute('data-design-always') === 'true') return false;
-    const title = (li.querySelector('.title') || {}).innerText || '';
-    if (!title.includes(CP_MARK)) return false;
+  const cands = cpItems().map((li) => {
+    if (li.getAttribute('data-design-always') === 'true') return null;
+    const title = ((li.querySelector('.title') || {}).innerText || '').trim();
+    if (!title.includes(CP_MARK)) return null;
     const p = cpPeriod((li.querySelector('.schedule') || {}).innerText);
-    return p && p.from <= today && today <= p.to;
-  });
-  const names = new Set(hit.map(li => (li.querySelector('.title').innerText || '').trim()));
+    return p ? { li, title, p } : null;
+  }).filter(Boolean);
+
+  const now = cands.filter(c => c.p.from <= today && today <= c.p.to);
+  const soon = cands.filter(c => c.p.from > today)
+    .sort((a, b) => a.p.from - b.p.from);
+  let pick = now;
+  if (!pick.length && soon.length) {
+    // 一番近い企画だけにする。先の企画まで混ぜない
+    const first = +soon[0].p.from;
+    pick = soon.filter(c => +c.p.from === first);
+  }
+  const names = new Set(pick.map(c => c.title));
   if (names.size !== 1) return names.size ? 'ambiguous' : null;
-  return hit[0];
+  return pick[0].li;
 }
 
 // 企画が無いときの定位置。楽天の常設バナー（「いつでも」）
