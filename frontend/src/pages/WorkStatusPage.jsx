@@ -37,6 +37,136 @@ const td = { padding: '6px 8px', borderTop: `1px solid ${C.line}`, fontSize: 12,
 const th = { padding: '6px 8px', textAlign: 'left', whiteSpace: 'nowrap',
   fontSize: 12, color: C.sub, background: '#f8fafc' }
 
+/**
+ * 1688のログイン認証番号の受け渡し。
+ *
+ * 1688はひと月ももたずにログインが切れる。認証番号はゆなさんの携帯に
+ * 届くので、外注さんは自分では入れられない。これまではチャットワークで
+ * 「ログインをお願いします」と頼み、ゆなさんが番号を書き、外注さんが
+ * 読みに来ていた（2026年の半年で20回以上、ほぼ毎週）。
+ *
+ * 外注さんはボタンを押すだけ、ゆなさんは届いた番号を入れるだけにする。
+ * 番号はその場限りなので、10分で画面から消す（古い番号を入れて
+ * 「通らない」と往復するのを防ぐため）。
+ */
+function LoginCodePanel({ cfg, me }) {
+  const [st, setSt] = useState(null)
+  const [code, setCode] = useState('')
+  const [busy, setBusy] = useState(false)
+  const [err, setErr] = useState('')
+
+  const load = useCallback(async () => {
+    try {
+      const r = await api.get('/work-status/login-code', cfg())
+      setSt(r.data)
+    } catch (e) {
+      // 取れなくても一覧の邪魔はしない
+    }
+  }, [cfg])
+
+  // 相手の操作が見えないと意味がないので、開いているあいだは見に行く。
+  // 返ってくるのは小さなJSONひとつ
+  useEffect(() => {
+    load()
+    const t = setInterval(load, 10000)
+    return () => clearInterval(t)
+  }, [load])
+
+  const ask = async (site) => {
+    setBusy(true); setErr('')
+    try {
+      const r = await api.post('/work-status/login-code/ask', { site }, cfg())
+      setSt(r.data)
+    } catch (e) {
+      setErr(e?.response?.data?.detail || 'お願いできませんでした')
+    }
+    setBusy(false)
+  }
+
+  const put = async () => {
+    const v = code.trim()
+    if (!v) return
+    setBusy(true); setErr('')
+    try {
+      const r = await api.post('/work-status/login-code', { code: v }, cfg())
+      setSt(r.data)
+      setCode('')
+    } catch (e) {
+      setErr(e?.response?.data?.detail || '入れられませんでした')
+    }
+    setBusy(false)
+  }
+
+  if (!st) return null
+  const sites = st.sites || []
+  const label = (sites.find(x => x.key === st.site) || {}).label || st.site
+  const waiting = st.waiting
+
+  return (
+    <div style={{ border: `1px solid ${waiting ? '#fca5a5' : C.line}`,
+      background: waiting ? '#fef2f2' : '#f8fafc',
+      borderRadius: 8, padding: '8px 10px', marginBottom: 10,
+      display: 'flex', gap: 10, alignItems: 'center', flexWrap: 'wrap' }}>
+      <b style={{ fontSize: 12, color: C.text }}>🔑 ログイン認証番号</b>
+
+      {/* 外注さん側。押すだけでゆなさんのLINEに飛ぶ */}
+      {me === 'staff' && sites.map(x => (
+        <button key={x.key} disabled={busy} onClick={() => ask(x.key)}
+          style={{ padding: '4px 10px', fontSize: 12, borderRadius: 6,
+            border: `1px solid ${C.line}`, background: '#fff',
+            cursor: busy ? 'default' : 'pointer' }}>
+          {x.label}をお願いする
+        </button>
+      ))}
+
+      {waiting && (
+        <span style={{ fontSize: 12, color: C.bad }}>
+          {label}の番号をお願い中です
+          {me === 'owner' && '（届いた番号を右に入れてください）'}
+        </span>
+      )}
+
+      {/* ゆなさん側。携帯に届いた番号をここに入れる */}
+      {me === 'owner' && (
+        <span style={{ display: 'flex', gap: 6, alignItems: 'center' }}>
+          <input value={code} onChange={e => setCode(e.target.value)}
+            onKeyDown={e => { if (e.key === 'Enter') put() }}
+            placeholder="届いた番号"
+            style={{ padding: '4px 8px', border: `1px solid ${C.line}`,
+              borderRadius: 6, fontSize: 13, width: 110 }} />
+          <button disabled={busy || !code.trim()} onClick={put}
+            style={{ padding: '4px 10px', fontSize: 12, borderRadius: 6,
+              border: 'none', background: C.key, color: '#fff',
+              cursor: busy ? 'default' : 'pointer' }}>
+            渡す
+          </button>
+        </span>
+      )}
+
+      {/* 届いた番号。外注さんはこれを見てログインする */}
+      {st.code && (
+        <span style={{ fontSize: 15, fontWeight: 700, letterSpacing: 2,
+          color: C.good, fontFamily: 'monospace' }}>
+          {st.code}
+        </span>
+      )}
+      {!st.code && !waiting && (
+        <span style={{ fontSize: 12, color: C.sub }}>
+          {me === 'staff' ? 'ログインが切れたら押してください'
+            : 'いまお願いは来ていません'}
+        </span>
+      )}
+      {st.stale && (
+        <span style={{ fontSize: 11, color: C.sub }}>
+          （前の番号は古いので消しました）
+        </span>
+      )}
+      {err && <span style={{ fontSize: 12, color: C.bad }}>{err}</span>}
+    </div>
+  )
+}
+
+
 export default function WorkStatusPage({ share = '', me = 'owner' }) {
   const [rows, setRows] = useState([])
   const [balls, setBalls] = useState([])
@@ -159,6 +289,9 @@ export default function WorkStatusPage({ share = '', me = 'owner' }) {
 
   return (
     <div>
+      {/* 1688のログインが切れたときの受け渡し。チャットワークを
+          行き来しなくて済むように、一覧の上に置く */}
+      <LoginCodePanel cfg={cfg} me={me} />
       <div style={{ display: 'flex', gap: 10, alignItems: 'center',
         flexWrap: 'wrap', marginBottom: 10 }}>
         <input value={q} onChange={e => setQ(e.target.value)}

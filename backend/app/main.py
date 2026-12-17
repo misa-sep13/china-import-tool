@@ -548,6 +548,9 @@ def _migrate():
          "ALTER TABLE secretary_forwards ADD COLUMN drive_url VARCHAR"),
         ("secretary_forwards","drive_file_id",
          "ALTER TABLE secretary_forwards ADD COLUMN drive_file_id VARCHAR"),
+        # 1688のログイン認証番号の受け渡し
+        ("order_settings","login_code_state",
+         "ALTER TABLE order_settings ADD COLUMN login_code_state TEXT"),
     ]
 
     inspector = inspect(engine)

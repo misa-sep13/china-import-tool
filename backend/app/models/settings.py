@@ -53,6 +53,12 @@ class OrderSettings(Base):
     # 配送依頼ごとに前回見た状態（JSON）。支払い待ちになった瞬間を
     # 知らせるために持つ。消えても次の巡回で入り直る
     send_order_states = Column(Text, nullable=True)
+    # 1688のログイン認証番号の受け渡し（JSON）。1688は週に一度ほど
+    # ログインが切れ、認証番号はゆなさんの携帯に届く。これまでは
+    # 外注さんがチャットワークで頼み、ゆなさんが番号を書き込み、
+    # 外注さんが読みに来ていた（2026年の半年で20回以上）。
+    # 頼んだことと番号をここに置き、どちらの画面にも出す
+    login_code_state = Column(Text, nullable=True)
     # タオタロウの営業日カレンダー（JSON）。春節など工場が止まる日を
     # 実際の日付で持ち、発注のリードタイムに足す。1日1回取り直す
     china_calendar = Column(Text, nullable=True)

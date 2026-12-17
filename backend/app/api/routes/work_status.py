@@ -11,6 +11,7 @@
 外注さんには合言葉つきのURLでこの一覧だけを見せる。合言葉で通るのは
 このAPIだけで、他の画面には一切届かない。
 """
+import logging
 from datetime import datetime, timezone
 from typing import Optional
 
@@ -23,6 +24,8 @@ from sqlalchemy.orm import Session
 from app.core.database import get_db
 from app.models.work_status import WorkStatus, WorkNote
 from app.services import chatwork
+
+logger = logging.getLogger(__name__)
 
 router = APIRouter(prefix="/work-status", tags=["work-status"])
 
@@ -398,3 +401,150 @@ def answer_note(row_id: int, note_id: int, data: AnswerIn,
             [_row_line(row), f"質問：{(n.body or '')[:150]}",
              f"答え：{n.answer[:300]}"])
     return _out(row)
+
+
+# ---------------------------------------------------------------- 認証番号
+#
+# 1688はひと月ももたずにログインが切れる。認証番号はゆなさんの携帯に
+# 届くので、外注さんは自分では入れない。これまではチャットワークで
+# 「ログインをお願いします」と頼み、ゆなさんが番号を書き、外注さんが
+# 読みに来ていた（2026年の半年で20回以上、ほぼ毎週）。
+#
+# ここに置くと、外注さんはシートのボタンを押すだけで済み、ゆなさんには
+# LINEが飛ぶ。番号を入れた瞬間に外注さんの画面に出るので、
+# チャットワークを行き来しなくてよくなる。
+#
+# 置き場は order_settings の login_code_state（JSON）。履歴は要らない。
+# 番号はその場限りのもので、残す意味がないため上書きしていく。
+
+# 1688とアリババは同じところ。外注さんは「アリババ」と呼ぶが、
+# 入口はひとつなので、ボタンも分けない
+LOGIN_SITES = [
+    {"key": "1688", "label": "1688（アリババ）"},
+]
+
+# 番号が使えるのはせいぜい数分。古いものを出したままにすると、
+# 前の番号を入れて「通らない」と往復することになる
+CODE_FRESH_SEC = 10 * 60
+
+
+def _login_state(db) -> tuple:
+    """(OrderSettings の行, 中身の辞書) を返す。行が無ければ作る。"""
+    from app.models.settings import OrderSettings
+    row = db.query(OrderSettings).first()
+    if row is None:
+        row = OrderSettings()
+        db.add(row)
+        db.commit()
+        db.refresh(row)
+    try:
+        import json as _json
+        d = _json.loads(getattr(row, "login_code_state", "") or "{}")
+    except Exception:
+        d = {}
+    return row, (d if isinstance(d, dict) else {})
+
+
+def _login_out(d: dict) -> dict:
+    now = datetime.now(timezone.utc)
+    code = (d.get("code") or "").strip()
+    stale = False
+    if code and d.get("code_at"):
+        try:
+            got = datetime.fromisoformat(d["code_at"])
+            stale = (now - got).total_seconds() > CODE_FRESH_SEC
+        except Exception:
+            stale = False
+    return {
+        "site": d.get("site") or "",
+        "asked_at": d.get("asked_at") or None,
+        # 番号が入る前は「お願い中」。ゆなさんの画面では、これが
+        # 出ているあいだ入力欄を開いておく
+        "waiting": bool(d.get("asked_at")) and not code,
+        # 古い番号は出さない。前の番号で入ろうとして弾かれるのを防ぐ
+        "code": "" if (stale or not code) else code,
+        "code_at": d.get("code_at") or None,
+        "stale": stale,
+        "sites": LOGIN_SITES,
+    }
+
+
+class LoginAskIn(BaseModel):
+    site: Optional[str] = "1688"
+
+
+class LoginCodeIn(BaseModel):
+    code: Optional[str] = ""
+
+
+@router.get("/login-code")
+def login_code_get(db: Session = Depends(get_db)):
+    """いまの状態。外注さんの画面もゆなさんの画面も同じものを見る。"""
+    _, d = _login_state(db)
+    return _login_out(d)
+
+
+@router.post("/login-code/ask")
+def login_code_ask(data: LoginAskIn, background_tasks: BackgroundTasks = None,
+                   db: Session = Depends(get_db)):
+    """認証番号をお願いする。外注さんが押す。
+
+    押した時点で前の番号は消す。残しておくと、古い番号が
+    「もう届いている」ように見えてしまう。
+    """
+    import json as _json
+    row, d = _login_state(db)
+    site = (data.site or "1688").strip()
+    if site not in [s["key"] for s in LOGIN_SITES]:
+        site = "1688"
+    label = next(s["label"] for s in LOGIN_SITES if s["key"] == site)
+    d = {"site": site,
+         "asked_at": datetime.now(timezone.utc).isoformat(),
+         "code": "", "code_at": None}
+    row.login_code_state = _json.dumps(d, ensure_ascii=False)
+    db.commit()
+    if background_tasks is not None:
+        background_tasks.add_task(_login_ask_notify, label)
+    return _login_out(d)
+
+
+def _login_ask_notify(label: str) -> None:
+    """ゆなさんへ。LINEとチャットワークの両方に出す。
+
+    LINEは手元に届くので気づける。チャットワークにも残すのは、
+    あとから「いつ頼まれたか」をたどれるようにするため。
+    """
+    from app.services import secretary_line
+    try:
+        if secretary_line.is_configured():
+            secretary_line.push(
+                f"🔑 {label}の認証番号をお願いします\n"
+                f"届いた番号を状況確認シートに入れてください。")
+    except Exception as e:
+        logger.warning(f"[login-code] LINEに送れません: {e}")
+    try:
+        chatwork.notify_work(f"{label}のログイン認証番号のお願い",
+                             ["外注さんが待っています。",
+                              "届いた番号を状況確認シートに入れてください。"])
+    except Exception as e:
+        logger.warning(f"[login-code] チャットワークに送れません: {e}")
+
+
+@router.post("/login-code")
+def login_code_put(data: LoginCodeIn, request: Request,
+                   db: Session = Depends(get_db)):
+    """届いた番号を入れる。ゆなさんだけ。
+
+    外注さんの画面（合言葉つき）からは入れさせない。番号は
+    ゆなさんの携帯にしか届かないので、入れられるのは本人だけ。
+    """
+    if _is_share(request):
+        raise HTTPException(403, "番号を入れられるのはゆなさんだけです")
+    import json as _json
+    row, d = _login_state(db)
+    code = (data.code or "").strip()
+    d["code"] = code
+    d["code_at"] = datetime.now(timezone.utc).isoformat() if code else None
+    row.login_code_state = _json.dumps(d, ensure_ascii=False)
+    db.commit()
+    return _login_out(d)
