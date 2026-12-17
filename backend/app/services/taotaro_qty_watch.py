@@ -175,7 +175,10 @@ def find_gaps(db: Session, days: int = WATCH_DAYS) -> list:
         if mine is None:
             # ツールを通さずタオタロウの画面で頼んだ分。知らせても直せない
             continue
-        if mine == qty:
+        if mine >= qty:
+            # ツールのほうが多いのは、タオタロウを通さず工場へ直に頼んだ
+            # 分（a028_1のアルミ仕様200個）がほとんど。見張りたいのは
+            # 向こうで数を増やされたときなので、少ないときだけ知らせる
             continue
         out.append({"sku": sku, "name": names.get(sku, ""), "day": day,
                     "taotaro": qty, "tool": mine, "gap": qty - mine})
