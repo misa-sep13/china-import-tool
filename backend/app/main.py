@@ -40,6 +40,7 @@ from app.api.routes import product_drafts as product_draft_routes
 from app.api.routes import import_permits as import_permit_routes
 from app.api.routes import automations as automation_routes
 from app.api.routes import chatwork as chatwork_routes
+from app.api.routes import qty_asks as qty_ask_routes
 from app.api.routes import secretary as secretary_routes
 from app.models import automation_run as automation_run_models
 from app.models import invoice as invoice_models
@@ -88,6 +89,7 @@ from app.models import secretary as secretary_models
 from app.models import amazon_money as amazon_money_models
 from app.models import market_trend as market_trend_models
 from app.models import amazon_serp as amazon_serp_models
+from app.models import qty_ask as qty_ask_models  # noqa: F401
 
 def _migrate():
     from sqlalchemy import text, inspect
@@ -2864,6 +2866,7 @@ from app.api.routes import rakuten_growth
 app.include_router(rakuten_growth.router, prefix="/api")
 app.include_router(import_permit_routes.router, prefix="/api")
 app.include_router(chatwork_routes.router, prefix="/api")
+app.include_router(qty_ask_routes.router, prefix="/api")
 app.include_router(secretary_routes.router, prefix="/api")
 app.include_router(research_routes.router, prefix="/api")
 app.include_router(wholesale.router, prefix="/api")

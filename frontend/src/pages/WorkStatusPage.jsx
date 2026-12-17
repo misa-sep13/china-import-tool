@@ -167,6 +167,132 @@ function LoginCodePanel({ cfg, me }) {
 }
 
 
+/**
+ * 「初回発注数とVINEの確認」に答える欄。ゆなさんの画面だけに出す。
+ *
+ * これまでは外注さんがチャットワークで聞き、ゆなさんが引用返信で数を
+ * 書き、外注さんがそれを読んでリサーチシートに手で入れていた。
+ * ここで答えると、リサーチシートがその枠を開いたときに自分で取り込む。
+ * 携帯から答えることが多いので、横に広げず縦に積む。
+ */
+function QtyAskPanel({ cfg }) {
+  const [items, setItems] = useState([])
+  const [val, setVal] = useState({})     // {askId: {kidKey: {qty, vine}}}
+  const [note, setNote] = useState({})
+  const [busy, setBusy] = useState(0)
+  const [err, setErr] = useState('')
+
+  const load = useCallback(async () => {
+    try {
+      const r = await api.get('/qty-asks', cfg({ params: { open_only: 1 } }))
+      setItems(r.data.items || [])
+    } catch (e) {
+      // 取れなくても一覧の邪魔はしない
+    }
+  }, [cfg])
+
+  useEffect(() => {
+    load()
+    const t = setInterval(load, 30000)
+    return () => clearInterval(t)
+  }, [load])
+
+  const setKid = (id, key, patch) => setVal(v => ({
+    ...v, [id]: { ...(v[id] || {}), [key]: { ...((v[id] || {})[key] || {}), ...patch } },
+  }))
+
+  const send = async (a) => {
+    setBusy(a.id); setErr('')
+    try {
+      await api.post(`/qty-asks/${a.id}/answer`,
+        { answers: val[a.id] || {}, note: note[a.id] || '' }, cfg())
+      setItems(xs => xs.filter(x => x.id !== a.id))
+    } catch (e) {
+      setErr(e?.response?.data?.detail || '答えを送れませんでした')
+    }
+    setBusy(0)
+  }
+
+  const drop = async (a) => {
+    if (!window.confirm(`${a.sku || a.name} の質問を取り下げます。よろしいですか？`)) return
+    try {
+      await api.post(`/qty-asks/${a.id}/cancel`, {}, cfg())
+      setItems(xs => xs.filter(x => x.id !== a.id))
+    } catch (e) {
+      setErr(e?.response?.data?.detail || '取り下げられませんでした')
+    }
+  }
+
+  if (!items.length) return null
+  return (
+    <div style={{ border: '1px solid #fca5a5', background: '#fef2f2',
+      borderRadius: 8, padding: '8px 10px', marginBottom: 10 }}>
+      <b style={{ fontSize: 13, color: C.text }}>
+        ❓ 初回発注数とVINEの確認（{items.length}件）
+      </b>
+      <div style={{ fontSize: 11, color: C.sub, marginBottom: 6 }}>
+        答えるとリサーチシートの「初回」「VINE」欄に自動で入ります
+      </div>
+      {items.map(a => (
+        <div key={a.id} style={{ background: '#fff', border: `1px solid ${C.line}`,
+          borderRadius: 6, padding: 8, marginBottom: 8 }}>
+          <div style={{ fontSize: 13, fontWeight: 700, color: C.text }}>
+            {a.sku && <span style={{ marginRight: 6 }}>{a.sku}</span>}{a.name}
+          </div>
+          <div style={{ fontSize: 12, color: C.sub, margin: '2px 0 6px' }}>
+            {a.price ? `売価 ${Number(a.price).toLocaleString()}円` : ''}
+            {a.unit ? `　1688単価 ${a.unit}元` : ''}
+            {a.asin && (<>　<a href={`https://www.amazon.co.jp/dp/${a.asin}`}
+              target="_blank" rel="noreferrer">競合</a></>)}
+          </div>
+          {a.kids.map(k => {
+            const cur = ((val[a.id] || {})[k.key || '']) || {}
+            return (
+              <div key={k.key || '_'} style={{ display: 'flex', gap: 8,
+                alignItems: 'center', flexWrap: 'wrap', marginBottom: 4 }}>
+                <span style={{ fontSize: 12, minWidth: 90 }}>
+                  {k.label || '本体'}
+                  {k.cn && <span style={{ color: C.sub }}>（{k.cn}）</span>}
+                </span>
+                <input type="number" inputMode="numeric" min="0" placeholder="初回"
+                  value={cur.qty ?? ''}
+                  onChange={e => setKid(a.id, k.key || '', { qty: e.target.value })}
+                  style={{ width: 70, padding: '4px 6px', fontSize: 14,
+                    border: `1px solid ${C.line}`, borderRadius: 6 }} />
+                <span style={{ fontSize: 12 }}>個</span>
+                <label style={{ fontSize: 12, display: 'flex', alignItems: 'center', gap: 3 }}>
+                  <input type="checkbox" checked={!!cur.vine}
+                    onChange={e => setKid(a.id, k.key || '', { vine: e.target.checked })} />
+                  VINE
+                </label>
+              </div>
+            )
+          })}
+          <input value={note[a.id] || ''} placeholder="一言（任意）例：圧縮＆3.3cm以下を備考へ"
+            onChange={e => setNote(n => ({ ...n, [a.id]: e.target.value }))}
+            style={{ width: '100%', boxSizing: 'border-box', padding: '4px 8px',
+              fontSize: 12, border: `1px solid ${C.line}`, borderRadius: 6,
+              margin: '4px 0 6px' }} />
+          <div style={{ display: 'flex', gap: 8 }}>
+            <button disabled={busy === a.id} onClick={() => send(a)}
+              style={{ padding: '5px 14px', fontSize: 13, borderRadius: 6,
+                border: 'none', background: C.key, color: '#fff' }}>
+              答える
+            </button>
+            <button onClick={() => drop(a)}
+              style={{ padding: '5px 10px', fontSize: 12, borderRadius: 6,
+                border: `1px solid ${C.line}`, background: '#fff', color: C.sub }}>
+              取り下げ
+            </button>
+          </div>
+        </div>
+      ))}
+      {err && <div style={{ fontSize: 12, color: C.bad }}>{err}</div>}
+    </div>
+  )
+}
+
+
 export default function WorkStatusPage({ share = '', me = 'owner' }) {
   const [rows, setRows] = useState([])
   const [balls, setBalls] = useState([])
@@ -292,6 +418,8 @@ export default function WorkStatusPage({ share = '', me = 'owner' }) {
       {/* 1688のログインが切れたときの受け渡し。チャットワークを
           行き来しなくて済むように、一覧の上に置く */}
       <LoginCodePanel cfg={cfg} me={me} />
+      {/* 答えるのはゆなさんだけ。外注さんの画面には出さない */}
+      {me === 'owner' && <QtyAskPanel cfg={cfg} />}
       <div style={{ display: 'flex', gap: 10, alignItems: 'center',
         flexWrap: 'wrap', marginBottom: 10 }}>
         <input value={q} onChange={e => setQ(e.target.value)}
