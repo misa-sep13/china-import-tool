@@ -786,6 +786,7 @@ class RakutenProductIn(BaseModel):
     rakuten_item_url: Optional[str] = None
     rakuten_sku_id:   Optional[str] = None
     supplier:         Optional[str] = None
+    amazon_sku:       Optional[str] = None
     standard_stock:   int = 0
     stock:            int = 0
     inbound:          int = 0

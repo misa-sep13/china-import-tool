@@ -104,6 +104,20 @@ def _tool_qty(db: Session, keys) -> dict:
     skus = {k.split("|")[0] for k in keys}
     if not skus:
         return {}
+    # 同じ商品を楽天とAmazonで別の番号で持っていることがある
+    # （楽天y143＝Amazon a028_1）。1688へは片方の番号でまとめて頼むので、
+    # タオタロウの1行に両方の発注が入る。相方の発注も同じ鍵に足す
+    linked: dict = {}      # 相方のSKU → タオタロウに出ている番号
+    for p in (db.query(RakutenProduct)
+              .filter(RakutenProduct.amazon_sku.isnot(None)).all()):
+        a = (p.amazon_sku or "").strip()
+        if not a or a == p.sku:
+            continue
+        if p.sku in skus:
+            linked[a] = p.sku          # out_id が楽天側
+        elif a in skus:
+            linked[p.sku] = a          # out_id がAmazon側
+    skus = skus | set(linked)
     # 入数は、Amazonの発注はAmazonの商品マスタ、楽天の発注は楽天の
     # 商品マスタで見る。同じSKUが両方にあり入数が違うことがある
     # （母乳パッドはAmazonが10枚入り、楽天が単品）
@@ -120,14 +134,14 @@ def _tool_qty(db: Session, keys) -> dict:
         if not r.ordered_at:
             continue
         day = r.ordered_at.astimezone(JST).date().isoformat()
-        key = f"{r.sku}|{day}"
+        key = f"{linked.get(r.sku, r.sku)}|{day}"
         out[key] = out.get(key, 0) + int(r.qty or 0) * units_az.get(r.sku, 1)
     for r in (db.query(RakutenOrderHistory)
               .filter(RakutenOrderHistory.is_deleted == False,  # noqa: E712
                       RakutenOrderHistory.sku.in_(skus)).all()):
         if not r.ordered_at:
             continue
-        key = f"{r.sku}|{r.ordered_at.isoformat()}"
+        key = f"{linked.get(r.sku, r.sku)}|{r.ordered_at.isoformat()}"
         out[key] = out.get(key, 0) + int(r.qty or 0) * units_ra.get(r.sku, 1)
     return out
 

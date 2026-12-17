@@ -102,6 +102,13 @@ export default function TaotaroOrderModal({
           })),
         })
         if (!alive) return
+        // 本体のASIN（origin_sku ごと）。付属品は自分のASINを持たないので、
+        // これが無いとFBAの印が付かず、タオタロウでは普通の荷物として
+        // 扱われてしまう（本体だけFBA、袋は違う、という形になる）
+        const parentAsin = {}
+        r.data.items.forEach(x => {
+          if (x.asin && x.origin_sku) parentAsin[x.origin_sku] = x.asin
+        })
         setRows(r.data.items.map(x => ({
           ...x,
           skuId: (x.chosen && x.chosen.sku_id) || '',
@@ -111,7 +118,8 @@ export default function TaotaroOrderModal({
           // （毎回手で書くと、書き忘れた便が普通の配送で来てしまう）
           // FBA納品。Amazon（ASINあり）は既定で入れるが、外せるようにする。
           // 一時的に自宅へ送ってもらう、ということがあるため
-          fba: !!x.asin,
+          // 付属品は本体に合わせる。本体がAmazon行きなら付属品もFBA
+          fba: !!x.asin || !!parentAsin[x.origin_sku],
           // 航空便の行だけ「航空便用」を備考の先頭に入れる。
           // 船便は既定の送り方なので、わざわざ書くと全行に付いてしまい、
           // 「ケースのみ購入」のような本当に伝えたい指示が埋もれる。

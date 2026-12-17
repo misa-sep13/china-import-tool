@@ -26,6 +26,10 @@ class RakutenProduct(Base):
     rakuten_item_url = Column(String)           # 在庫管理番号（社内管理用）
     rakuten_sku_id   = Column(String)           # 楽天SKU管理番号（半角32文字: y60_4_black形式）
     supplier         = Column(String)           # 仕入先
+    # 同じ商品をAmazonでも売っているときの、向こうの管理番号。
+    # 楽天のy143とAmazonのa028_1のように番号が違うため、1688へは
+    # 片方の番号でまとめて頼むことがある。数を突き合わせるときに要る
+    amazon_sku       = Column(String, nullable=True)
     standard_stock   = Column(Integer, default=0)  # 発注済2（DB互換のため旧standard_stock列を利用）
     # 在庫
     stock        = Column(Integer, default=0)    # 実在庫（手持ち）
