@@ -10884,7 +10884,7 @@ if(FIREBASE_CONFIG.databaseURL){
   const PLAN_POLL = {};
   function planText(p){
     if(!p) return '';
-    if(p.status === 'building') return '組んでいます（1〜2分）…';
+    if(p.status === 'waiting') return 'クロコの番を待っています（毎時45分ごろ、9時台〜22時台に組みます）';
     if(p.status === 'failed') return '組めませんでした：' + (p.error || '');
     if(p.status === 'applied') return '欄に入れました';
     return '';
@@ -10898,10 +10898,10 @@ if(FIREBASE_CONFIG.databaseURL){
         const p = r.ok ? await r.json() : null;
         const before = (PLANS[rid] || {}).status;
         if(p) PLANS[rid] = p;
-        if(p && p.status === 'building'){ pollPlan(rid); return; }
+        if(p && p.status === 'waiting'){ pollPlan(rid); return; }
         if(p && p.status !== before) render();
       }catch(e){ pollPlan(rid); }
-    }, 8000);
+    }, 60000);   // クロコは1時間おきなので、1分ごとに見れば十分
   }
   async function loadPlans(){
     if(!API_BASE) return;
@@ -10909,7 +10909,7 @@ if(FIREBASE_CONFIG.databaseURL){
       const r = await fetch(API_BASE + '/product-plans', {headers: apiHeaders()});
       if(!r.ok) return;
       PLANS = await r.json() || {};
-      Object.keys(PLANS).forEach(k => { if(PLANS[k].status === 'building') pollPlan(k); });
+      Object.keys(PLANS).forEach(k => { if(PLANS[k].status === 'waiting') pollPlan(k); });
       render();
     }catch(e){ /* 案が読めなくてもシートは使える */ }
   }
@@ -10968,10 +10968,11 @@ if(FIREBASE_CONFIG.databaseURL){
     const top = el('div', 'croco-top');
     top.appendChild(el('span', null, '🐊 商品構成（クロコの案）'));
     const btn = el('button', 'mini', p ? '組み直す' : '構成を組ませる');
-    btn.title = '管理者からのコメント・競合・1688の選択肢から、子（色・セット）・中国語名・付属品の案を作ります';
-    btn.disabled = !comment || (p && p.status === 'building');
+    btn.title = '管理者からのコメント・競合・1688の選択肢から、子（色・セット）・中国語名・付属品の案を作ります（クロコが毎時45分ごろに組みます）';
+    btn.disabled = !comment || (p && p.status === 'waiting');
     btn.addEventListener('click', async () => {
       btn.disabled = true; btn.textContent = '頼んでいます…';
+      // 頼みを置くだけ。組むのは次にクロコが回ったとき
       try{
         // コメントを入れた直後だと、サーバーにまだ届いていないことがある
         if(SHEET_API){
