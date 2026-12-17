@@ -8227,9 +8227,10 @@ if(FIREBASE_CONFIG.databaseURL){
         return lines.join('\n');
       };
 
-      // 聞く。答えはゆなさんが状況確認シートで入れ、ここへ戻ってくる。
+      // 聞く。ゆなさんが状況確認シートで答えると、その数でそのまま
+      // 初回発注まで進む（サーバーの services/qty_order.py）。
       // 前はチャットワークに文章で送るだけで、返ってきた数を外注さんが
-      // 読んで下の「初回」「VINE」欄に手で入れていた
+      // 読んで発注画面に手で打っていた
       const qtyKids = () => {
         const names = (research.titleChildren || [])
           .map(c => (splitKidName(c.name) || '').trim()).filter(Boolean);
@@ -8245,7 +8246,9 @@ if(FIREBASE_CONFIG.databaseURL){
         // 送ると相手に通知が飛ぶ。取り消せないので、送る前に中身を見せる
         if(!ask('次の内容をゆなさんに聞きます（Chatwork「' + who + '」とLINEに届きます）。\n\n'
           + body.replace(/\[\/?info\]|\[\/?title\]/g, '')
-          + '\n\n答えが入ると、この枠の「初回」「VINE」欄に自動で入ります。よろしいですか？')) return;
+          + '\n\nゆなさんが答えると、その数でそのまま初回発注されます。'
+          + '\n先に❶出品の準備と❷商品マスタ登録を済ませておいてください（後からでも、済んだら発注されます）。'
+          + '\nよろしいですか？')) return;
         const row0 = (research.rows || [])[0] || {};
         const p0 = ((row0.parts || [])[0] || {}).price;
         qtyBtn.disabled = true;
@@ -8266,59 +8269,13 @@ if(FIREBASE_CONFIG.databaseURL){
         })
           .then(r => r.json().then(j => ({ok: r.ok, j})))
           .then(({ok, j}) => {
-            qtyStatus.textContent = ok ? '聞きました。答えが入ったらこの欄に入ります'
+            qtyStatus.textContent = ok ? '聞きました。答えが出たらそのまま発注されます（結果はチャットワークに出ます）'
               : ('送れませんでした：' + (j.detail || ''));
           })
           .catch(() => { qtyStatus.textContent = 'サーバーに繋がりませんでした'; })
           .finally(() => { qtyBtn.disabled = false; });
       });
 
-      // ゆなさんの答えを取り込む。枠を開いたときに見に行き、
-      // まだ入れていない答えがあれば欄に入れて保存する。
-      // 欄の値はいつもの入力と同じ道（input/change）で変えるので、
-      // 合計の表示や保存もそのまま動く
-      const applyQtyAnswers = () => {
-        if(!API_BASE || !research.id) return;
-        fetch(API_BASE + '/qty-asks?unapplied=1&research_id='
-          + encodeURIComponent(String(research.id)), {headers: apiHeaders()})
-          .then(r => r.ok ? r.json() : {items: []})
-          .then(d => {
-            const items = (d.items || []).filter(x => x.answer);
-            if(!items.length) return;
-            // 新しい答えを優先する（一覧は新しい順）
-            const a = items[0];
-            if(!research.firstQty || typeof research.firstQty !== 'object') research.firstQty = {};
-            if(!research.vine || typeof research.vine !== 'object') research.vine = {};
-            const got = [];
-            Object.keys(a.answer).forEach(k => {
-              const v = a.answer[k] || {};
-              if(v.qty != null) research.firstQty[k] = Number(v.qty) || 0;
-              research.vine[k] = !!v.vine;
-              panel.querySelectorAll('input[data-fq-key]').forEach(q => {
-                if(q.dataset.fqKey !== k || v.qty == null) return;
-                q.value = String(v.qty);
-                q.dispatchEvent(new Event('input'));
-              });
-              panel.querySelectorAll('input[data-vine-key]').forEach(c => {
-                if(c.dataset.vineKey !== k) return;
-                c.checked = !!v.vine;
-                c.dispatchEvent(new Event('change'));
-              });
-              got.push((k || '本体') + ' ' + (v.qty == null ? '—' : v.qty + '個')
-                + (v.vine ? '・VINE' : ''));
-            });
-            scheduleSave();
-            qtyStatus.textContent = 'ゆなさんの答えを入れました：' + got.join(' ／ ')
-              + (a.note ? '（' + a.note + '）' : '');
-            // 入れ終わった印。全部に付ける（古い答えを次に入れ直さないように）
-            items.forEach(x => {
-              fetch(API_BASE + '/qty-asks/' + x.id + '/applied', {
-                method: 'POST', headers: apiHeaders()}).catch(() => {});
-            });
-          })
-          .catch(() => { /* 取れなくても画面は止めない */ });
-      };
-      applyQtyAnswers();
 
       panel.appendChild(el('div', 'reg-sec', '6. 進める（❶→❹の順に押します）'));
       let ptSuggest = null;
@@ -10675,7 +10632,6 @@ if(FIREBASE_CONFIG.databaseURL){
         q.placeholder = '初回';
         q.title = 'この色を初回に何個発注するか';
         q.value = (research.firstQty[k] == null ? '' : research.firstQty[k]);
-        q.dataset.fqKey = k;      // ゆなさんの答えを取り込むときの目印
         q.addEventListener('input', () => {
           const v = q.value.trim();
           research.firstQty[k] = v === '' ? null : (Number(v) || 0);
@@ -10690,7 +10646,6 @@ if(FIREBASE_CONFIG.databaseURL){
         const vc = document.createElement('input');
         vc.type = 'checkbox';
         vc.checked = !!research.vine[k];
-        vc.dataset.vineKey = k;
         vc.addEventListener('change', () => {
           research.vine[k] = vc.checked; drawTotal(); scheduleSave();
         });
@@ -10724,7 +10679,6 @@ if(FIREBASE_CONFIG.databaseURL){
       q1.placeholder = '初回';
       q1.title = '初回に何個発注するか';
       q1.value = (research.firstQty[''] == null ? '' : research.firstQty['']);
-      q1.dataset.fqKey = '';
       q1.addEventListener('input', () => {
         const v = q1.value.trim();
         research.firstQty[''] = v === '' ? null : (Number(v) || 0);
@@ -10737,7 +10691,6 @@ if(FIREBASE_CONFIG.databaseURL){
       const vc1 = document.createElement('input');
       vc1.type = 'checkbox';
       vc1.checked = !!research.vine[''];
-      vc1.dataset.vineKey = '';
       vc1.addEventListener('change', () => {
         research.vine[''] = vc1.checked; scheduleSave();
       });

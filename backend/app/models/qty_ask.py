@@ -7,13 +7,8 @@ class QtyAsk(Base):
     """「初回発注数とVINEの確認」1回ぶん。聞いたことと、その答え。
 
     これまでは外注さんがチャットワークで聞き、ゆなさんが引用返信で
-    数を書き、外注さんがそれを読んでリサーチシートの「初回」「VINE」欄に
-    手で入れていた。最後の転記が外注さんの仕事を縛っていたので、
-    答えをここに置き、シートが自分で取り込むようにする。
-
-    シートの欄へサーバーから直接書かないのは、シートが全体を1つの
-    JSONとして丸ごと上書き保存しているため。外注さんが開いたままだと
-    次の自動保存で消される。シートの側が読みに来て、自分で入れる。
+    数を書き、外注さんがそれを読んで発注画面に手で打っていた。
+    答えた数でそのまま初回発注まで進める（services/qty_order.py）。
     """
     __tablename__ = "qty_asks"
 
@@ -30,7 +25,16 @@ class QtyAsk(Base):
     note = Column(Text)                       # 答えに添える一言
     asked_at = Column(DateTime(timezone=True), server_default=func.now())
     answered_at = Column(DateTime(timezone=True), nullable=True)
-    # シートが取り込んだ時刻。入っていないものだけシートに知らせる
+    # 使っていない（シートへ書き戻していた頃の名残。列は消さずに置く）
     applied_at = Column(DateTime(timezone=True), nullable=True)
+    # 答えた数で初回発注まで進める。その進み具合。
+    #   ""               まだ（答えが無い）
+    #   waiting_master   商品マスタ登録（❷）待ち。10分おきに見直す
+    #   ordering         送っている最中（二重に送らないための札）
+    #   ordered          発注した
+    #   stopped          止まった。自動では送り直さない（二重発注を防ぐ）
+    order_state = Column(String, default="", index=True)
+    order_note = Column(Text)                 # 止まった理由・発注の中身
+    ordered_at = Column(DateTime(timezone=True), nullable=True)
     # 取り下げ（採用をやめた等）。一覧から外す
     is_cancelled = Column(Integer, default=0)

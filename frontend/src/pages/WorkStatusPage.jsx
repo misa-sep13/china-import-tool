@@ -171,12 +171,14 @@ function LoginCodePanel({ cfg, me }) {
  * 「初回発注数とVINEの確認」に答える欄。ゆなさんの画面だけに出す。
  *
  * これまでは外注さんがチャットワークで聞き、ゆなさんが引用返信で数を
- * 書き、外注さんがそれを読んでリサーチシートに手で入れていた。
- * ここで答えると、リサーチシートがその枠を開いたときに自分で取り込む。
+ * 書き、外注さんがそれを読んで発注画面に手で打っていた。
+ * ここで答えると、その数でそのまま初回発注まで進む。
+ * 商品マスタ登録がまだのもの・発注で止まったものも、ここに残して見せる。
  * 携帯から答えることが多いので、横に広げず縦に積む。
  */
 function QtyAskPanel({ cfg }) {
   const [items, setItems] = useState([])
+  const [probs, setProbs] = useState([])  // 登録待ち・止まったもの
   const [val, setVal] = useState({})     // {askId: {kidKey: {qty, vine}}}
   const [note, setNote] = useState({})
   const [busy, setBusy] = useState(0)
@@ -184,8 +186,12 @@ function QtyAskPanel({ cfg }) {
 
   const load = useCallback(async () => {
     try {
-      const r = await api.get('/qty-asks', cfg({ params: { open_only: 1 } }))
+      const [r, p] = await Promise.all([
+        api.get('/qty-asks', cfg({ params: { open_only: 1 } })),
+        api.get('/qty-asks', cfg({ params: { problems: 1 } })),
+      ])
       setItems(r.data.items || [])
+      setProbs(p.data.items || [])
     } catch (e) {
       // 取れなくても一覧の邪魔はしない
     }
@@ -202,11 +208,21 @@ function QtyAskPanel({ cfg }) {
   }))
 
   const send = async (a) => {
+    // 答えるとそのまま発注される。お金が動くので、数を並べて確かめる
+    const v = val[a.id] || {}
+    const lines = a.kids.map(k => {
+      const c = v[k.key || ''] || {}
+      return `・${k.label || '本体'}　${c.qty ? c.qty + '個' : '0個（頼まない）'}${c.vine ? '・VINE' : ''}`
+    })
+    if (!window.confirm(`${a.sku || ''} ${a.name}\n${lines.join('\n')}\n\n`
+      + 'この数でタオタロウへ初回発注します。よろしいですか？\n'
+      + '（商品マスタ登録がまだなら、済んだ時点で発注されます）')) return
     setBusy(a.id); setErr('')
     try {
       await api.post(`/qty-asks/${a.id}/answer`,
-        { answers: val[a.id] || {}, note: note[a.id] || '' }, cfg())
+        { answers: v, note: note[a.id] || '' }, cfg())
       setItems(xs => xs.filter(x => x.id !== a.id))
+      setTimeout(load, 4000)   // 発注の結果（待ち・止まった）を拾い直す
     } catch (e) {
       setErr(e?.response?.data?.detail || '答えを送れませんでした')
     }
@@ -223,15 +239,37 @@ function QtyAskPanel({ cfg }) {
     }
   }
 
-  if (!items.length) return null
+  if (!items.length && !probs.length) return null
   return (
+    <>
+    {!!probs.length && (
+      <div style={{ border: '1px solid #fcd34d', background: '#fffbeb',
+        borderRadius: 8, padding: '8px 10px', marginBottom: 10 }}>
+        <b style={{ fontSize: 13, color: C.text }}>⏳ 初回発注がまだのもの（{probs.length}件）</b>
+        {probs.map(a => (
+          <div key={a.id} style={{ fontSize: 12, marginTop: 6, background: '#fff',
+            border: `1px solid ${C.line}`, borderRadius: 6, padding: 6 }}>
+            <b>{a.sku} {a.name}</b>
+            <span style={{ marginLeft: 6, color: a.order_state === 'stopped' ? C.bad : C.warn }}>
+              {a.order_state === 'stopped' ? '止まりました' : '登録待ち（済んだら自動で発注）'}
+            </span>
+            <div style={{ color: C.sub, marginTop: 2 }}>{a.order_note}</div>
+            <button onClick={() => drop(a)} style={{ marginTop: 4, padding: '2px 8px',
+              fontSize: 11, borderRadius: 6, border: `1px solid ${C.line}`, background: '#fff' }}>
+              {a.order_state === 'stopped' ? '片付ける（発注画面で頼んだ）' : '取り下げ'}
+            </button>
+          </div>
+        ))}
+      </div>
+    )}
+    {!!items.length && (
     <div style={{ border: '1px solid #fca5a5', background: '#fef2f2',
       borderRadius: 8, padding: '8px 10px', marginBottom: 10 }}>
       <b style={{ fontSize: 13, color: C.text }}>
         ❓ 初回発注数とVINEの確認（{items.length}件）
       </b>
       <div style={{ fontSize: 11, color: C.sub, marginBottom: 6 }}>
-        答えるとリサーチシートの「初回」「VINE」欄に自動で入ります
+        答えるとその数でそのまま初回発注されます
       </div>
       {items.map(a => (
         <div key={a.id} style={{ background: '#fff', border: `1px solid ${C.line}`,
@@ -268,7 +306,7 @@ function QtyAskPanel({ cfg }) {
               </div>
             )
           })}
-          <input value={note[a.id] || ''} placeholder="一言（任意）例：圧縮＆3.3cm以下を備考へ"
+          <input value={note[a.id] || ''} placeholder="タオタロウへの備考（任意）例：圧縮して3.3cm以下に"
             onChange={e => setNote(n => ({ ...n, [a.id]: e.target.value }))}
             style={{ width: '100%', boxSizing: 'border-box', padding: '4px 8px',
               fontSize: 12, border: `1px solid ${C.line}`, borderRadius: 6,
@@ -277,7 +315,7 @@ function QtyAskPanel({ cfg }) {
             <button disabled={busy === a.id} onClick={() => send(a)}
               style={{ padding: '5px 14px', fontSize: 13, borderRadius: 6,
                 border: 'none', background: C.key, color: '#fff' }}>
-              答える
+              答えて発注する
             </button>
             <button onClick={() => drop(a)}
               style={{ padding: '5px 10px', fontSize: 12, borderRadius: 6,
@@ -289,6 +327,8 @@ function QtyAskPanel({ cfg }) {
       ))}
       {err && <div style={{ fontSize: 12, color: C.bad }}>{err}</div>}
     </div>
+    )}
+    </>
   )
 }
 

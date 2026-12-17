@@ -553,6 +553,13 @@ def _migrate():
         # 1688のログイン認証番号の受け渡し
         ("order_settings","login_code_state",
          "ALTER TABLE order_settings ADD COLUMN login_code_state TEXT"),
+        # 初回発注数の答えから、そのまま発注まで進める
+        ("qty_asks","order_state",
+         "ALTER TABLE qty_asks ADD COLUMN order_state VARCHAR DEFAULT ''"),
+        ("qty_asks","order_note",
+         "ALTER TABLE qty_asks ADD COLUMN order_note TEXT"),
+        ("qty_asks","ordered_at",
+         "ALTER TABLE qty_asks ADD COLUMN ordered_at TIMESTAMP WITH TIME ZONE"),
     ]
 
     inspector = inspect(engine)
@@ -1733,6 +1740,25 @@ async def _fill_amazon_ids(limit: int = 40):
         db.close()
 
 
+async def _qty_order_retry():
+    """初回発注数の答えで、登録待ちになっているものを発注まで進める。"""
+    def _run():
+        from app.core.database import SessionLocal
+        from app.services.qty_order import retry_waiting
+        db = SessionLocal()
+        try:
+            return retry_waiting(db)
+        finally:
+            db.close()
+    try:
+        out = await asyncio.to_thread(_run)
+        if out and out.get("ordered"):
+            _log_auto("qty_order", "amazon",
+                      f"登録待ちだった初回発注を{out['ordered']}件発注しました")
+    except Exception as e:
+        logger.warning(f"[scheduler] 初回発注の登録待ちでエラー: {e}")
+
+
 async def _watch_send_orders():
     """配送依頼の状態を見に行き、変わっていたら知らせる。"""
     def _run():
@@ -2467,6 +2493,10 @@ async def _scheduler_loop():
         # 配送依頼の見回りと重ならないよう、5分ずらして呼ぶ
         if tick % 10 == 5:
             await _job("配達の見回り", _watch_deliveries())
+        # 10分ごと: 初回発注数の答えが出ているのに、商品マスタ登録が
+        # まだで発注できなかったものを見直す。揃っていれば発注する
+        if tick % 10 == 3:
+            await _job("初回発注の登録待ち", _qty_order_retry())
         # 2時間ごと: 輸入許可書をメールから拾い、原価の計算まで進める。
         # メールは1日に何度も来るものではないので、これくらいで足りる
         if tick % 120 == 20:

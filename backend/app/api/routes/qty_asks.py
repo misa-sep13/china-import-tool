@@ -1,16 +1,13 @@
-"""「初回発注数とVINEの確認」を聞いて、答えをシートに戻す。
+"""「初回発注数とVINEの確認」を聞いて、答えた数でそのまま初回発注する。
 
 これまでの流れ：
   外注さんがシートのボタンでチャットワークに質問を送る
   → ゆなさんが引用返信で数を書く
-  → 外注さんがそれを読み、シートの「初回」「VINE」欄に手で入れる
+  → 外注さんがそれを読み、発注画面に手で打って発注する
 
-最後の転記をなくす。ゆなさんは状況確認シートの欄で答え、答えはここに
-置く。リサーチシートは枠を開いたときにここを見に来て、まだ入れて
-いない答えがあれば自分の欄に入れて保存する。
-
-シートの欄へサーバーから直接書かないのは、シートが全体を1つのJSONで
-丸ごと上書き保存しているため。開いたままの画面の次の自動保存で消される。
+ゆなさんは状況確認シートの欄で答え、答えた数でサーバーがそのまま
+タオタロウへ初回発注する（services/qty_order.py）。商品マスタ登録が
+まだなら待って、揃ったら発注する。
 """
 import json
 import logging
@@ -60,7 +57,9 @@ def _out(r: QtyAsk) -> dict:
         "note": r.note or "",
         "asked_at": r.asked_at.isoformat() if r.asked_at else None,
         "answered_at": r.answered_at.isoformat() if r.answered_at else None,
-        "applied_at": r.applied_at.isoformat() if r.applied_at else None,
+        "order_state": r.order_state or "",
+        "order_note": r.order_note or "",
+        "ordered_at": r.ordered_at.isoformat() if r.ordered_at else None,
     }
 
 
@@ -171,7 +170,7 @@ def _ask_notify(ask_id: int, room_id: Optional[str]) -> None:
                 if b.get("asin"):
                     lines.append(f"競合 https://www.amazon.co.jp/dp/{b['asin']}")
                 lines.append("答えは状況確認シートで入れます。"
-                             "入るとリサーチシートに自動で反映されます。")
+                             "答えた数でそのまま初回発注されます。")
                 lines.append("[/info]")
                 try:
                     chatwork.send_message(room, "\n".join(lines))
@@ -185,10 +184,10 @@ def _ask_notify(ask_id: int, room_id: Optional[str]) -> None:
 
 @router.get("")
 def list_asks(workspace: str = "default", research_id: Optional[str] = None,
-              open_only: int = 0, unapplied: int = 0,
+              open_only: int = 0, problems: int = 0,
               db: Session = Depends(get_db)):
-    """open_only=1 で答えの無いもの（ゆなさんの画面）。
-    unapplied=1 で答えはあるがシートにまだ入っていないもの（シートの画面）。
+    """open_only=1 で答えの無いもの。
+    problems=1 で、答えたが発注まで行っていないもの（登録待ち・止まった）。
     """
     q = db.query(QtyAsk).filter(QtyAsk.workspace == workspace,
                                 QtyAsk.is_cancelled == 0)
@@ -196,9 +195,9 @@ def list_asks(workspace: str = "default", research_id: Optional[str] = None,
         q = q.filter(QtyAsk.research_id == research_id)
     if open_only:
         q = q.filter(QtyAsk.answered_at.is_(None))
-    if unapplied:
+    if problems:
         q = q.filter(QtyAsk.answered_at.isnot(None),
-                     QtyAsk.applied_at.is_(None))
+                     QtyAsk.order_state.in_(["waiting_master", "stopped"]))
     rows = q.order_by(QtyAsk.id.desc()).limit(100).all()
     return {"items": [_out(r) for r in rows]}
 
@@ -213,17 +212,19 @@ class AnswerIn(BaseModel):
 
 @router.post("/{ask_id:int}/answer")
 def answer(ask_id: int, data: AnswerIn, request: Request,
-           db: Session = Depends(get_db)):
-    """答える。ゆなさんだけ。
+           background_tasks: BackgroundTasks, db: Session = Depends(get_db)):
+    """答える＝その数で初回発注する。ゆなさんだけ。
 
-    答えた中身はチャットワークにも流す。外注さんはこれまでどおり
-    チャットワークで「答えが出た」と分かり、シートを開けば入っている。
+    発注の結果（発注した／登録待ち／止まった）はチャットワークに流れる。
+    止まったあとに答え直すと、もう一度発注を試す。
     """
     if not _is_owner(request):
         raise HTTPException(403, "答えられるのはゆなさんだけです")
     r = db.query(QtyAsk).filter(QtyAsk.id == ask_id).first()
     if r is None:
         raise HTTPException(404, "見つかりません")
+    if (r.order_state or "") in ("ordering", "ordered"):
+        raise HTTPException(400, "もう発注しています。数を変えるなら発注画面から")
     kids = _load(r.body).get("kids") or []
     keys = [str(k.get("key") or "") for k in kids]
     ans = {}
@@ -236,43 +237,29 @@ def answer(ask_id: int, data: AnswerIn, request: Request,
         if qty is not None and qty < 0:
             raise HTTPException(400, "初回発注数がマイナスです")
         ans[k] = {"qty": qty, "vine": bool(a.get("vine"))}
-    if all(v["qty"] is None for v in ans.values()):
+    if not any(v["qty"] for v in ans.values()):
         raise HTTPException(400, "初回発注数が1つも入っていません")
     r.answer = json.dumps(ans, ensure_ascii=False)
     r.note = (data.note or "").strip()
     r.answered_at = datetime.now(timezone.utc)
-    # 答え直したら、シートにもう一度入れてもらう
-    r.applied_at = None
+    r.order_state = ""
+    r.order_note = ""
     db.commit()
     db.refresh(r)
-
-    try:
-        lines = [_head(r)]
-        for k in kids:
-            a = ans.get(str(k.get("key") or "")) or {}
-            q = "—" if a.get("qty") is None else f"{a['qty']}個"
-            lines.append(f"・{_kid_label(k)}　初回 {q} ／ VINE "
-                         + ("要" if a.get("vine") else "不要"))
-        if r.note:
-            lines.append("※" + r.note)
-        lines.append("リサーチシートでこの枠を開くと、初回・VINEの欄に入ります。")
-        chatwork.notify_work("初回発注数とVINE：答えが入りました", lines)
-    except Exception as e:
-        logger.warning(f"[qty-ask] 答えを流せません: {e}")
+    background_tasks.add_task(_order_now, r.id)
     return _out(r)
 
 
-@router.post("/{ask_id:int}/applied")
-def applied(ask_id: int, db: Session = Depends(get_db)):
-    """シートが欄に入れ終わった印。次からシートに知らせない。"""
-    r = db.query(QtyAsk).filter(QtyAsk.id == ask_id).first()
-    if r is None:
-        raise HTTPException(404, "見つかりません")
-    if r.answered_at is None:
-        raise HTTPException(400, "まだ答えがありません")
-    r.applied_at = datetime.now(timezone.utc)
-    db.commit()
-    return {"ok": True}
+def _order_now(ask_id: int) -> None:
+    from app.core.database import SessionLocal
+    from app.services import qty_order
+    db = SessionLocal()
+    try:
+        qty_order.try_order(db, ask_id, from_states=("",))
+    except Exception as e:
+        logger.warning(f"[qty-ask] 発注に進めません {ask_id}: {e}")
+    finally:
+        db.close()
 
 
 @router.post("/{ask_id:int}/cancel")
