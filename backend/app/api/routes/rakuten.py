@@ -6201,8 +6201,10 @@ def compass_theme_report(body: CompassThemeReport):
     if act not in ("applied", "removed", "error"):
         return {"ok": True, "sent": False}
     if act == "applied":
-        lines = ["🏳️ 楽天の看板バナーを切り替えました（compass）",
-                 body.theme or ""]
+        head = ("🏳️ 楽天の看板バナーを通常のものに戻しました（compass）"
+                if body.note == "base"
+                else "🏳️ 楽天の看板バナーを切り替えました（compass）")
+        lines = [head, body.theme or ""]
         if body.before:
             lines.append(f"前: {body.before}")
     elif act == "removed":

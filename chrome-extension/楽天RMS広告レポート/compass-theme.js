@@ -20,6 +20,8 @@
 // 店の施策なので、人が選ぶ。候補が1つに決まらなければ何もしない。
 
 const CP_MARK = '(全店舗共通宣伝バナー)';
+// 企画が無いときに戻す先。楽天の常設バナー（「いつでも」）
+const CP_BASE = '毎月5と0のつく日';
 const DEFAULT_BACKEND = 'https://china-import-tool.onrender.com';
 
 const cpLog = (...a) => console.log('[compass]', ...a);
@@ -52,12 +54,18 @@ function cpCurrentTheme() {
   return t ? (t.innerText || '').trim() : '';
 }
 
-// 今日が期間内の「全店舗共通宣伝バナー」。1つに決まらなければ null
+// 一覧の「今日」の行だけを見る。同じテーマが「明日」の行にも並ぶので、
+// そのまま拾うと隠れている方を押してしまう
+function cpItems() {
+  return [...document.querySelectorAll('li.ds-item')]
+    .filter(li => /ds-today/.test(li.className) && /ds-type-RAKUTEN/.test(li.className));
+}
+
+// 今日が期間内の「全店舗共通宣伝バナー」。1つに決まらなければ 'ambiguous'
 function cpTodaysTheme() {
   const today = new Date();
-  const hit = [...document.querySelectorAll('li.ds-item')].filter((li) => {
+  const hit = cpItems().filter((li) => {
     if (li.getAttribute('data-design-always') === 'true') return false;
-    if (!/ds-type-RAKUTEN/.test(li.className)) return false;
     const title = (li.querySelector('.title') || {}).innerText || '';
     if (!title.includes(CP_MARK)) return false;
     const p = cpPeriod((li.querySelector('.schedule') || {}).innerText);
@@ -66,6 +74,13 @@ function cpTodaysTheme() {
   const names = new Set(hit.map(li => (li.querySelector('.title').innerText || '').trim()));
   if (names.size !== 1) return names.size ? 'ambiguous' : null;
   return hit[0];
+}
+
+// 企画が無いときの定位置。楽天の常設バナー（「いつでも」）
+function cpBaseTheme() {
+  return cpItems().find(li =>
+    li.getAttribute('data-design-always') === 'true' &&
+    ((li.querySelector('.title') || {}).innerText || '').includes(CP_BASE)) || null;
 }
 
 const cpWait = (ms) => new Promise(r => setTimeout(r, ms));
@@ -125,9 +140,20 @@ async function cpRun() {
                 : { action: 'error', theme: title, note: '「適用する」が出ませんでした' });
     return;
   }
-  // 今日やる企画が無い。期間ものが残っていたら外す（先頭が日付のものだけ）
+  // 今日やる企画が無い。常設の「5と0のつく日」に戻す
+  const base = cpBaseTheme();
+  if (base) {
+    const title = (base.querySelector('.title').innerText || '').trim();
+    if (title === before) { cpLog('すでに常設バナー'); return; }
+    cpLog('企画が無いので常設バナーに戻します');
+    const ok = await cpApply(base);
+    cpReport(ok ? { action: 'applied', theme: title, before, note: 'base' }
+                : { action: 'error', theme: title, note: '「適用する」が出ませんでした' });
+    return;
+  }
+  // 常設バナーが見つからないときだけ、期間ものを外す（出しっぱなしを防ぐ）
   if (before && /^\d{8}_/.test(before)) {
-    cpLog('期間が終わっているので外します:', before);
+    cpLog('常設バナーが見つからないので外します:', before);
     const ok = await cpRemove();
     cpReport(ok ? { action: 'removed', before }
                 : { action: 'error', theme: before, note: '「解除する」が出ませんでした' });
