@@ -4012,3 +4012,34 @@ def mark_archived(db: Session = Depends(get_db)):
             continue
     db.commit()
     return {"印を付けた枚数": done}
+
+
+@router.get("/catalog-images/{asin}")
+def catalog_images(asin: str):
+    """Amazonに載っている画像の大きさを見る。
+
+    「ページの画像が粗い」と言われたとき、手元の控えではなく
+    Amazon側の実物を確かめるため。読むだけ。
+    """
+    import urllib.parse
+    from app.services.amazon_api import _call_sp_api, _RESEARCH_MP
+    params = urllib.parse.urlencode({"marketplaceIds": _RESEARCH_MP,
+                                     "includedData": "images"})
+    data = _call_sp_api(
+        f"/catalog/2022-04-01/items/{asin.strip().upper()}?{params}")
+    out = []
+    for grp in data.get("images") or []:
+        if grp.get("marketplaceId") != _RESEARCH_MP:
+            continue
+        for im in grp.get("images") or []:
+            out.append({"variant": im.get("variant"),
+                        "w": im.get("width"), "h": im.get("height"),
+                        "link": im.get("link")})
+    out.sort(key=lambda x: (str(x.get("variant")), -(x.get("w") or 0)))
+    best = {}
+    for x in out:
+        v = str(x.get("variant"))
+        if v not in best:
+            best[v] = x
+    return {"asin": asin, "枚数": len(best),
+            "最大": sorted(best.values(), key=lambda x: str(x["variant"]))}
