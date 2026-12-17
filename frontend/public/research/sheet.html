@@ -199,6 +199,14 @@
   .croco-kw th:first-child,.croco-kw td:first-child{text-align:left;}
   .croco-notes{margin:6px 0 0 18px;padding:0;color:#334155;}
   .croco-wait{outline:2px solid #6366f1;}
+  .plan{border:1px solid #a7f3d0;background:#f0fdf4;border-radius:var(--r);padding:10px 12px;margin:-4px 0 12px;font-size:12px;}
+  .plan-sum{margin-top:6px;color:#1e293b;}
+  .plan-warn{margin-top:6px;color:#b45309;font-weight:600;}
+  .plan-q{margin-top:8px;border:1px solid #fca5a5;background:#fff5f5;border-radius:6px;padding:6px 10px;color:#991b1b;}
+  .plan-t{margin-top:8px;border-collapse:collapse;font-size:11.5px;background:#fff;}
+  .plan-t th,.plan-t td{padding:3px 8px;border:1px solid #e2e8f0;text-align:left;vertical-align:top;}
+  .plan-t th{background:#ecfdf5;}
+  .plan-go{margin-top:8px;font-weight:700;}
   /* クロコが1ページ目から選んだ写真。ライバル品・同じ形として数えた物・注意する物だけ */
   .croco-ph-title{margin-top:10px;font-weight:700;color:#334155;display:flex;gap:8px;align-items:center;flex-wrap:wrap;}
   .croco-ph-title button{font-size:11px;padding:1px 8px;border:1px solid #c7d2fe;background:#fff;border-radius:6px;cursor:pointer;}
@@ -2089,6 +2097,7 @@ if(FIREBASE_CONFIG.databaseURL){
   let SHEET_API = API_BASE ? API_BASE + '/amazon-research/sheet' : null;
   // クロコ（Claude）の精査。枠のid → 結果。シートとは別に保存してある
   let CROCO = {};
+  let PLANS = {};   // クロコが組んだ商品構成の案（枠ID → 最新の案）
   let AUTH_TOKEN = arsCfg('__ARS_TOKEN__');
   /** 親から値が渡ってきていれば取り込む。取れたら true */
   function refreshApiCfg(){
@@ -10865,6 +10874,182 @@ if(FIREBASE_CONFIG.databaseURL){
     drawAcc();
     gB.appendChild(accWrap);
   }
+  // ---- クロコに商品構成を組ませる ----
+  //
+  // 管理者からのコメント（「黒とネイビーの2色」「別のリボンで3つセット」）を、
+  // ③の子・色ごとの中国語名とURL・付属品に落とし込む作業を、クロコが
+  // 1688の実際の選択肢と突き合わせて案にする（サーバー: /product-plans）。
+  // 案はサーバーに置くだけで、欄へ入れるのはこの画面。シートは丸ごと
+  // 上書き保存なので、サーバーが欄を書くと開いている画面の次の保存で消える。
+  const PLAN_POLL = {};
+  function planText(p){
+    if(!p) return '';
+    if(p.status === 'building') return '組んでいます（1〜2分）…';
+    if(p.status === 'failed') return '組めませんでした：' + (p.error || '');
+    if(p.status === 'applied') return '欄に入れました';
+    return '';
+  }
+  function pollPlan(rid){
+    if(PLAN_POLL[rid] || !API_BASE) return;
+    PLAN_POLL[rid] = setTimeout(async () => {
+      PLAN_POLL[rid] = null;
+      try{
+        const r = await fetch(API_BASE + '/product-plans/' + encodeURIComponent(rid), {headers: apiHeaders()});
+        const p = r.ok ? await r.json() : null;
+        const before = (PLANS[rid] || {}).status;
+        if(p) PLANS[rid] = p;
+        if(p && p.status === 'building'){ pollPlan(rid); return; }
+        if(p && p.status !== before) render();
+      }catch(e){ pollPlan(rid); }
+    }, 8000);
+  }
+  async function loadPlans(){
+    if(!API_BASE) return;
+    try{
+      const r = await fetch(API_BASE + '/product-plans', {headers: apiHeaders()});
+      if(!r.ok) return;
+      PLANS = await r.json() || {};
+      Object.keys(PLANS).forEach(k => { if(PLANS[k].status === 'building') pollPlan(k); });
+      render();
+    }catch(e){ /* 案が読めなくてもシートは使える */ }
+  }
+
+  // 案をシートの欄に入れる。今の値で、案が触らないものは残す
+  function applyPlan(research, p){
+    const plan = p.plan || {};
+    const vs = plan.variants || [];
+    if(plan.main_url && !(research.mainUrl || '').trim()) research.mainUrl = plan.main_url;
+    if(vs.length){
+      const base = titleWithoutColor(research.titleParent);
+      const old = (research.titleChildren || []).filter(c => c && typeof c === 'object');
+      research.titleChildren = vs.map(v => {
+        const hit = old.find(c => (splitKidName(c.name) || '').trim() === v.label);
+        // 同じ色の子が既にあれば、手で直したタイトルごと残す
+        if(hit) return hit;
+        return {name: v.label, title: childTitleOf(base, v.label), titleBase: base};
+      });
+      if(!research.cnNames || typeof research.cnNames !== 'object') research.cnNames = {};
+      if(!research.cnUrls || typeof research.cnUrls !== 'object') research.cnUrls = {};
+      // 入数は子ごと。商品マスタへ渡すときに使う（今は③の子に入れる欄が無い）
+      if(!research.kidSetSize || typeof research.kidSetSize !== 'object') research.kidSetSize = {};
+      vs.forEach(v => {
+        if(v.cn) research.cnNames[v.label] = v.cn;
+        if(v.url) research.cnUrls[v.label] = v.url; else delete research.cnUrls[v.label];
+        research.kidSetSize[v.label] = v.set_size || 1;
+      });
+    }else if(plan.main_cn){
+      research.cnName = plan.main_cn;
+    }
+    const acc = plan.accessories || [];
+    if(acc.length){
+      const old = Array.isArray(research.accessories) ? research.accessories : [];
+      research.accessories = acc.map(a => {
+        const hit = old.find(o => (o.name || '').trim() === a.cn) || {};
+        return {sku: hit.sku || '', jp_name: a.jp_name || hit.jp_name || '', name: a.cn,
+                url: a.url || '', qty: a.qty || 1,
+                pack_size: (a.pack_size || 1) > 1 ? a.pack_size : null,
+                price: hit.price == null ? null : hit.price,
+                only: (a.only || []).filter(x => vs.some(v => v.label === x))};
+      });
+    }
+    scheduleSave();
+    fetch(API_BASE + '/product-plans/' + p.id + '/applied', {method: 'POST', headers: apiHeaders()})
+      .then(r => r.ok ? r.json() : null).then(j => { if(j){ PLANS[research.id] = j; render(); } })
+      .catch(() => {});
+    render();
+  }
+
+  function buildPlan(research){
+    if(!API_BASE) return null;
+    const p = PLANS[research.id];
+    const comment = (research.comment || '').trim();
+    if(!p && !comment) return null;
+    const box = el('div', 'plan');
+    const top = el('div', 'croco-top');
+    top.appendChild(el('span', null, '🐊 商品構成（クロコの案）'));
+    const btn = el('button', 'mini', p ? '組み直す' : '構成を組ませる');
+    btn.title = '管理者からのコメント・競合・1688の選択肢から、子（色・セット）・中国語名・付属品の案を作ります';
+    btn.disabled = !comment || (p && p.status === 'building');
+    btn.addEventListener('click', async () => {
+      btn.disabled = true; btn.textContent = '頼んでいます…';
+      try{
+        // コメントを入れた直後だと、サーバーにまだ届いていないことがある
+        if(SHEET_API){
+          await fetch(SHEET_API, {method: 'PUT', headers: apiHeaders(),
+                                  body: JSON.stringify({data: state})});
+        }
+        const r = await fetch(API_BASE + '/product-plans/' + encodeURIComponent(research.id) + '/build',
+                              {method: 'POST', headers: apiHeaders()});
+        const j = await r.json().catch(() => ({}));
+        if(!r.ok){ alert(j.detail || ('頼めませんでした（' + r.status + '）')); render(); return; }
+        PLANS[research.id] = j; pollPlan(research.id); render();
+      }catch(e){ alert('頼めませんでした'); render(); }
+    });
+    top.appendChild(btn);
+    if(p) top.appendChild(el('span', 'croco-sum', planText(p)));
+    box.appendChild(top);
+    if(!p || !p.plan) return box;
+
+    const plan = p.plan;
+    if((p.comment || '').trim() !== comment){
+      box.appendChild(el('div', 'plan-warn', '⚠ この案のあとでコメントが変わっています。組み直してください'));
+    }
+    if(plan.summary) box.appendChild(el('div', 'plan-sum', plan.summary));
+    if((plan.questions || []).length){
+      const q = el('div', 'plan-q');
+      q.appendChild(el('b', null, '社長に確認すること'));
+      const ul = el('ul', 'croco-notes');
+      plan.questions.forEach(t => ul.appendChild(el('li', null, t)));
+      q.appendChild(ul);
+      box.appendChild(q);
+    }
+    const mark = ok => ok === true ? '✓' : ok === false ? '⚠ 選択肢に無い' : '';
+    const tbl = (heads, rows) => {
+      const t = el('table', 'plan-t');
+      const tr = el('tr');
+      heads.forEach(h => tr.appendChild(el('th', null, h)));
+      t.appendChild(tr);
+      rows.forEach(cells => {
+        const r = el('tr');
+        cells.forEach(c => r.appendChild(el('td', null, c == null ? '' : String(c))));
+        t.appendChild(r);
+      });
+      return t;
+    };
+    if((plan.variants || []).length){
+      box.appendChild(tbl(['子', '中国語名（1688の選択肢）', '', '入数', '別ページURL', '理由'],
+        plan.variants.map(v => [(v.axis ? v.axis + ' ' : '') + v.label, v.cn || '（未定）',
+                                mark(v.cn_ok), v.set_size, v.url || '', v.reason])));
+    }else if(plan.main_cn){
+      box.appendChild(tbl(['本体の中国語名', ''], [[plan.main_cn, mark(plan.main_cn_ok)]]));
+    }
+    if((plan.accessories || []).length){
+      box.appendChild(tbl(['付属品', '中国語名', '', '必要数', '入数', '付ける子'],
+        plan.accessories.map(a => [a.jp_name, a.cn, mark(a.cn_ok), a.qty, a.pack_size,
+                                   (a.only || []).join('・') || 'すべて'])));
+    }
+    const notes = (plan.warnings || []).concat(plan.notes || []);
+    if(notes.length){
+      const ul = el('ul', 'croco-notes');
+      notes.forEach(t => ul.appendChild(el('li', null, t)));
+      box.appendChild(ul);
+    }
+    if(p.status === 'ready' || p.status === 'applied'){
+      const go = el('button', 'mini plan-go', p.status === 'applied' ? 'もう一度欄に入れる' : 'この構成を欄に入れる');
+      go.addEventListener('click', () => {
+        const vs = plan.variants || [];
+        const lines = [];
+        if(vs.length) lines.push('③の子：' + vs.map(v => v.label).join('・') + '（無い子は消えます）');
+        if((plan.accessories || []).length) lines.push('付属品：' + plan.accessories.map(a => a.jp_name || a.cn).join('・') + '（今の付属品と入れ替わります）');
+        if((plan.questions || []).length) lines.push('\n確認することが ' + plan.questions.length + ' 件残っています。');
+        if(!confirm('この構成を欄に入れます。\n\n' + lines.join('\n') + '\n\nよろしいですか？')) return;
+        applyPlan(research, p);
+      });
+      box.appendChild(go);
+    }
+    return box;
+  }
+
   // クロコの精査を、枠の見出しの下に出す。決めるのは社長（ステータス）
   const CROCO_V = {go:'◎ 進めてよさそう', maybe:'○ 条件つきで良さそう', judge:'△ 社長の判断が要る', no:'× やめた方がよさそう'};
   function buildCroco(research){
@@ -11180,6 +11365,11 @@ if(FIREBASE_CONFIG.databaseURL){
     if(croco){
       box.appendChild(croco);
       if(st === 'active') box.classList.add('croco-wait');
+    }
+    // 採用後だけ。採用前に構成を組んでも使わないため
+    if(st !== 'active'){
+      const plan = buildPlan(research);
+      if(plan) box.appendChild(plan);
     }
     box.appendChild(buildLegend());
 
@@ -12377,6 +12567,7 @@ if(FIREBASE_CONFIG.databaseURL){
         syncSettingsInputs();
         setStatus('サーバーから読み込みました');
         loadCroco();
+        loadPlans();
       }else if(localWasEmpty){
         setStatus('新規シートです');
       }else{
