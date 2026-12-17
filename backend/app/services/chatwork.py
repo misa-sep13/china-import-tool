@@ -300,17 +300,26 @@ def _to_tags(room_id: str) -> str:
         return ""
 
 
-def _room_member_ids(room_id: str) -> list:
-    try:
-        if room_id not in _members_cache:
-            r = httpx.get(
-                f"{settings.CHATWORK_API_BASE}/rooms/{room_id}/members",
-                headers=_headers(), timeout=TIMEOUT)
-            _members_cache[room_id] = _check(r) or []
-        return [m.get("account_id") for m in _members_cache[room_id]
-                if m.get("account_id")]
-    except Exception:
-        return []
+def _task_to_ids(room_id: str) -> list:
+    """タスクを割り当てる相手。既定はトークンの持ち主ひとり。
+
+    チャットワークのタスクは**宛先ひとりにつき1行**作られる。
+    ここで部屋の全員を既定にしていたため、1件の仕事が二人ぶん
+    並び、未完了が実際の倍に見えていた（2026-12-17 時点で18件の
+    うち、ほとんどが同じ配送依頼の2行）。
+
+    やるのは一人なので、既定はトークンの持ち主だけにする。
+    別の人に持たせたいとき（外注さんへ渡すとき、トークンを
+    ツール専用アカウントに差し替えたとき）は、環境変数
+    CHATWORK_TASK_TO にチャットワークのアカウントIDを入れる。
+    カンマ区切りで複数も指定できるが、そのぶん行は増える。
+    """
+    raw = os.environ.get("CHATWORK_TASK_TO", "")
+    ids = [x.strip() for x in raw.split(",") if x.strip()]
+    if ids:
+        return ids
+    me = _me_id()
+    return [me] if me else []
 
 
 def create_task(room_id: str, body: str, to_ids: Optional[list] = None,
@@ -320,8 +329,10 @@ def create_task(room_id: str, body: str, to_ids: Optional[list] = None,
     メッセージと違い、自分あてのタスクは自分にも通知が出る。
     トークンが自分のアカウントのものだと、自分の発言は自分に
     通知されないため、気づいてほしい知らせはタスクにする。
+
+    宛先を渡さなければ、やる人ひとりに割り当てる（_task_to_ids）。
     """
-    ids = to_ids if to_ids else _room_member_ids(room_id)
+    ids = to_ids if to_ids else _task_to_ids(room_id)
     if not ids:
         raise ChatworkError("タスクの宛先が取れませんでした")
     data = {"body": body, "to_ids": ",".join(str(i) for i in ids)}
