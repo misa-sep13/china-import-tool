@@ -102,13 +102,11 @@ export default function TaotaroOrderModal({
           })),
         })
         if (!alive) return
-        // 本体のASIN（origin_sku ごと）。付属品は自分のASINを持たないので、
-        // これが無いとFBAの印が付かず、タオタロウでは普通の荷物として
-        // 扱われてしまう（本体だけFBA、袋は違う、という形になる）
-        const parentAsin = {}
-        r.data.items.forEach(x => {
-          if (x.asin && x.origin_sku) parentAsin[x.origin_sku] = x.asin
-        })
+        // Amazonの発注画面から来たものは、全部FBA行き。ASINの有無では
+        // 決めない。付属品（a017_hook・a021_squeezer）は自分のASINを
+        // 持たないので、ASINで決めると本体だけFBA、フックは普通の荷物、
+        // という形になってしまう。自宅へ送るときは外せる
+        const toFba = !/rakuten/.test(submitUrl)
         setRows(r.data.items.map(x => ({
           ...x,
           skuId: (x.chosen && x.chosen.sku_id) || '',
@@ -119,7 +117,7 @@ export default function TaotaroOrderModal({
           // FBA納品。Amazon（ASINあり）は既定で入れるが、外せるようにする。
           // 一時的に自宅へ送ってもらう、ということがあるため
           // 付属品は本体に合わせる。本体がAmazon行きなら付属品もFBA
-          fba: !!x.asin || !!parentAsin[x.origin_sku],
+          fba: toFba,
           // 航空便の行だけ「航空便用」を備考の先頭に入れる。
           // 船便は既定の送り方なので、わざわざ書くと全行に付いてしまい、
           // 「ケースのみ購入」のような本当に伝えたい指示が埋もれる。
@@ -147,7 +145,7 @@ export default function TaotaroOrderModal({
     }
     run()
     return () => { alive = false }
-  }, [items, previewUrl, retry])
+  }, [items, previewUrl, submitUrl, retry])
 
   const patch = (i, v) => setRows(rs => rs.map((r, n) => n === i ? { ...r, ...v } : r))
 
