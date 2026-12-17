@@ -47,7 +47,8 @@ def is_configured() -> bool:
 
 
 def _request(path: str, params: Optional[dict] = None,
-             body: Optional[dict] = None, method: str = "GET") -> dict:
+             body: Optional[dict] = None, method: str = "GET",
+             timeout: Optional[int] = None) -> dict:
     if not is_configured():
         raise TaotaroError("タオタロウのトークンが未設定です（TAOTARO_API_TOKEN）")
 
@@ -78,7 +79,7 @@ def _request(path: str, params: Optional[dict] = None,
     last = None
     for attempt in range(len(_RETRY_WAITS) + 1):
         try:
-            with urllib.request.urlopen(req, timeout=TIMEOUT) as res:
+            with urllib.request.urlopen(req, timeout=(timeout or TIMEOUT)) as res:
                 raw = res.read()
                 remaining = res.headers.get("X-RateLimit-Remaining")
             break
@@ -869,7 +870,12 @@ def inspect_options(raw) -> dict:
 # 往復の合計がゲートウェイの待ち時間（約20秒）を超えて504になる。
 # 504のときは注文が作られたかどうかが応答から分からないので、
 # そのまま再送すると二重に発注される。分けて投げる。
-ORDER_CHUNK = 20
+# 1回に送る行数。20行だとタオタロウの返事が30秒を超えることがあり、
+# 注文は向こうで作られているのにこちらはTimeoutError、という形になる
+# （2026-12-17に2回起きた）。小さく刻んで、1回を短く終わらせる
+ORDER_CHUNK = 5
+# 発注だけは長めに待つ。送り直せないので、待てるだけ待つ
+ORDER_TIMEOUT = 120
 
 
 def create_orders(goods_list: list) -> dict:
@@ -894,7 +900,7 @@ def create_orders(goods_list: list) -> dict:
         chunk = goods_list[i:i + ORDER_CHUNK]
         try:
             data = _request("/api/v1/orders", body={"goods_list": chunk},
-                            method="POST")
+                            method="POST", timeout=ORDER_TIMEOUT)
         except TaotaroError as e:
             # タオタロウは「goods_list.4」としか返さないので、どの商品か
             # 分からない。送った並びからSKUを引いて書き足す
@@ -907,7 +913,8 @@ def create_orders(goods_list: list) -> dict:
                 for j, g in enumerate(chunk):
                     try:
                         d1 = _request("/api/v1/orders",
-                                      body={"goods_list": [g]}, method="POST")
+                                      body={"goods_list": [g]},
+                                      method="POST", timeout=ORDER_TIMEOUT)
                     except TaotaroError as e1:
                         failed.append({
                             "index": i + j,
@@ -919,6 +926,28 @@ def create_orders(goods_list: list) -> dict:
                     for oid in _pick_oids(d1):
                         if oid not in oids:
                             oids.append(oid)
+                continue
+            # 返事が来なかっただけで、向こうでは注文が作られていること
+            # がある（2026-12-17、20行で2回）。送り直すと二重になるので、
+            # 送り直さずに管理番号で確かめる
+            if "繋がりませんでした" in str(e.message):
+                made, lost = _confirm_made(chunk)
+                for j, g in enumerate(chunk):
+                    if j in made:
+                        ok_index.append(i + j)
+                        for oid in made[j]:
+                            if oid not in oids:
+                                oids.append(oid)
+                    else:
+                        failed.append({
+                            "index": i + j,
+                            "out_id": g.get("out_id") or "",
+                            "error": "返事が来ず、注文もできていません"})
+                if lost:
+                    # 確かめることすらできなかった。ここで止める
+                    if i == 0:
+                        raise
+                    break
                 continue
             if i == 0:
                 raise
@@ -945,6 +974,33 @@ def create_orders(goods_list: list) -> dict:
             "done": len(goods_list), "ok_index": ok_index, "failed": failed,
             "error": ("発注できなかった行があります：" + "／".join(
                 f"{x['out_id']} {x['error']}" for x in failed)) if failed else ""}
+
+
+def _confirm_made(chunk: list) -> tuple:
+    """返事が来なかった注文が、向こうで作られていないか管理番号で確かめる。
+
+    返すのは ({行の位置: [注文ID]}, 確かめられなかったか)。
+    直前に作られたものだけを見る（同じ管理番号の古い注文と混ざらないよう、
+    数が合うものに限る）。
+    """
+    made: dict = {}
+    for j, g in enumerate(chunk):
+        out_id = str(g.get("out_id") or "").strip()
+        if not out_id:
+            continue
+        try:
+            found = find_orders_by_out_id(out_id, limit=5)
+        except Exception:
+            return made, True
+        want = int(g.get("quantity") or g.get("num") or 0)
+        for o in found:
+            if want and int(o.get("quantity") or 0) != want:
+                continue
+            if o.get("sid"):
+                continue        # もう配送依頼に入っている＝前の発注
+            made.setdefault(j, []).append(o.get("oid"))
+            break
+    return made, False
 
 
 def _name_goods_list(message: str, chunk: list) -> str:
