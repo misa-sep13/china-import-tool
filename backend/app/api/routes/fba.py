@@ -154,3 +154,47 @@ def fba_inventory_detail(sku: str):
         if (v.get("sku") or "") == sku:
             return v
     return {"error": f"{sku} はFBA在庫に見つかりません"}
+
+
+@router.get("/fnsku-check")
+def fnsku_check():
+    """Amazonに並んでいるSKUとFNSKUを、商品マスタと突き合わせる。
+
+    ラベルを別の商品のFNSKUで貼ると、着いても販売不可になる
+    （a020_silver を a020_white のラベルで納品し、40個が止まった）。
+    マスタに無いSKUや、同じASINに複数のSKUが居るものを拾う。
+    """
+    from app.core.database import SessionLocal
+    from app.models.product import Product
+    from app.services.amazon_api import fetch_inventory
+
+    inv = fetch_inventory() or {}
+    db = SessionLocal()
+    try:
+        mine = {p.sku: p for p in db.query(Product).all()}
+    finally:
+        db.close()
+
+    rows = []
+    by_asin: dict = {}
+    for fn, v in inv.items():
+        sku = (v.get("sku") or "").strip()
+        asin = (v.get("asin") or "").strip()
+        fn = (fn or "").strip()
+        p = mine.get(sku)
+        rows.append({"sku": sku, "asin": asin, "fnsku": fn,
+                     "マスタ": bool(p),
+                     "マスタのfnsku": (p.fnsku or "") if p else "",
+                     "名前": (v.get("name") or "")[:24],
+                     "在庫": v.get("available") or 0})
+        if asin:
+            by_asin.setdefault(asin, []).append(sku)
+
+    return {
+        "件数": len(rows),
+        "マスタに無いSKU": [r for r in rows if not r["マスタ"]],
+        "FNSKUがマスタと違う": [r for r in rows
+                               if r["マスタ"] and r["マスタのfnsku"]
+                               and r["マスタのfnsku"] != r["fnsku"]],
+        "同じASINに複数SKU": {a: s for a, s in by_asin.items() if len(s) > 1},
+    }
