@@ -1768,6 +1768,40 @@ def ship_all_preview(req: ShipAllIn, db: Session = Depends(get_db)):
         problems.append("FNSKUが入っていない商品があります：" + "、".join(d["no_fnsku"]))
     if d["missing_size"]:
         problems.append("3辺か重量が入っていない箱があります：箱" + "・".join(map(str, d["missing_size"])))
+    # 中国で貼ったラベル（発注のときのFNSKU）と、いまのFNSKUが
+    # 合っているか。SKUを作り直すとAmazonが新しいFNSKUを振るので、
+    # 先に頼んだ在庫は古いラベルのまま届く。a020 はこれで40個が
+    # 販売不可になった（10/08にa020_whiteで発注→a020_silverに作り直し）
+    try:
+        from app.services import taotaro as _tt
+        prods = {p.sku: p for p in db.query(Product).all()}
+        seen = set()
+        for o in (_tt.get_send_order(req.sid).get("orders") or []):
+            sku = (o.get("out_id") or "").strip()
+            was = (o.get("fnsku") or "").strip()
+            if not sku or not was or sku in seen:
+                continue
+            seen.add(sku)
+            p = prods.get(sku)
+            now = (p.fnsku or "").strip() if p else ""
+            if now and was != now:
+                problems.append(
+                    f"{sku} は発注のとき {was} のラベルを貼っています。"
+                    f"いまのFNSKUは {now} で、違います。"
+                    "このまま納品すると、着いても販売不可になります"
+                    "（a020でこれが起きました）。ラベルを貼り直すか、"
+                    "古いSKUで納品してください")
+            if not p:
+                # 作り直して管理番号が変わった可能性。数が合わなくなる
+                hit = [q for q in prods.values()
+                       if (q.fnsku or "").strip() == was]
+                if not hit:
+                    problems.append(
+                        f"{sku} は商品マスタにありません（発注のラベル {was}）。"
+                        "管理番号を作り直していないか確かめてください")
+    except Exception as e:
+        logger.warning(f"[ship-all] ラベルを確かめられません: {e}")
+
     # この便で前に作った納品プランが残っていないか。残っていると、
     # 数を直してやり直しても前の中身のまま進んでしまう（作り直さない作り）。
     # 押す前に気づけるよう、中身が合っているかまで見て返す
