@@ -9144,6 +9144,16 @@ if(FIREBASE_CONFIG.databaseURL){
         // ここに「メイン」と出すと共通にも要ると誤解させる。
         // 代わりに何枚目かを出す（Amazonでもこの順に並ぶ）
         cell.appendChild(el('span', 'reg-main', (i + 1) + '枚目'));
+        // 登録が済んだあと、置き場を軽くするため長辺320pxに縮めた画像。
+        // 画面では粗く見えるが、Amazonには元の大きさで入っている
+        if(im.archived){
+          const a = el('span', 'reg-main', '保存用（粗い）');
+          a.title = '登録後に縮めた控えです。Amazonには元の大きさで'
+            + '登録済みなので、入れ直す必要はありません。'
+            + '送り直すときはこの画像は送りません';
+          a.style.color = '#b45309';
+          cell.appendChild(a);
+        }
         const del = el('button', 'mini danger', '削除');
         del.dataset.writes = '1';
         del.addEventListener('click', async () => {
