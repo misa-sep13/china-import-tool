@@ -218,9 +218,13 @@ export default function TaotaroOrderModal({
       // 残したいので、分けた先頭の行に合計を持たせる（サーバーは同じSKUの
       // 2行目以降を1行にまとめ、origin_qty があればそれを数として使う）
       const flat = []
+      // どの行から出たか。途中で止まったとき、通った行のチェックを
+      // こちらで外すのに使う（手で外すと数え間違える）
+      const fromRow = []
       for (const t of targets) {
         const parts = splitRow(t)
         parts.forEach((p, i) => {
+          fromRow.push(rows.indexOf(t))
           flat.push(i === 0
             ? { ...p, origin_qty: parts.length > 1 ? Number(t.qty) : p.origin_qty }
             // 2本目以降は先頭の行に合計が入っている。発注履歴で二重に数えない
@@ -247,6 +251,13 @@ export default function TaotaroOrderModal({
         })),
       })
       setResult(r.data)
+      // 通った行のチェックを外す。残りだけをそのまま送り直せるように
+      // （手で外すと数え間違えて二重発注になる）
+      const n = Number((r.data && r.data.ordered) || 0)
+      if (n > 0 && n < flat.length) {
+        const done = new Set(fromRow.slice(0, n))
+        setRows(rs => rs.map((x, i) => (done.has(i) ? { ...x, send: false } : x)))
+      }
       if (onDone) onDone(targets.map(t => ({ sku: t.sku, qty: t.qty })))
     } catch (e) {
       setErr(e.response?.data?.detail || e.message)

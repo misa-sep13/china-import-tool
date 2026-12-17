@@ -876,6 +876,9 @@ def inspect_options(raw) -> dict:
 ORDER_CHUNK = 5
 # 発注だけは長めに待つ。送り直せないので、待てるだけ待つ
 ORDER_TIMEOUT = 120
+# 「処理中です…30秒後にお試しください」で断られたときの待ちと回数
+_BUSY_WAIT = 35
+_BUSY_TRIES = 3
 
 
 def create_orders(goods_list: list) -> dict:
@@ -899,8 +902,7 @@ def create_orders(goods_list: list) -> dict:
     for i in range(0, len(goods_list), ORDER_CHUNK):
         chunk = goods_list[i:i + ORDER_CHUNK]
         try:
-            data = _request("/api/v1/orders", body={"goods_list": chunk},
-                            method="POST", timeout=ORDER_TIMEOUT)
+            data = _order_chunk(chunk)
         except TaotaroError as e:
             # タオタロウは「goods_list.4」としか返さないので、どの商品か
             # 分からない。送った並びからSKUを引いて書き足す
@@ -974,6 +976,30 @@ def create_orders(goods_list: list) -> dict:
             "done": len(goods_list), "ok_index": ok_index, "failed": failed,
             "error": ("発注できなかった行があります：" + "／".join(
                 f"{x['out_id']} {x['error']}" for x in failed)) if failed else ""}
+
+
+def _order_chunk(chunk: list) -> dict:
+    """1回ぶんを送る。「処理中です」で断られたら、待ってもう一度送る。
+
+    タオタロウは同じ商品を続けて頼むと「処理中です。しばらくお待ち
+    ください。同一商品のご注文は、30秒後にお試しください。」と断る。
+    断られた＝注文は作られていないので、送り直しても二重にならない。
+    念のため、送り直す前に管理番号で確かめる。
+    """
+    for attempt in range(_BUSY_TRIES + 1):
+        try:
+            return _request("/api/v1/orders", body={"goods_list": chunk},
+                            method="POST", timeout=ORDER_TIMEOUT)
+        except TaotaroError as e:
+            if "処理中" not in str(e.message) or attempt >= _BUSY_TRIES:
+                raise
+            time.sleep(_BUSY_WAIT)
+            made, lost = _confirm_made(chunk)
+            if made or lost:
+                # 断られたはずなのに作られている（または確かめられない）。
+                # 送り直すと二重になるので、ここで止める
+                raise
+    raise TaotaroError("タオタロウが混み合っています")
 
 
 def _confirm_made(chunk: list) -> tuple:
