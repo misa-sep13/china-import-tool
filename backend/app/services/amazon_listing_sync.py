@@ -173,6 +173,10 @@ def extract(research: dict, settings: dict) -> dict:
     c = cost_of(row, settings) if row else {"missing": ["候補商品なし"]}
 
     kids = []
+    # 子ごとの入数。クロコの商品構成を欄に入れると入る（鍵は子の名前）
+    set_sizes = research.get("kidSetSize") or {}
+    if not isinstance(set_sizes, dict):
+        set_sizes = {}
     for i, ch in enumerate(research.get("titleChildren") or []):
         if not isinstance(ch, dict):
             continue
@@ -180,9 +184,15 @@ def extract(research: dict, settings: dict) -> dict:
         if not title:
             continue
         axis_label, axis_value = split_child_name(ch.get("name"))
+        ss = set_sizes.get(ch.get("name")) or set_sizes.get(axis_value)
+        try:
+            ss = int(ss) if ss not in (None, "") and int(ss) > 0 else None
+        except (TypeError, ValueError):
+            ss = None
         kids.append({"sort_order": i, "title": title,
                      "axis_label": axis_label, "axis1": axis_value,
-                     "axis_label_value": axis_value})
+                     "axis_label_value": axis_value,
+                     "set_size": ss})
 
     bullets = [b.strip() for b in
                re.split(r"\n{2,}|\n", research.get("listingBullets") or "")

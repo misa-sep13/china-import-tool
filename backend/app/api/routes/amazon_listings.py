@@ -2875,6 +2875,10 @@ def _pull_children(db: Session, row: AmazonListing, src: dict) -> None:
         c.sort_order = i
         c.title = sk.get("title") or ""
         c.axis1 = sk.get("axis1") or ""
+        # シートに子ごとの入数があれば合わせる。無ければ画面で
+        # 手で入れた値を残す（消すとシートの入数に戻ってしまう）
+        if sk.get("set_size"):
+            c.set_size = int(sk["set_size"])
 
     # シートから消えたぶん。まだJANを振っていなければ落とす
     for c in kids:
