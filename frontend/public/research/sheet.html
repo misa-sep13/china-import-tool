@@ -795,6 +795,30 @@
     border:1px solid var(--line);border-radius:var(--r-sm);padding:12px 14px;max-height:420px;overflow-y:auto;}
   /* AIの回答を貼っておく欄。仕様・レビューと違い共有シートにも同期するので枠を変えて区別する */
   .an-sep{border-top:1px solid var(--line);margin-top:4px;padding-top:14px;}
+  /* 出品原稿：読む・直す・進める */
+  .rv{display:flex;flex-direction:column;gap:0;}
+  .rv-head{display:flex;flex-wrap:wrap;gap:8px;align-items:center;padding-bottom:10px;}
+  .rv-chips{display:flex;flex-wrap:wrap;gap:6px;margin-right:auto;}
+  .rv-chip{font-size:11px;padding:3px 10px;border-radius:999px;background:var(--surface-3);color:var(--ink-2);font-weight:700;}
+  .rv-chip.ok{background:var(--teal-soft);color:var(--teal);}
+  .rv-chip.wait{background:var(--warn-soft);color:var(--warn);}
+  .rv-chip.ng{background:var(--danger-soft);color:var(--danger);}
+  .rv-msg{white-space:pre-wrap;font-size:11.5px;color:var(--ink-2);line-height:1.8;padding:0 0 10px;}
+  .rv-item{border-top:1px solid var(--line);padding:10px 0;}
+  .rv-top{display:flex;align-items:center;gap:10px;}
+  .rv-label{font-size:11.5px;font-weight:700;color:var(--ink-2);}
+  .rv-meta{font-size:11px;color:var(--ink-3);margin-right:auto;}
+  .rv-meta.warn,.rv-cnt.warn{color:var(--danger);font-weight:700;}
+  .rv-view{white-space:pre-wrap;font-size:12.5px;line-height:1.8;color:var(--ink);margin-top:4px;}
+  .rv-view.empty{color:var(--ink-4);}
+  .rv-view.folded{max-height:5.4em;overflow:hidden;cursor:pointer;
+    -webkit-mask-image:linear-gradient(#000 60%,transparent);mask-image:linear-gradient(#000 60%,transparent);}
+  .rv-ed{display:flex;flex-direction:column;gap:6px;margin-top:6px;}
+  .rv-sub{font-size:11px;color:var(--ink-3);font-weight:700;}
+  .rv-cnt{font-size:10.5px;color:var(--ink-3);align-self:flex-end;}
+  .rv-foot{border-top:1px solid var(--line);padding-top:12px;display:flex;flex-direction:column;gap:6px;}
+  .rv-tools{margin-top:14px;border-top:1px dashed var(--line-2);padding-top:10px;}
+  .rv-tools > summary{cursor:pointer;font-size:11.5px;color:var(--ink-3);font-weight:700;}
   /* ③商品タイトルの命名ルール。見出しの横に小さく出す */
   .tl-rule{margin-left:10px;font-size:11px;font-weight:400;color:var(--ink-2);}
   .tl-rule b{font-weight:700;color:var(--ink);}
@@ -6131,7 +6155,7 @@ if(FIREBASE_CONFIG.databaseURL){
 
   function buildListingPanel(research){
     const box = el('details', 'analyze');
-    box.appendChild(el('summary', null, '🏷 出品原稿をつくる（タイトル・検索キーワード・商品説明）'));
+    box.appendChild(el('summary', null, '🏷 出品原稿（タイトル・検索キーワード・商品説明・画像指示書）'));
     const body = el('div', 'an-body');
     box.appendChild(body);
 
@@ -7682,6 +7706,234 @@ if(FIREBASE_CONFIG.databaseURL){
                        iStatus.textContent = '下に表示しました。選択してコピーしてください'; });
       iStatus.classList.toggle('warn', !!miss.length);
     });
+
+    // ==== 読む・直す・進める（原稿はクロコが書く前提の画面）====
+    // 欄の実体（textarea など）は下の「手作業の道具」にそのまま残し、
+    // ここは読む窓と直す窓口だけにする。直した文字は元の欄に入れて input を
+    // 起こすので、保存・上限の判定・取り込みは今までと同じ道を通る。
+    const rv = el('div', 'rv');
+    const rvHead = el('div', 'rv-head');
+    const rvChips = el('div', 'rv-chips');
+    const redoAll = el('button', 'mini', '');
+    redoAll.dataset.writes = '1';
+    rvHead.appendChild(rvChips);
+    rvHead.appendChild(lockNote); rvHead.appendChild(lockBtn); rvHead.appendChild(redoAll);
+    lockRow.remove();
+    rv.appendChild(rvHead);
+    const rvMsg = el('div', 'rv-msg');
+    rv.appendChild(rvMsg);
+    const rvList = el('div', 'rv-list');
+    rv.appendChild(rvList);
+
+    const STEP_LABEL = {step1: 'タイトル・キーワード', step2: '商品説明', step3: '画像指示書'};
+    const stepFilled = {
+      step1: () => !!((research.titleParent || '').trim() || searchTa.value.trim()),
+      step2: () => !!cTa.value.trim(),
+      step3: () => !!gTa.value.trim(),
+    };
+    function drawChips(){
+      if(!rv.isConnected && rv.dataset.drawn) throw new Error('gone');
+      rv.dataset.drawn = '1';
+      rvChips.innerHTML = '';
+      const msgs = [];
+      let busy = false;
+      ['step1', 'step2', 'step3'].forEach((k, i) => {
+        const j = DRAFT_JOBS[draftKey(research.id, k)];
+        let t = '', c = '';
+        if(j && j.status === 'waiting'){ t = 'クロコ待ち'; c = 'wait'; busy = true; }
+        else if(j && j.status === 'failed'){ t = '書けませんでした'; c = 'ng';
+          msgs.push('STEP' + (i + 1) + 'を書けませんでした：' + (j.error || '') + '（「全部書き直させる」でやり直せます）'); }
+        else if(j && j.status === 'ready'){ t = '届いた・未反映'; c = 'ng';
+          msgs.push('STEP' + (i + 1) + 'の答えが届いていますが、欄に入れていません'
+            + (j.note ? '（' + j.note + '）' : '') + '。下の「手作業の道具」で読んで入れてください'); }
+        else if((j && j.status === 'applied') || stepFilled[k]()){ t = '済'; c = 'ok'; }
+        else { t = 'まだ'; }
+        rvChips.appendChild(el('span', 'rv-chip ' + c, 'STEP' + (i + 1) + ' ' + STEP_LABEL[k] + '：' + t));
+      });
+      if(busy) msgs.unshift('🐊 クロコが毎時45分ごろ（9時台〜22時台）に書きます。シートを閉じていても進みます');
+      rvMsg.textContent = msgs.join('\n');
+      rvMsg.style.display = msgs.length ? '' : 'none';
+      const any = ['step1', 'step2', 'step3'].some(k => DRAFT_JOBS[draftKey(research.id, k)]) || stepFilled.step1();
+      redoAll.textContent = any ? '🐊 全部書き直させる' : '🐊 クロコに書かせる';
+      redoAll.disabled = busy;
+      redoAll.style.display = API_BASE ? '' : 'none';
+    }
+    ['step1', 'step2', 'step3'].forEach(k => {
+      const key = draftKey(research.id, k);
+      (DRAFT_VIEWS[key] = DRAFT_VIEWS[key] || new Set()).add(drawChips);
+    });
+    redoAll.addEventListener('click', () => {
+      const row = DRAFT_ROWS[draftKey(research.id, 'step1')];
+      if(!row) return;
+      const filled = stepFilled.step1() || stepFilled.step2() || stepFilled.step3();
+      if(filled && !ask('クロコにSTEP1から書き直させますか？\n\n'
+          + '書き直した答えが届くと、今の原稿（タイトル・キーワード・説明・画像指示書）は置き換わります。'
+          + '\n届くまでは今の原稿がそのまま残ります。')) return;
+      row.request(false, filled ? {replace: true} : null);
+    });
+
+    // 1項目＝見出し・中身・「直す」。直す窓は開いているあいだ描き直さない
+    const items = [];
+    function mkItem(label, opt){
+      const box = el('div', 'rv-item');
+      const top = el('div', 'rv-top');
+      const lab = el('span', 'rv-label', label);
+      const meta = el('span', 'rv-meta');
+      const edit = el('button', 'mini rv-edit', opt.editLabel || '直す');
+      edit.dataset.writes = '1';
+      top.appendChild(lab); top.appendChild(meta); top.appendChild(edit);
+      const view = el('div', 'rv-view');
+      const ed = el('div', 'rv-ed');
+      ed.style.display = 'none';
+      box.appendChild(top); box.appendChild(view); box.appendChild(ed);
+      rvList.appendChild(box);
+      let open = false;
+      const it = {
+        draw(){
+          const r = opt.read();
+          meta.textContent = r.meta || '';
+          meta.classList.toggle('warn', !!r.warn);
+          if(!open){
+            view.textContent = r.text || '';
+            view.classList.toggle('empty', !r.text);
+            if(!r.text) view.textContent = r.empty || 'まだ入っていません';
+          }
+          if(opt.fold) view.classList.toggle('folded', !it.unfold);
+        },
+      };
+      if(opt.fold){
+        view.title = 'クリックで全文を開く／閉じる';
+        view.addEventListener('click', () => { it.unfold = !it.unfold; it.draw(); });
+      }
+      edit.addEventListener('click', () => {
+        if(research.draftLocked) return;
+        open = !open;
+        edit.textContent = open ? '閉じる' : (opt.editLabel || '直す');
+        view.style.display = open ? 'none' : '';
+        ed.style.display = open ? '' : 'none';
+        if(open){ ed.innerHTML = ''; opt.edit(ed); const f = ed.querySelector('textarea,input'); if(f) f.focus(); }
+        else { ed.innerHTML = ''; it.draw(); }
+      });
+      it.draw();
+      items.push(it);
+      return it;
+    }
+    // 元の欄へ書き戻す（元の欄の input 処理＝保存・判定をそのまま使う）
+    function mirror(ed, src, rows){
+      const t = document.createElement(rows ? 'textarea' : 'input');
+      if(rows) t.rows = rows;
+      t.value = src.value;
+      t.addEventListener('input', () => {
+        src.value = t.value;
+        src.dispatchEvent(new Event('input', {bubbles: true}));
+        refreshRv();
+      });
+      ed.appendChild(t);
+      return t;
+    }
+
+    mkItem('商品タイトル', {
+      read(){
+        const kids = (research.titleChildren || []).filter(c => (c.title || '').trim());
+        const lines = [];
+        const p = (research.titleParent || '').trim();
+        if(p) lines.push((kids.length ? '親：' : '') + p);
+        kids.forEach(c => lines.push('子' + (c.name ? '（' + c.name + '）' : '') + '：' + c.title.trim()));
+        const all = [p].concat(kids.map(c => c.title.trim())).filter(Boolean);
+        const over = all.filter(s => s.length > TITLE_MAX).length;
+        return {text: lines.join('\n'),
+                meta: all.length ? (over ? TITLE_MAX + '字を超えている本が' + over + '本あります'
+                                         : '各' + TITLE_MAX + '字まで（最長' + Math.max(...all.map(s => s.length)) + '字）') : '',
+                warn: !!over};
+      },
+      edit(ed){
+        const add = (name, get, set) => {
+          if(name) ed.appendChild(el('div', 'rv-sub', name));
+          const t = document.createElement('input');
+          t.value = get();
+          const cnt = el('span', 'rv-cnt');
+          const upd = () => { cnt.textContent = t.value.length + '字'; cnt.classList.toggle('warn', t.value.length > TITLE_MAX); };
+          t.addEventListener('input', () => { set(t.value); edSave(); drawTitles(); upd(); refreshRv(); });
+          upd();
+          ed.appendChild(t); ed.appendChild(cnt);
+        };
+        const kids = research.titleChildren || [];
+        add(kids.length ? '親' : '', () => research.titleParent || '', v => { research.titleParent = v; });
+        kids.forEach(c => add('子' + (c.name ? '（' + c.name + '）' : ''), () => c.title || '',
+          v => { c.title = v; c.titleBase = stripValue(v, c.name); }));
+      },
+    });
+    mkItem('検索キーワード', {
+      read(){
+        const lim = Number(catSel.value);
+        const b = bytesOf(searchTa.value);
+        return {text: searchTa.value.trim(),
+                meta: searchTa.value.trim() ? wordsOf(searchTa.value).length + '語・' + b + '／' + lim + 'バイト' : '',
+                warn: b >= lim};
+      },
+      edit(ed){ mirror(ed, searchTa, 3); },
+    });
+    mkItem('商品説明（5行）', {
+      read(){
+        const n = cTa.value.split('\n').filter(s => s.trim()).length;
+        return {text: cTa.value.trim(), meta: n ? n + '行' : ''};
+      },
+      edit(ed){ mirror(ed, cTa, 10); },
+    });
+    mkItem('商品のハイライト', {
+      read(){ return {text: hlIn.value.trim()}; },
+      edit(ed){ mirror(ed, hlIn); },
+    });
+    mkItem('ターゲット顧客', {
+      read(){ return {text: perTa.value.trim()}; },
+      edit(ed){ mirror(ed, perTa, 5); },
+    });
+    mkItem('商品画像の色合い', {
+      read(){ return {text: toneTa.value.trim()}; },
+      edit(ed){ mirror(ed, toneTa, 4); },
+    });
+    mkItem('画像作成指示書', {
+      fold: true,
+      read(){
+        const n = gTa.value.split('\n').length;
+        return {text: gTa.value.trim(), meta: gTa.value.trim() ? n + '行（クリックで全文）' : '',
+                empty: 'STEP3が書けるとここに入ります'};
+      },
+      edit(ed){ mirror(ed, gTa, 18); },
+    });
+
+    // 下：送り先と「読んだので進める」
+    const rvFoot = el('div', 'rv-foot');
+    const rvFootNote = el('span', 'an-note');
+    goRow.insertBefore(cwSel, goRow.firstChild);
+    rvFoot.appendChild(goRow); rvFoot.appendChild(rvFootNote);
+    rv.appendChild(rvFoot);
+
+    function refreshRv(){
+      items.forEach(it => it.draw());
+      try{ drawChips(); }catch(e){}
+      const ready = goRow.style.display !== 'none';
+      rvFootNote.textContent = ready ? ''
+        : (cwBtn.style.display === 'none' ? 'Chatworkの設定が入ると、ここに「読んだので進める」が出ます'
+                                         : '画像作成指示書が入ると、ここに「読んだので進める」が出ます');
+      cwSel.style.display = ready ? '' : 'none';
+    }
+    refreshers.push(refreshRv);
+    // 道具の側で直したとき・クロコの答えが入ったときも、読む窓を新しくする
+    body.addEventListener('input', e => { if(!rv.contains(e.target)) setTimeout(refreshRv, 0); });
+    new MutationObserver(() => setTimeout(refreshRv, 0)).observe(goRow, {attributes: true, attributeFilter: ['style']});
+    new MutationObserver(() => setTimeout(refreshRv, 0)).observe(cwBtn, {attributes: true, attributeFilter: ['style']});
+
+    // 今までの欄と道具は、全部たたんで下に残す（クロコが止まったとき・自分で回すとき用）
+    const tools = el('details', 'rv-tools');
+    tools.appendChild(el('summary', null, '🧰 手作業の道具（いつもは使いません。プロンプトのコピー・答えの貼り付け・キーワードの整形・Word書き出しなど）'));
+    const toolsBody = el('div', 'an-body');
+    tools.appendChild(toolsBody);
+    Array.from(body.childNodes).forEach(n => { if(n !== rv) toolsBody.appendChild(n); });
+    body.insertBefore(rv, body.firstChild);
+    body.appendChild(tools);
+    tools.addEventListener('toggle', () => { if(!tools.open) refreshRv(); });
+    setTimeout(refreshRv, 0);
 
     edRefresh();
     // 鍵の状態を最後に反映する（全部の欄と道具が出来上がってから）
@@ -11266,8 +11518,10 @@ if(FIREBASE_CONFIG.databaseURL){
       return out;
     }catch(e){ return null; }
   }
-  async function requestDraft(research, kind, prompt){
-    const chain = kind === 'step3' ? null : draftChainTemplates(research, kind);
+  async function requestDraft(research, kind, prompt, opts){
+    let chain = kind === 'step3' ? null : draftChainTemplates(research, kind);
+    // 「全部書き直させる」：書いてある欄もサーバーが置き換え、STEP3まで引き継ぐ
+    if(opts && opts.replace) chain = {...(chain || {}), replace: true};
     const r = await fetch(API_BASE + '/draft-jobs', {method: 'POST', headers: apiHeaders(),
       body: JSON.stringify({research_id: String(research.id), kind: kind, prompt: prompt, chain: chain,
                             title: (research.title || research.titleParent || '').slice(0, 200)})});
@@ -11385,7 +11639,7 @@ if(FIREBASE_CONFIG.databaseURL){
       status.textContent = '🐊 自動で入れました：' + (msg || '');
       chainNext();
     }
-    async function request(auto){
+    async function request(auto, ropts){
       if(opt.prepare){
         btn.disabled = true; status.textContent = '材料をそろえています…';
         try{ await opt.prepare(); }catch(e){}
@@ -11397,7 +11651,7 @@ if(FIREBASE_CONFIG.databaseURL){
         status.classList.add('warn'); return;
       }
       btn.disabled = true; status.textContent = '頼んでいます…';
-      try{ await requestDraft(research, kind, p); }
+      try{ await requestDraft(research, kind, p, ropts); }
       catch(e){ status.textContent = e.message || '頼めませんでした'; status.classList.add('warn'); btn.disabled = false; }
     }
     DRAFT_ROWS[key] = {request};

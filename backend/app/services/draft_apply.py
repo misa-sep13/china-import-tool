@@ -201,10 +201,15 @@ def apply_to_research(r: dict, got: dict) -> list[str]:
     return msgs
 
 
-def can_auto(kind: str, r: dict) -> str | None:
-    """自動で入れてよいか。だめなら理由を返す（画面の canAuto と同じ考え方）。"""
+def can_auto(kind: str, r: dict, replace: bool = False) -> str | None:
+    """自動で入れてよいか。だめなら理由を返す（画面の canAuto と同じ考え方）。
+
+    replace は「全部書き直させる」で頼んだ答え。人が書き直しを頼んだので、
+    もう書いてある欄も置き換える（鍵だけは守る）。"""
     if r.get("draftLocked"):
         return "🔒 書き換え防止が掛かっています"
+    if replace:
+        return None
     if kind == "step1" and ((r.get("kwDraft") or "").strip() or (r.get("titleParent") or "").strip()):
         return "①か③にもう書いてあります（上書きしないので、画面で「欄に入れる」を押してください）"
     if kind == "step2" and (r.get("listingBullets") or "").strip():

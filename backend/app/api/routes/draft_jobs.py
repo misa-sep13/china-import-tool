@@ -112,7 +112,7 @@ class RequestIn(BaseModel):
     prompt: str
     title: str = ""
     # 次のSTEPのプロンプトの型 {"step2": …, "step3": …}。⟦…⟧ はサーバーが埋める
-    chain: dict | None = None
+    chain: dict | None = None   # {"replace": true} が入ると、書いてある欄も置き換える
 
 
 @router.post("")
@@ -127,6 +127,8 @@ def request(body: RequestIn, db: Session = Depends(get_db)):
     chain = None
     if body.chain:
         c = {k: v for k, v in body.chain.items() if k in ("step2", "step3") and isinstance(v, str) and v.strip()}
+        if body.chain.get("replace") is True:
+            c["replace"] = True      # 「全部書き直させる」：書いてある欄も置き換える（次のSTEPへも引き継ぐ）
         chain = json.dumps(c, ensure_ascii=False) if c else None
     cur = _latest(db, body.research_id, kind)
     if cur and cur.status == "waiting":
@@ -206,17 +208,20 @@ def _apply_and_chain(db: Session, j: DraftJob):
     box = {}
 
     def edit(r):
-        why = draft_apply.can_auto(j.kind, r)
+        why = draft_apply.can_auto(j.kind, r, bool(chain.get("replace")))
         if why:
             box["why"] = why
             return None
         box["msgs"] = draft_apply.apply_to_research(r, got)
         # 次のSTEPのプロンプトを、入れたあとの値で作る
+        rep = {"replace": True} if chain.get("replace") else {}
         if j.kind == "step1" and chain.get("step2") and draft_apply.has_title(r):
-            box["next"] = ("step2", draft_apply.fill_step2(chain["step2"], r),
-                           {"step3": draft_apply.fill_titles(chain["step3"], r)} if chain.get("step3") else None)
+            nc = dict(rep)
+            if chain.get("step3"):
+                nc["step3"] = draft_apply.fill_titles(chain["step3"], r)
+            box["next"] = ("step2", draft_apply.fill_step2(chain["step2"], r), nc or None)
         elif j.kind == "step2" and chain.get("step3") and (r.get("listingBullets") or "").strip():
-            box["next"] = ("step3", draft_apply.fill_step3(chain["step3"], r), None)
+            box["next"] = ("step3", draft_apply.fill_step3(chain["step3"], r), rep or None)
         return True
 
     ok, err = draft_apply.update_research(db, j.research_id, edit)
