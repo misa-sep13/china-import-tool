@@ -539,6 +539,32 @@ def debug_shipments(plan_id: str):
     return out
 
 
+@router.get("/debug/transport/{plan_id}")
+def debug_transport(plan_id: str):
+    """配送の候補をそのまま返す（読むだけ）。自社手配が出ないときの確かめ用。"""
+    from app.services import amazon_api as amz
+    out: dict = {"plan_id": plan_id}
+    try:
+        pl = next((o for o in amz.list_placement_options(plan_id)
+                   if (o.get("status") or "").upper() in ("ACCEPTED", "CONFIRMED")), None)
+        out["placement"] = pl
+        pid = (pl or {}).get("placementOptionId") or ""
+        out["shipments"] = amz.list_plan_shipments(plan_id)
+        rows = []
+        for sh in out["shipments"]:
+            sid = sh.get("shipmentId") or ""
+            for o in amz.list_transportation_options(plan_id, pid, sid):
+                rows.append({"shipment": sid,
+                             "mode": o.get("shippingMode"),
+                             "solution": o.get("shippingSolution"),
+                             "carrier": o.get("carrier"),
+                             "id": o.get("transportationOptionId")})
+        out["options"] = rows
+    except Exception as e:
+        out["error"] = str(e)[:600]
+    return out
+
+
 class PrepDetailsIn(BaseModel):
     skus: list[str] = []
     category: str = "NONE"
