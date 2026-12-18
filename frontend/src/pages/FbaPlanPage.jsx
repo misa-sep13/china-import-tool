@@ -1,6 +1,7 @@
 import { useState, useEffect, useMemo } from 'react'
 import api from '../api/client'
-import CreateSendOrder from './CreateSendOrder'
+import CreateSendOrder from './CreateSendOrder'
+
 import FbaFlowBar, { markFlow, readFlow, notSent } from '../components/FbaFlowBar'
 
 const STATUS_LABELS = { ordered: '発注済', arrived: '到着済', shipped: '配送依頼済' }
@@ -1086,7 +1087,16 @@ export default function FbaPlanPage() {
                 <div style={{ fontSize: 12, color: '#64748b', marginTop: 6, display: 'flex',
                   flexWrap: 'wrap', gap: '6px 14px', alignItems: 'center' }}>
                   {shipPreview.items.map(x => (
-                    <label key={x.sku} style={{ display: 'inline-flex', alignItems: 'center', gap: 4 }}>
+                    <label key={x.sku} title={x.name || x.sku}
+                      style={{ display: 'inline-flex', alignItems: 'center', gap: 5 }}>
+                      {/* 写真も出す。似たSKUを取り違えないため（読めなければ枠ごと消す） */}
+                      {x.photo_url ? (
+                        <img src={x.photo_url} alt="" loading="lazy"
+                          referrerPolicy="no-referrer"
+                          onError={e => { e.currentTarget.style.display = 'none' }}
+                          style={{ width: 34, height: 34, objectFit: 'contain', flexShrink: 0,
+                            border: '1px solid #e5e7eb', borderRadius: 3, background: '#fff' }} />
+                      ) : null}
                       {x.sku}
                       <input type="number" min={0} defaultValue={x.qty} key={`${x.sku}-${x.qty}`}
                         style={{ width: 64, fontSize: 12, padding: '2px 4px',

@@ -1739,7 +1739,14 @@ def _ship_all_items(sid: int, db: Session, qty_override: Optional[dict] = None) 
                     no_fnsku.append(sku)
                 continue
             totals[sku] = totals.get(sku, 0) + n
-    return {"boxes": boxes, "items": [{"sku": k, "qty": v} for k, v in totals.items()],
+    # 写真と名前も返す（よく似たSKUを取り違えないため）
+    items = []
+    for k, v in totals.items():
+        p = prods.get(k)
+        items.append({"sku": k, "qty": v,
+                      "name": (getattr(p, "name", "") or "") if p else "",
+                      "photo_url": (getattr(p, "photo_url", "") or "") if p else ""})
+    return {"boxes": boxes, "items": items,
             "unknown": unknown, "no_fnsku": no_fnsku,
             "override_problems": override_problems,
             "box_count": len(boxes),
