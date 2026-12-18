@@ -566,7 +566,8 @@ def debug_transport(plan_id: str):
 
 
 @router.post("/debug/regen-transport/{plan_id}")
-def debug_regen_transport(plan_id: str, ready_date: str = "", contact: bool = False):
+def debug_regen_transport(plan_id: str, ready_date: str = "", contact: bool = False,
+                          window: bool = False):
     """配送の候補を作り直して、出てきた候補を返す（自社手配が出ないときの確かめ用）。"""
     from app.services import amazon_api as amz
     pl = next((o for o in amz.list_placement_options(plan_id)
@@ -577,6 +578,13 @@ def debug_regen_transport(plan_id: str, ready_date: str = "", contact: bool = Fa
     ids = [sh.get("shipmentId") for sh in amz.list_plan_shipments(plan_id)
            if sh.get("shipmentId")]
     rd = ready_date or date.today().strftime("%Y-%m-%d")
+    out_win = {}
+    if window:
+        for sid in ids:
+            try:
+                out_win[sid] = amz.confirm_delivery_window(plan_id, sid, rd, 11)
+            except Exception as e:
+                out_win[sid] = f"ERR {str(e)[:200]}"
     amz.generate_transportation_options(plan_id, pid, ids, rd,
                                         with_contact=contact)
     rows = []
@@ -585,7 +593,7 @@ def debug_regen_transport(plan_id: str, ready_date: str = "", contact: bool = Fa
             rows.append({"mode": o.get("shippingMode"),
                          "solution": o.get("shippingSolution"),
                          "carrier": o.get("carrier")})
-    return {"plan_id": plan_id, "options": rows}
+    return {"plan_id": plan_id, "options": rows, "windows": out_win}
 
 
 class PrepDetailsIn(BaseModel):
