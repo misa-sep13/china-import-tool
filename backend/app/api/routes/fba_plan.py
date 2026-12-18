@@ -565,6 +565,29 @@ def debug_transport(plan_id: str):
     return out
 
 
+@router.post("/debug/regen-transport/{plan_id}")
+def debug_regen_transport(plan_id: str, ready_date: str = "", contact: bool = False):
+    """配送の候補を作り直して、出てきた候補を返す（自社手配が出ないときの確かめ用）。"""
+    from app.services import amazon_api as amz
+    pl = next((o for o in amz.list_placement_options(plan_id)
+               if (o.get("status") or "").upper() in ("ACCEPTED", "CONFIRMED")), None)
+    if not pl:
+        raise HTTPException(400, "確定済みの納品先がありません")
+    pid = pl.get("placementOptionId") or ""
+    ids = [sh.get("shipmentId") for sh in amz.list_plan_shipments(plan_id)
+           if sh.get("shipmentId")]
+    rd = ready_date or date.today().strftime("%Y-%m-%d")
+    amz.generate_transportation_options(plan_id, pid, ids, rd,
+                                        with_contact=contact)
+    rows = []
+    for sid in ids:
+        for o in amz.list_transportation_options(plan_id, pid, sid):
+            rows.append({"mode": o.get("shippingMode"),
+                         "solution": o.get("shippingSolution"),
+                         "carrier": o.get("carrier")})
+    return {"plan_id": plan_id, "options": rows}
+
+
 class PrepDetailsIn(BaseModel):
     skus: list[str] = []
     category: str = "NONE"

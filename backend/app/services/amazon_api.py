@@ -3211,15 +3211,31 @@ def set_packing_information(plan_id: str, groups: List[dict]) -> None:
 
 def generate_transportation_options(plan_id: str, placement_option_id: str,
                                     shipment_ids: List[str],
-                                    ready_date: str) -> None:
-    """配送の候補を作らせる。ready_date は出荷できる日（YYYY-MM-DD）。"""
+                                    ready_date: str,
+                                    with_contact: bool = False) -> None:
+    """配送の候補を作らせる。ready_date は出荷できる日（YYYY-MM-DD）。
+
+    with_contact: 連絡先を付ける。自社手配の配送業者（USE_YOUR_OWN_CARRIER）
+    の候補が出てこないとき用。
+    """
     start = f"{ready_date}T00:00:00Z"
+    cfg = []
+    contact = None
+    if with_contact:
+        addr = fetch_default_source_address() or {}
+        if addr.get("name") and addr.get("phoneNumber"):
+            contact = {"name": addr["name"], "phoneNumber": addr["phoneNumber"],
+                       "email": getattr(settings, "FBA_CONTACT_EMAIL", "")
+                       or "noreply@example.com"}
+    for sid in shipment_ids:
+        one = {"shipmentId": sid, "readyToShipWindow": {"start": start}}
+        if contact:
+            one["contactInformation"] = contact
+        cfg.append(one)
     op = _post_sp_api(
         f"/inbound/fba/2024-03-20/inboundPlans/{plan_id}/transportationOptions",
         {"placementOptionId": placement_option_id,
-         "shipmentTransportationConfigurations": [
-             {"shipmentId": sid, "readyToShipWindow": {"start": start}}
-             for sid in shipment_ids]})
+         "shipmentTransportationConfigurations": cfg})
     wait_inbound_operation(op.get("operationId") or "")
 
 
