@@ -1021,11 +1021,18 @@ export default function FbaPlanPage() {
             onClick={() => previewShipAll()} disabled={!planSid || shipBusy}>
             {shipBusy && !shipJob ? '確認しています…' : '1. 中身を確かめる'}
           </button>
+          {/* 送り終えたあとは押せなくする。もう一度押すと同じ納品が2つできる */}
           <button className="btn btn-primary" style={{ fontSize: 13 }}
             onClick={startShipAll}
-            disabled={!shipPreview || shipPreview.problems?.length > 0 || shipBusy}>
-            2. この内容でAmazonへ送る
+            disabled={!shipPreview || shipPreview.problems?.length > 0 || shipBusy
+              || shipJob?.status === 'done'}>
+            {shipJob?.status === 'done' ? '送り終えました' : '2. この内容でAmazonへ送る'}
           </button>
+          {shipJob?.status === 'done' && (
+            <span style={{ fontSize: 12, color: '#15803d' }}>
+              もう一度送るには「1. 中身を確かめる」からやり直してください
+            </span>
+          )}
           {!planSid && <span style={{ fontSize: 12, color: '#b45309' }}>上で便を選ぶと押せます</span>}
         </div>
 

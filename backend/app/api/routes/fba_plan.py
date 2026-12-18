@@ -1760,6 +1760,37 @@ class ShipAllIn(BaseModel):
     ready_date: str   # 出荷できる日（YYYY-MM-DD）
     # 画面で直した数 {SKU: 実際に入っている数}。インボイスで減らしてもらった便用
     qty: Optional[dict] = None
+    # 二重に作ってしまったとき用。本当にもう1つ作ると決めたときだけ true
+    again: bool = False
+
+
+def _already_sent_plan(sid: int) -> Optional[dict]:
+    """その便で、もうAmazonへ送り終えた納品プラン。
+
+    送り終えるとプランはACTIVEでなくなるので「前のプラン」としては
+    見つからない。見つからないまま押すと、同じ中身の納品がもう1つ
+    できてしまう。それを止めるために、状態を問わず名前で探す。
+    """
+    try:
+        from app.services import amazon_api as amz
+        want = f"便{sid} "
+        for pl in amz.list_inbound_plans(30):
+            st = (pl.get("status") or "").upper()
+            if want in (pl.get("name") or "") and st and st != "ACTIVE":
+                return {"plan_id": pl.get("inboundPlanId") or "",
+                        "name": pl.get("name") or "", "status": st}
+    except Exception as e:
+        logger.warning(f"[ship-all] 送り済みか調べられません: {e}")
+    return None
+
+
+def _running_job_for(sid: int) -> Optional[str]:
+    """いまこの便で動いている処理。二重に押されたとき、そちらに合流させる。"""
+    with _jobs_lock:
+        for jid, j in _jobs.items():
+            if j.get("status") == "running" and j.get("sid") == sid:
+                return jid
+    return None
 
 
 @router.post("/ship-all/preview")
@@ -1833,10 +1864,24 @@ def ship_all_preview(req: ShipAllIn, db: Session = Depends(get_db)):
     except Exception as e:
         logger.warning(f"[ship-all] 前のプランを調べられません: {e}")
 
+    # もう送り終えていないか。二重に納品を作らないための止め金
+    sent = _already_sent_plan(req.sid)
+    if sent and not existing:
+        problems.append(
+            f"この便はすでにAmazonへ送ってあります（納品プラン {sent['plan_id']}）。"
+            "もう一度押すと、同じ中身の納品がもう1つできてしまいます。"
+            "輸送箱ラベルだけが要るなら、下の「できている納品の輸送箱ラベルだけ取る」"
+            "にFBA番号を入れてください")
+
+    # いま動いている処理があれば、二重に押さないよう伝える
+    running = _running_job_for(req.sid)
+    if running:
+        problems.append("この便はいま送っている最中です。終わるまで待ってください")
+
     return {"items": sorted(d["items"], key=lambda x: x["sku"]),
             "units": sum(x["qty"] for x in d["items"]),
             "box_count": d["box_count"], "problems": problems,
-            "existing_plan": existing,
+            "existing_plan": existing, "sent_plan": sent, "running_job": running,
             "ready_date": req.ready_date}
 
 
@@ -2089,10 +2134,24 @@ def ship_all_start(req: ShipAllIn, background_tasks: BackgroundTasks):
     except ValueError:
         raise HTTPException(400, "出荷日は YYYY-MM-DD で入れてください")
     _prune_jobs()
+    # 二重に押されたとき。すでに動いているならそちらに合流させ、
+    # 新しく始めない（同じ中身の納品が2つできてしまうため）
+    running = _running_job_for(req.sid)
+    if running:
+        return {"job_id": running, "already_running": True}
+    # もう送り終えた便なら止める。again=true のときだけ通す
+    if not req.again:
+        sent = _already_sent_plan(req.sid)
+        if sent:
+            raise HTTPException(
+                409,
+                f"この便はすでにAmazonへ送ってあります（納品プラン {sent['plan_id']}）。"
+                "もう一度押すと、同じ中身の納品がもう1つできてしまいます。"
+                "輸送箱ラベルだけが要るなら、FBA番号を入れて「ラベルを取る」を押してください")
     job_id = str(uuid.uuid4())
     with _jobs_lock:
         _jobs[job_id] = {"status": "running", "result": None, "error": None,
-                         "steps": [], "started_at": time.time()}
+                         "steps": [], "started_at": time.time(), "sid": req.sid}
     background_tasks.add_task(_run_ship_all, job_id, req.sid, req.ready_date, req.qty)
     return {"job_id": job_id}
 
