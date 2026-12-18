@@ -397,6 +397,25 @@ _BACKUP_INTERVAL_SEC = 600 # この間隔を空けて世代を作る（保存の
 class SheetIn(BaseModel):
     data: dict | list | None = None
     workspace: Optional[str] = None
+    # この画面が最後に読んだ（または保存した）ときの updated_at。
+    # その後に別の画面が保存していたら、上書きせずに 409 で断る
+    # （シートは丸ごと保存なので、古い画面の保存が他の人の変更を消していた）。
+    base_updated_at: Optional[str] = None
+
+
+def _same_time(a, b) -> bool:
+    if a is None or b is None:
+        return a is None and b is None
+    if isinstance(b, str):
+        try:
+            b = datetime.fromisoformat(b)
+        except ValueError:
+            return False
+    if a.tzinfo is None:
+        a = a.replace(tzinfo=timezone.utc)
+    if b.tzinfo is None:
+        b = b.replace(tzinfo=timezone.utc)
+    return a == b
 
 
 @router.get("/sheet/stats")
@@ -546,6 +565,14 @@ def calc_row_profit(row: dict, settings: dict) -> dict:
     return out
 
 
+@router.get("/sheet/version")
+def sheet_version(workspace: str = "default", db: Session = Depends(get_db)):
+    """シートの最終更新時刻だけ。開いている画面が、他の端末の保存に気づくために見る。"""
+    v = (db.query(AmazonResearchSheet.updated_at)
+         .filter(AmazonResearchSheet.workspace == workspace).limit(1).scalar())
+    return {"updated_at": v.isoformat() if v else None}
+
+
 @router.get("/sheet/profit")
 def sheet_profit(workspace: str = "default", db: Session = Depends(get_db)):
     """枠ごと・行ごとの粗利率（画面と同じ計算）。{枠id: [{asin, cost, profit, profit_rate, missing}]}"""
@@ -576,8 +603,20 @@ def put_sheet(body: SheetIn, workspace: str = "default", db: Session = Depends(g
     # 以前は「控え1つ＋消す世代ぶん全部」をメモリに載せていて、
     # サーバーがメモリ上限を超えて再起動していた
     now = datetime.now(timezone.utc)
-    cur = (db.query(AmazonResearchSheet.id, AmazonResearchSheet.size_bytes)
+    cur = (db.query(AmazonResearchSheet.id, AmazonResearchSheet.size_bytes,
+                    AmazonResearchSheet.updated_at)
            .filter(AmazonResearchSheet.workspace == ws).first())
+    if cur is not None:
+        # 古い画面からの丸ごと上書きを断る。画面は最新を読み直して、
+        # 自分が触った枠だけを差し替えてから送り直す
+        if not body.base_updated_at:
+            raise HTTPException(409, {"code": "stale_client",
+                                      "message": "画面が古い版です。読み直してください",
+                                      "updated_at": cur.updated_at.isoformat() if cur.updated_at else None})
+        if not _same_time(cur.updated_at, body.base_updated_at):
+            raise HTTPException(409, {"code": "conflict",
+                                      "message": "ほかの画面が先に保存しました",
+                                      "updated_at": cur.updated_at.isoformat() if cur.updated_at else None})
     last_at = (db.query(AmazonResearchSheetBackup.created_at)
                .filter(AmazonResearchSheetBackup.workspace == ws)
                .order_by(AmazonResearchSheetBackup.created_at.desc())
@@ -610,10 +649,15 @@ def put_sheet(body: SheetIn, workspace: str = "default", db: Session = Depends(g
     if cur is None:
         db.add(AmazonResearchSheet(workspace=ws, data=raw, size_bytes=size))
     else:
-        db.execute(sa_text(
+        # 読んでから書くまでのあいだに別の保存が割り込んだら、ここで当たらなくなる
+        hit = db.execute(sa_text(
             "UPDATE amazon_research_sheets SET data = :d, size_bytes = :n,"
-            " updated_at = :now WHERE workspace = :ws"),
-            {"d": raw, "n": size, "now": now, "ws": ws})
+            " updated_at = :now WHERE workspace = :ws AND updated_at = :base"),
+            {"d": raw, "n": size, "now": now, "ws": ws, "base": cur.updated_at})
+        if hit.rowcount == 0:
+            db.rollback()
+            raise HTTPException(409, {"code": "conflict",
+                                      "message": "ほかの画面が先に保存しました"})
     db.commit()
     row = db.query(AmazonResearchSheet.size_bytes,
                    AmazonResearchSheet.updated_at).filter(

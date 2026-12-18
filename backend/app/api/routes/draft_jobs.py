@@ -175,8 +175,24 @@ def put_result(job_id: int, body: ResultIn, db: Session = Depends(get_db)):
 
 
 @router.post("/job/{job_id}/applied")
-def applied(job_id: int, db: Session = Depends(get_db)):
-    """シートの画面が欄に入れたあとに呼ぶ。"""
+def applied(job_id: int, claim: bool = False, db: Session = Depends(get_db)):
+    """シートの画面が欄に入れたあとに呼ぶ。
+
+    claim=1 は自動で入れる前の「この画面が入れます」の宣言。開いている画面が
+    複数あっても、入れるのは最初に宣言した1つだけにする（2つが同時に入れて
+    保存し合うと取り合いになる）。
+    """
+    if claim:
+        hit = (db.query(DraftJob)
+               .filter(DraftJob.id == job_id, DraftJob.status == "ready")
+               .update({"status": "applied",
+                        "applied_at": datetime.now(timezone.utc)},
+                       synchronize_session=False))
+        db.commit()
+        if not hit:
+            raise HTTPException(409, "もうほかの画面が入れたか、入れられる答えではありません")
+        j = db.query(DraftJob).filter(DraftJob.id == job_id).first()
+        return _out(j, with_answer=False)
     j = db.query(DraftJob).filter(DraftJob.id == job_id).first()
     if not j:
         raise HTTPException(404, "頼みが見つかりません")

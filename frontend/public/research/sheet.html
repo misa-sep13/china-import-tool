@@ -2127,12 +2127,21 @@ if(FIREBASE_CONFIG.databaseURL){
 
   let serverSaveTimer = null;
   let serverSaving = false;
+  // 待っている保存を今すぐ済ませる（サーバーが枠を読む頼みの直前に使う）
+  async function flushSave(){
+    if(!SHEET_API) return;
+    if(serverSaveTimer){ clearTimeout(serverSaveTimer); serverSaveTimer = null; saveServerNow = true; saveServer(); }
+    for(let i = 0; i < 100 && (serverSaving || serverSaveTimer); i++) await new Promise(r => setTimeout(r, 100));
+  }
+  let saveServerNow = false;
   // サーバーへ送る。打鍵のたびに叩かないよう3秒まとめる。
   // シートは0.5MBほどあり、1.5秒だと長く打っているあいだ
   // ずっと書き込み続けることになる（手元への保存は即時なので、
   // まとめても作業が消えることはない）
   function saveServer(){
     clearTimeout(serverSaveTimer);
+    const wait = saveServerNow ? 0 : 3000;
+    saveServerNow = false;
     serverSaveTimer = setTimeout(async () => {
       // 読み込みの時点で取れていなくても、あとから入っていることがある
       if(!refreshApiCfg()){
@@ -2143,19 +2152,157 @@ if(FIREBASE_CONFIG.databaseURL){
       }
       if(serverSaving) { saveServer(); return; }
       serverSaving = true;
+      serverSaveTimer = null;
       try{
-        const res = await fetch(SHEET_API, {
-          method: 'PUT', headers: apiHeaders(),
-          body: JSON.stringify({data: state}),
-        });
-        if(!res.ok) throw new Error('HTTP ' + res.status);
+        for(let tries = 0; ; tries++){
+          const sent = JSON.stringify(state);
+          const res = await fetch(SHEET_API, {
+            method: 'PUT', headers: apiHeaders(),
+            body: '{"base_updated_at":' + JSON.stringify(serverVer) + ',"data":' + sent + '}',
+          });
+          if(res.status === 409 && tries < 3){
+            // ほかの画面が先に保存した。最新を読んで、触った枠だけ差し替えて送り直す
+            await pullAndMerge();
+            continue;
+          }
+          if(!res.ok) throw new Error('HTTP ' + res.status);
+          const j = await res.json().catch(() => ({}));
+          serverBase = sheetParts(JSON.parse(sent));
+          serverVer = j.updated_at || serverVer;
+          break;
+        }
         setStatus('保存しました（' + nowLabel() + '）');
       }catch(e){
         // 保存できなくても手元(localStorage)には残っているので、作業は止めない
         setStatus('⚠ サーバーに保存できませんでした（手元には残っています）', true);
       }finally{ serverSaving = false; }
-    }, 3000);
+    }, wait);
   }
+
+  // ---- 同時編集の取り合いを防ぐ ----
+  // シートは丸ごと1つで保存するので、以前は「最後に保存した画面」が全部を
+  // 上書きしていた。古い画面の保存で、ほかの人の変更（採用にした等）が消えていた。
+  // いまは、サーバーが最後に読んだ版（serverVer）を一緒に送り、
+  // 間にほかの保存があれば 409 で断られる。そのときは最新を読み直して、
+  // 自分が触った枠だけを差し替えて送り直す（mergeSheet）。
+  let serverVer = null;          // サーバーの updated_at（最後に読んだ／保存した版）
+  let serverBase = null;         // その版の中身を、枠ごとの文字列にしたもの
+  let pendingRender = false;     // 入力中で描き直せなかった
+  function sheetParts(s){
+    const top = {}, rs = {}, ids = [];
+    Object.keys(s || {}).forEach(k => { if(k !== 'researches') top[k] = JSON.stringify(s[k]); });
+    ((s && s.researches) || []).forEach(r => {
+      if(!r || r.id == null) return;
+      const id = String(r.id);
+      ids.push(id); rs[id] = JSON.stringify(r);
+    });
+    return {top, rs, ids};
+  }
+  // local（この画面）に、server（最新）のうち自分が触っていない部分を取り込む。
+  // base は local が元にした版。枠のオブジェクトはそのまま使い回す
+  // （開いている枠の画面は枠のオブジェクトを掴んでいるので、差し替えると
+  //   以後の入力が宙に浮く）。戻り値は取り込んだ枠のID（並び・追加・削除は '*'）
+  function mergeSheet(local, base, server){
+    const L = sheetParts(local), S = sheetParts(server);
+    const B = base || L;          // 元が分からないときは、この画面に変更なし＝サーバーを正とする
+    const changed = new Set();
+    Object.keys(Object.assign({}, S.top, B.top, L.top)).forEach(k => {
+      if(L.top[k] !== B.top[k]) return;            // この画面で変えた
+      if(S.top[k] === L.top[k]) return;
+      if(k in S.top) local[k] = JSON.parse(S.top[k]); else delete local[k];
+      changed.add('*');
+    });
+    const mine = id => L.rs[id] !== B.rs[id];        // この画面で変えた・足した
+    const lmap = new Map();
+    (local.researches || []).forEach(r => { if(r && r.id != null) lmap.set(String(r.id), r); });
+    const deletedHere = new Set(B.ids.filter(id => !(id in L.rs)));
+    const keep = new Map();
+    S.ids.forEach(id => {
+      if(deletedHere.has(id)) return;                // この画面で消した
+      const lr = lmap.get(id);
+      if(!lr){ keep.set(id, JSON.parse(S.rs[id])); changed.add('*'); return; }
+      if(!mine(id) && S.rs[id] !== L.rs[id]){
+        Object.keys(lr).forEach(k => { delete lr[k]; });
+        Object.assign(lr, JSON.parse(S.rs[id]));
+        changed.add(id);
+      }
+      keep.set(id, lr);
+    });
+    L.ids.forEach(id => {
+      if(keep.has(id)) return;
+      // サーバーに無い：この画面で足した／直した枠は残す。触っていなければ向こうで消された
+      if(mine(id)) keep.set(id, lmap.get(id)); else changed.add('*');
+    });
+    const baseOrder = B.ids.filter(id => keep.has(id));
+    const localOrder = L.ids.filter(id => keep.has(id) && B.ids.indexOf(id) >= 0);
+    let order;
+    if(baseOrder.join(',') !== localOrder.join(',')){
+      // この画面で並びを変えた：その並びを使い、向こうで足された枠は先頭へ
+      order = S.ids.filter(id => keep.has(id) && !(id in L.rs)).concat(L.ids.filter(id => keep.has(id)));
+    }else{
+      order = S.ids.filter(id => keep.has(id));
+      L.ids.forEach((id, i) => {                     // この画面で足した枠は、この画面と同じ位置へ
+        if(keep.has(id) && order.indexOf(id) < 0) order.splice(Math.min(i, order.length), 0, id);
+      });
+    }
+    const before = (local.researches || []).map(r => r && String(r.id)).join(',');
+    local.researches = order.map(id => keep.get(id));
+    if(order.join(',') !== before) changed.add('*');
+    return changed;
+  }
+  // 取り込んだ変更を画面に出す。入力中・枠を開いて見ているあいだは邪魔しない
+  function showMerged(changed){
+    if(!changed || !changed.size) return;
+    normalize(state);
+    if(changed.has('*')){
+      const busy = isEditing() || container.querySelector('details[open]');
+      if(busy){ pendingRender = true; setStatus('他の端末の変更を取り込みました（' + nowLabel() + '）'); return; }
+      render(); syncSettingsInputs();
+      setStatus('他の端末の変更を取り込みました（' + nowLabel() + '）');
+      return;
+    }
+    changed.forEach(id => {
+      const old = container.querySelector('.research[data-rid="' + CSS.escape(id) + '"]');
+      const r = state.researches.find(x => String(x.id) === id);
+      if(!old || !r) return;
+      if(old.contains(document.activeElement) || old.querySelector('details[open]')){ pendingRender = true; return; }
+      old.replaceWith(buildResearch(r));
+    });
+    setStatus('他の端末の変更を取り込みました（' + nowLabel() + '）');
+  }
+  document.addEventListener('focusout', () => {
+    setTimeout(() => {
+      if(pendingRender && !isEditing() && !container.querySelector('details[open]')){
+        pendingRender = false; render(); syncSettingsInputs();
+      }
+    }, 300);
+  });
+  async function fetchServerSheet(){
+    const res = await fetch(SHEET_API, {headers: apiHeaders()});
+    if(!res.ok) throw new Error('HTTP ' + res.status);
+    return res.json();
+  }
+  // サーバーの最新を読み、この画面の変更を残したまま取り込む
+  async function pullAndMerge(){
+    const j = await fetchServerSheet();
+    if(!j || !j.data || !Array.isArray(j.data.researches)) return null;
+    const sp = sheetParts(j.data);
+    const changed = mergeSheet(state, serverBase, j.data);
+    serverBase = sp; serverVer = j.updated_at || null;
+    try{ localStorage.setItem(STORAGE_KEY, JSON.stringify(state)); }catch(e){}
+    showMerged(changed);
+    return changed;
+  }
+  // ほかの端末の保存に気づく。入力の合間に20秒おき、軽い問い合わせだけ
+  setInterval(async () => {
+    if(!SHEET_API || !serverVer || document.hidden || serverSaving || serverSaveTimer) return;
+    try{
+      const r = await fetch(SHEET_API + '/version', {headers: apiHeaders()});
+      if(!r.ok) return;
+      const v = (await r.json()).updated_at;
+      if(v && v !== serverVer && !serverSaving && !serverSaveTimer) await pullAndMerge();
+    }catch(e){ /* 次の回に見る */ }
+  }, 20000);
 
   function saveLocal(){
     let ok = true;
@@ -6051,6 +6198,9 @@ if(FIREBASE_CONFIG.databaseURL){
     body.appendChild(pasteNote);
     // コピペの代わりに、クロコに書かせる道（答えは下の欄に入り、貼ったときと同じく①②③へ振り分ける）
     body.appendChild(crocoDraftRow(research, 'step1', {
+      next: 'step2',
+      // ①と③が空のときだけ自動で入れる（手で書いたものは上書きしない）
+      canAuto: () => !searchTa.value.trim() && !(research.titleParent || '').trim(),
       makePrompt: () => buildAnalysisPrompt(research)
         || {error: 'まず表に商品を入力するか、商品仕様・レビューを貼ってください'},
       apply: ans => {
@@ -6928,6 +7078,8 @@ if(FIREBASE_CONFIG.databaseURL){
       + '「■最終セルフチェック」など残りは入りません（回答の中で確認してください）。';
     body.appendChild(p2Note);
     body.appendChild(crocoDraftRow(research, 'step2', {
+      next: 'step3',
+      canAuto: () => !cTa.value.trim(),
       makePrompt: () => buildListingPrompt(research, searchTa.value, specTa.value, diffNow())
         || {error: 'まず③商品タイトルを入れてください（STEP1の答えを入れると入ります）'},
       apply: ans => {
@@ -7102,6 +7254,7 @@ if(FIREBASE_CONFIG.databaseURL){
     body.appendChild(el('div', 'an-note',
       '左：指示書を作ってデザイナーへ　／　右：ChatGPTに貼って、その場で画像を作らせる'));
     body.appendChild(crocoDraftRow(research, 'step3', {
+      canAuto: () => !gTa.value.trim(),
       makePrompt: () => {
         if(!cTa.value.trim()) return {error: '先に⑤の5行を入れてください（STEP2の答えで入ります）'};
         return buildImagePrompt(research, perTa.value, toneTa.value, cTa.value, diffNow());
@@ -10957,6 +11110,29 @@ if(FIREBASE_CONFIG.databaseURL){
       + String(d.getHours()).padStart(2, '0') + ':' + String(d.getMinutes()).padStart(2, '0');
   }
 
+  const DRAFT_ROWS = {};        // 鍵 → {request}（STEP1を入れたらSTEP2を頼む、のつなぎに使う）
+  const DRAFT_AUTO_DONE = new Set();   // 自動で入れようとした頼みのID（同じ答えを二度入れない）
+  async function requestDraft(research, kind, prompt){
+    const r = await fetch(API_BASE + '/draft-jobs', {method: 'POST', headers: apiHeaders(),
+      body: JSON.stringify({research_id: String(research.id), kind: kind, prompt: prompt,
+                            title: (research.title || research.titleParent || '').slice(0, 200)})});
+    const res = await r.json().catch(() => ({}));
+    if(!r.ok) throw new Error(res.detail || ('頼めませんでした（' + r.status + '）'));
+    const key = draftKey(research.id, kind);
+    DRAFT_JOBS[key] = res; pollDraft(research.id, kind); draftRedraw(key);
+    return res;
+  }
+  // 採用にしたら、STEP1（キーワード・タイトル）をクロコに頼んでおく。
+  // 入ればSTEP2・STEP3まで自動で進む。もう書いてある枠・鍵を掛けた枠は頼まない
+  function autoStartDraft(research){
+    if(!API_BASE || research.draftLocked) return;
+    if((research.titleParent || '').trim() || (research.kwDraft || '').trim()) return;
+    if(DRAFT_JOBS[draftKey(research.id, 'step1')]) return;
+    const p = buildAnalysisPrompt(research);
+    if(!p) return;
+    requestDraft(research, 'step1', p).catch(() => {});
+  }
+
   // STEPごとの「🐊 クロコに書かせる」の行。
   //   makePrompt(): プロンプト（作れないときは {error: '理由'}）
   //   apply(answer): 欄に入れて、結果の一言を返す
@@ -10996,24 +11172,57 @@ if(FIREBASE_CONFIG.databaseURL){
       }
       wrap.appendChild(status);
       if(view.style.display !== 'none') view.textContent = (j && j.answer) || '';
+      // 自動で入れるのは、画面を組み終わってから（欄がまだ作られていないことがある）
+      if(j && j.status === 'ready' && !DRAFT_AUTO_DONE.has(j.id)) setTimeout(autoApply, 0);
     }
     (DRAFT_VIEWS[key] = DRAFT_VIEWS[key] || new Set()).add(draw);
 
-    btn.addEventListener('click', async () => {
+    // 入れたら次のSTEPを頼む（STEP1→2→3）
+    function chainNext(){
+      if(!opt.next) return;
+      setTimeout(() => {
+        const row = DRAFT_ROWS[draftKey(research.id, opt.next)];
+        if(row) row.request(true);
+      }, 1500);
+    }
+    // 答えが届いたら、欄が空のときだけ自動で入れる。
+    // 手で書いた欄があれば上書きせず、ボタンで入れてもらう
+    async function autoApply(){
+      const j = DRAFT_JOBS[key];
+      if(!j || j.status !== 'ready' || DRAFT_AUTO_DONE.has(j.id)) return;
+      if(!box.isConnected || research.draftLocked) return;
+      if(opt.canAuto && !opt.canAuto()) return;
+      DRAFT_AUTO_DONE.add(j.id);
+      // ほかに開いている画面と取り合わないよう、先に「この画面が入れる」と宣言する
+      const r = await fetch(API_BASE + '/draft-jobs/job/' + j.id + '/applied?claim=1',
+                            {method: 'POST', headers: apiHeaders()}).catch(() => null);
+      if(!r || !r.ok) return;      // ほかの画面が入れた（その変更は保存の取り込みで届く）
+      const x = await r.json().catch(() => ({}));
+      let msg;
+      try{ msg = opt.apply(j.answer); }
+      catch(e){ status.textContent = '自動で入れられませんでした：' + (e.message || e); status.classList.add('warn'); return; }
+      DRAFT_JOBS[key] = {...j, ...x};
+      draftRedraw(key);
+      status.textContent = '🐊 自動で入れました：' + (msg || '');
+      chainNext();
+    }
+    async function request(auto){
       const p = opt.makePrompt();
-      if(!p || p.error){ status.textContent = (p && p.error) || 'プロンプトを作れませんでした'; status.classList.add('warn'); return; }
+      if(!p || p.error){
+        status.textContent = (auto ? '次のSTEPを頼めませんでした：' : '') + ((p && p.error) || 'プロンプトを作れませんでした');
+        status.classList.add('warn'); return;
+      }
+      btn.disabled = true; status.textContent = '頼んでいます…';
+      try{ await requestDraft(research, kind, p); }
+      catch(e){ status.textContent = e.message || '頼めませんでした'; status.classList.add('warn'); btn.disabled = false; }
+    }
+    DRAFT_ROWS[key] = {request};
+
+    btn.addEventListener('click', () => {
       const j = DRAFT_JOBS[key];
       if(j && j.status === 'ready'
          && !ask('まだ欄に入れていないクロコの答えがあります。捨てて書き直させますか？')) return;
-      btn.disabled = true; status.textContent = '頼んでいます…';
-      try{
-        const r = await fetch(API_BASE + '/draft-jobs', {method: 'POST', headers: apiHeaders(),
-          body: JSON.stringify({research_id: String(research.id), kind: kind, prompt: p,
-                                title: (research.title || research.titleParent || '').slice(0, 200)})});
-        const res = await r.json().catch(() => ({}));
-        if(!r.ok){ status.textContent = res.detail || ('頼めませんでした（' + r.status + '）'); status.classList.add('warn'); btn.disabled = false; return; }
-        DRAFT_JOBS[key] = res; pollDraft(research.id, kind); draftRedraw(key);
-      }catch(e){ status.textContent = '頼めませんでした'; status.classList.add('warn'); btn.disabled = false; }
+      request(false);
     });
     viewBtn.addEventListener('click', () => {
       const open = view.style.display === 'none';
@@ -11026,11 +11235,13 @@ if(FIREBASE_CONFIG.databaseURL){
       let msg;
       try{ msg = opt.apply(j.answer); }
       catch(e){ status.textContent = '欄に入れられませんでした：' + (e.message || e); status.classList.add('warn'); return; }
+      DRAFT_AUTO_DONE.add(j.id);
       fetch(API_BASE + '/draft-jobs/job/' + j.id + '/applied', {method: 'POST', headers: apiHeaders()})
         .then(r => r.ok ? r.json() : null)
         .then(x => { if(x){ DRAFT_JOBS[key] = {...j, ...x}; draftRedraw(key); if(msg) status.textContent = msg; } })
         .catch(() => {});
       if(msg) status.textContent = msg;
+      chainNext();
     });
     draw();
     return box;
@@ -11137,10 +11348,7 @@ if(FIREBASE_CONFIG.databaseURL){
       // 頼みを置くだけ。組むのは次にクロコが回ったとき
       try{
         // コメントを入れた直後だと、サーバーにまだ届いていないことがある
-        if(SHEET_API){
-          await fetch(SHEET_API, {method: 'PUT', headers: apiHeaders(),
-                                  body: JSON.stringify({data: state})});
-        }
+        await flushSave();
         const r = await fetch(API_BASE + '/product-plans/' + encodeURIComponent(research.id) + '/build',
                               {method: 'POST', headers: apiHeaders()});
         const j = await r.json().catch(() => ({}));
@@ -11417,6 +11625,8 @@ if(FIREBASE_CONFIG.databaseURL){
       // 手元には「どの写真を使ったか」が分かる大きさがあればよい。
       // 消さずに縮めるのは、作り直せない写真があるため。
       // 失敗してもリサーチの作業は止めない
+      // 採用にしたら、出品原稿（STEP1→2→3）をクロコに頼んでおく
+      if(nowAdopted && !wasAdopted) autoStartDraft(research);
       if(research.status === 'listed' && before !== 'listed' && API_BASE){
         fetch(API_BASE + '/amazon-listings/archive-images', {
           method: 'POST', headers: apiHeaders(),
@@ -12723,6 +12933,9 @@ if(FIREBASE_CONFIG.databaseURL){
       const res = await fetch(SHEET_API, {headers: apiHeaders()});
       if(!res.ok) throw new Error('HTTP ' + res.status);
       const j = await res.json();
+      // 読んだ版を覚えておく（保存のときに一緒に送る）。normalize が中身を
+      // 足すので、その前の形で取っておく
+      if(j && j.data){ serverBase = sheetParts(j.data); serverVer = j.updated_at || null; }
       if(j && j.data && Array.isArray(j.data.researches) && j.data.researches.length){
         state = j.data;
         normalize(state);
