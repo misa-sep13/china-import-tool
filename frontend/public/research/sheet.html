@@ -2250,31 +2250,52 @@ if(FIREBASE_CONFIG.databaseURL){
     if(order.join(',') !== before) changed.add('*');
     return changed;
   }
-  // 取り込んだ変更を画面に出す。入力中・枠を開いて見ているあいだは邪魔しない
+  // 取り込んだ変更を画面に出す。入力中は邪魔しない（入力が終わってから描き直す）。
+  // 開いているパネルは開いたまま描き直す。描き直さないと、欄の表示が古いまま残り、
+  // そこで別の欄を触った保存が、古い表示の値で取り込んだ変更を消してしまう
+  function openStateOf(box){
+    return [...box.querySelectorAll('details')].map(d => d.open);
+  }
+  function restoreOpen(box, st){
+    if(!st) return;
+    box.querySelectorAll('details').forEach((d, i) => { if(st[i]) d.open = true; });
+  }
+  function redrawResearch(id){
+    const old = container.querySelector('.research[data-rid="' + CSS.escape(id) + '"]');
+    const r = state.researches.find(x => String(x.id) === id);
+    if(!old || !r) return true;
+    if(old.contains(document.activeElement) && isEditing()) return false;
+    const st = openStateOf(old);
+    const nb = buildResearch(r);
+    old.replaceWith(nb);
+    restoreOpen(nb, st);
+    return true;
+  }
+  function redrawAll(){
+    const keep = {};
+    container.querySelectorAll('.research[data-rid]').forEach(b => { keep[b.dataset.rid] = openStateOf(b); });
+    const y = window.scrollY;
+    render(); syncSettingsInputs();
+    container.querySelectorAll('.research[data-rid]').forEach(b => restoreOpen(b, keep[b.dataset.rid]));
+    window.scrollTo(0, y);
+  }
+  const pendingIds = new Set();
   function showMerged(changed){
     if(!changed || !changed.size) return;
     normalize(state);
+    setStatus('他の端末の変更を取り込みました（' + nowLabel() + '）');
     if(changed.has('*')){
-      const busy = isEditing() || container.querySelector('details[open]');
-      if(busy){ pendingRender = true; setStatus('他の端末の変更を取り込みました（' + nowLabel() + '）'); return; }
-      render(); syncSettingsInputs();
-      setStatus('他の端末の変更を取り込みました（' + nowLabel() + '）');
+      if(isEditing()){ pendingRender = true; return; }
+      redrawAll();
       return;
     }
-    changed.forEach(id => {
-      const old = container.querySelector('.research[data-rid="' + CSS.escape(id) + '"]');
-      const r = state.researches.find(x => String(x.id) === id);
-      if(!old || !r) return;
-      if(old.contains(document.activeElement) || old.querySelector('details[open]')){ pendingRender = true; return; }
-      old.replaceWith(buildResearch(r));
-    });
-    setStatus('他の端末の変更を取り込みました（' + nowLabel() + '）');
+    changed.forEach(id => { if(!redrawResearch(id)) pendingIds.add(id); });
   }
   document.addEventListener('focusout', () => {
     setTimeout(() => {
-      if(pendingRender && !isEditing() && !container.querySelector('details[open]')){
-        pendingRender = false; render(); syncSettingsInputs();
-      }
+      if(isEditing()) return;
+      if(pendingRender){ pendingRender = false; pendingIds.clear(); redrawAll(); return; }
+      [...pendingIds].forEach(id => { if(redrawResearch(id)) pendingIds.delete(id); });
     }, 300);
   });
   async function fetchServerSheet(){
@@ -11087,6 +11108,12 @@ if(FIREBASE_CONFIG.databaseURL){
         const j = r.ok ? await r.json() : null;
         if(j) DRAFT_JOBS[key] = j;
         if(j && j.status === 'waiting'){ pollDraft(rid, kind); return; }
+        if(j && j.status === 'applied'){
+          // サーバーが欄に入れた。シートの変更を取り込み、次のSTEPの頼みも拾う
+          DRAFT_AUTO_DONE.add(j.id);
+          try{ await pullAndMerge(); }catch(e){}
+          loadDraftJobs();
+        }
         draftRedraw(key);
       }catch(e){ pollDraft(rid, kind); }
     }, 20000);   // 書き終わったらすぐ欄に入れて次のSTEPを頼む（クロコはその回の中で続きを待っている）
@@ -11113,9 +11140,28 @@ if(FIREBASE_CONFIG.databaseURL){
 
   const DRAFT_ROWS = {};        // 鍵 → {request}（STEP1を入れたらSTEP2を頼む、のつなぎに使う）
   const DRAFT_AUTO_DONE = new Set();   // 自動で入れようとした頼みのID（同じ答えを二度入れない）
+  // 次のSTEPのプロンプトの型。STEP2・STEP3のプロンプトは画面でしか組めないので、
+  // 前のSTEPの答えで決まる所を ⟦…⟧ にして先に作り、頼みと一緒に置いておく。
+  // サーバーが答えを欄に入れたら、⟦…⟧ を埋めて次のSTEPを頼む（backend/app/services/draft_apply.py）。
+  // シートを開いていなくても、採用からSTEP3まで進む
+  function draftChainTemplates(research, from){
+    try{
+      const diff = (research.diffPoints || '').trim();
+      const c = JSON.parse(JSON.stringify(research));
+      if(from === 'step1'){
+        c.titleParent = '⟦T_PARENT⟧';
+        ensureTitleChildren(c).forEach((k, i) => { k.title = '⟦TC' + i + '⟧'; });
+      }
+      const out = {};
+      if(from === 'step1') out.step2 = buildListingPrompt(c, '⟦KW_SEARCH⟧', '⟦KW_MUST⟧', diff) || '';
+      out.step3 = buildImagePrompt(c, '⟦PERSONA⟧', '⟦TONE⟧', '⟦BULLETS⟧', diff) || '';
+      return out;
+    }catch(e){ return null; }
+  }
   async function requestDraft(research, kind, prompt){
+    const chain = kind === 'step3' ? null : draftChainTemplates(research, kind);
     const r = await fetch(API_BASE + '/draft-jobs', {method: 'POST', headers: apiHeaders(),
-      body: JSON.stringify({research_id: String(research.id), kind: kind, prompt: prompt,
+      body: JSON.stringify({research_id: String(research.id), kind: kind, prompt: prompt, chain: chain,
                             title: (research.title || research.titleParent || '').slice(0, 200)})});
     const res = await r.json().catch(() => ({}));
     if(!r.ok) throw new Error(res.detail || ('頼めませんでした（' + r.status + '）'));
@@ -11187,10 +11233,12 @@ if(FIREBASE_CONFIG.databaseURL){
       else if(j.status === 'waiting'){ status.textContent = 'クロコの番を待っています（毎時45分ごろに書きます）'; }
       else if(j.status === 'failed'){ status.textContent = '書けませんでした：' + (j.error || ''); status.classList.add('warn'); }
       else if(j.status === 'ready'){
-        status.textContent = 'クロコの答えが届きました（' + draftWhen(j.answered_at) + '）。読んでから欄に入れてください';
+        status.textContent = 'クロコの答えが届きました（' + draftWhen(j.answered_at) + '）。読んでから欄に入れてください'
+          + (j.note ? '　※自動で入れなかった理由：' + j.note : '');
         wrap.appendChild(applyBtn); wrap.appendChild(viewBtn);
       }else if(j.status === 'applied'){
-        status.textContent = 'クロコの答えを欄に入れました（' + draftWhen(j.applied_at) + '）';
+        status.textContent = (/^サーバー/.test(j.note || '') ? '🐊 ' + j.note : 'クロコの答えを欄に入れました')
+          + '（' + draftWhen(j.applied_at) + '）';
         wrap.appendChild(viewBtn);
       }
       wrap.appendChild(status);

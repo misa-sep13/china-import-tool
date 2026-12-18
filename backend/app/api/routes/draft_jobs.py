@@ -2,8 +2,10 @@
 
 シートの「🐊 クロコに書かせる」で、シートが組み立てたプロンプトを置く（waiting）。
 クラウドの定期クロコが GET /queue で一覧を取り、GET /job/{id} でプロンプトを読み、
-PUT /job/{id}/result で答えを返す。答えを欄へ振り分けるのはシートの画面。
+PUT /job/{id}/result で答えを返す。答えはサーバーが欄に振り分け（services/draft_apply.py）、
+シートが置いていった型から次のSTEPのプロンプトを作って頼む。シートを開いていなくても進む。
 """
+import json
 from datetime import datetime, timezone
 
 from fastapi import APIRouter, Depends, HTTPException
@@ -12,6 +14,7 @@ from sqlalchemy.orm import Session
 
 from app.core.database import get_db
 from app.models.draft_job import DraftJob
+from app.services import draft_apply
 
 router = APIRouter(prefix="/draft-jobs", tags=["draft-jobs"])
 
@@ -41,7 +44,8 @@ def _out(j: DraftJob, with_answer: bool = True) -> dict:
          "prompt_len": len(j.prompt or ""),
          "created_at": j.created_at.isoformat() if j.created_at else None,
          "answered_at": j.answered_at.isoformat() if j.answered_at else None,
-         "applied_at": j.applied_at.isoformat() if j.applied_at else None}
+         "applied_at": j.applied_at.isoformat() if j.applied_at else None,
+         "note": j.note or ""}
     if with_answer:
         d["answer"] = j.answer or ""
     return d
@@ -107,6 +111,8 @@ class RequestIn(BaseModel):
     kind: str
     prompt: str
     title: str = ""
+    # 次のSTEPのプロンプトの型 {"step2": …, "step3": …}。⟦…⟧ はサーバーが埋める
+    chain: dict | None = None
 
 
 @router.post("")
@@ -118,14 +124,18 @@ def request(body: RequestIn, db: Session = Depends(get_db)):
         raise HTTPException(400, "プロンプトが空です")
     if len(prompt) > MAX_PROMPT:
         raise HTTPException(400, f"プロンプトが長すぎます（{len(prompt):,}文字）")
+    chain = None
+    if body.chain:
+        c = {k: v for k, v in body.chain.items() if k in ("step2", "step3") and isinstance(v, str) and v.strip()}
+        chain = json.dumps(c, ensure_ascii=False) if c else None
     cur = _latest(db, body.research_id, kind)
     if cur and cur.status == "waiting":
         # 待ちのあいだに欄を直して押し直したら、新しいプロンプトで書く
-        cur.prompt, cur.title = prompt, body.title[:200]
+        cur.prompt, cur.title, cur.chain = prompt, body.title[:200], chain
         db.commit()
         return _out(cur)
     j = DraftJob(workspace="default", research_id=str(body.research_id), kind=kind,
-                 status="waiting", title=body.title[:200], prompt=prompt)
+                 status="waiting", title=body.title[:200], prompt=prompt, chain=chain)
     db.add(j)
     db.commit()
     db.refresh(j)
@@ -168,10 +178,77 @@ def put_result(job_id: int, body: ResultIn, db: Session = Depends(get_db)):
         raise HTTPException(400, "答えが長すぎます")
     j.status, j.error, j.answer = "ready", "", ans
     j.answered_at = datetime.now(timezone.utc)
+    j.note = None
     db.commit()
     # 見出しが1つも無い答えは、シートで欄に振り分けられない。クロコが気づけるよう返す
-    warn = [] if "■" in ans else ["■見出しがありません。シートの欄に振り分けられません"]
-    return {**_out(j, with_answer=False), "warnings": warn}
+    if "■" not in ans:
+        return {**_out(j, with_answer=False), "warnings": ["■見出しがありません。シートの欄に振り分けられません"]}
+    applied_msg, next_job = _apply_and_chain(db, j)
+    return {**_out(j, with_answer=False), "warnings": [], "applied": applied_msg,
+            "next": _out(next_job, with_answer=False) if next_job else None}
+
+
+def _apply_and_chain(db: Session, j: DraftJob):
+    """届いた答えをシートの欄に入れ、型があれば次のSTEPを頼む。
+
+    入れられないとき（手で書いた欄がある・鍵・見出しが読めない）は ready のまま残し、
+    理由を note に書く（人が画面の「欄に入れる」で入れる）。"""
+    got = draft_apply.parse_answer(j.answer or "")
+    if not got:
+        j.note = "答えから欄に入れる見出しが見つかりませんでした"
+        db.commit()
+        return None, None
+    chain = {}
+    try:
+        chain = json.loads(j.chain) if j.chain else {}
+    except ValueError:
+        chain = {}
+    box = {}
+
+    def edit(r):
+        why = draft_apply.can_auto(j.kind, r)
+        if why:
+            box["why"] = why
+            return None
+        box["msgs"] = draft_apply.apply_to_research(r, got)
+        # 次のSTEPのプロンプトを、入れたあとの値で作る
+        if j.kind == "step1" and chain.get("step2") and draft_apply.has_title(r):
+            box["next"] = ("step2", draft_apply.fill_step2(chain["step2"], r),
+                           {"step3": draft_apply.fill_titles(chain["step3"], r)} if chain.get("step3") else None)
+        elif j.kind == "step2" and chain.get("step3") and (r.get("listingBullets") or "").strip():
+            box["next"] = ("step3", draft_apply.fill_step3(chain["step3"], r), None)
+        return True
+
+    ok, err = draft_apply.update_research(db, j.research_id, edit)
+    if not ok:
+        j.note = box.get("why") or err or "欄に入れられませんでした"
+        db.commit()
+        return None, None
+    j.status, j.applied_at = "applied", datetime.now(timezone.utc)
+    j.note = "サーバーが入れました：" + "・".join(box.get("msgs") or [])
+    # STEP1の答えは「STEP1の答えをここに貼る」欄にも残す（画面と同じ）
+    if j.kind == "step1":
+        try:
+            from app.api.routes.amazon_research import _upsert_page
+            _upsert_page(db, "default", j.research_id, {"analysis": j.answer})
+        except Exception:
+            pass
+    nxt = None
+    if box.get("next"):
+        kind, prompt, ch = box["next"]
+        cur = _latest(db, j.research_id, kind)
+        if cur and cur.status == "waiting":
+            cur.prompt, cur.chain = prompt, json.dumps(ch, ensure_ascii=False) if ch else None
+            nxt = cur
+        else:
+            nxt = DraftJob(workspace="default", research_id=j.research_id, kind=kind,
+                           status="waiting", title=j.title, prompt=prompt,
+                           chain=json.dumps(ch, ensure_ascii=False) if ch else None)
+            db.add(nxt)
+    db.commit()
+    if nxt is not None:
+        db.refresh(nxt)
+    return j.note, nxt
 
 
 @router.post("/job/{job_id}/applied")

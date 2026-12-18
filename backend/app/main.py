@@ -119,6 +119,8 @@ def _migrate():
         ("amazon_listing_images","archived",  "ALTER TABLE amazon_listing_images ADD COLUMN archived BOOLEAN DEFAULT FALSE"),
         ("rakuten_products","orphan_ok",      "ALTER TABLE rakuten_products ADD COLUMN orphan_ok BOOLEAN DEFAULT FALSE"),
         ("rakuten_products","photo_url",      "ALTER TABLE rakuten_products ADD COLUMN photo_url VARCHAR"),
+        ("draft_jobs","chain",                  "ALTER TABLE draft_jobs ADD COLUMN chain TEXT"),
+        ("draft_jobs","note",                   "ALTER TABLE draft_jobs ADD COLUMN note TEXT"),
         ("import_permits","kind",                "ALTER TABLE import_permits ADD COLUMN kind VARCHAR DEFAULT 'permit'"),
         ("products",      "delivery_note",       "ALTER TABLE products ADD COLUMN delivery_note TEXT"),
         ("amazon_listings", "delivery_note",     "ALTER TABLE amazon_listings ADD COLUMN delivery_note TEXT"),

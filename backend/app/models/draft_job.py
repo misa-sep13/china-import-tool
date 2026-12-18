@@ -11,9 +11,9 @@ class DraftJob(Base):
     貼って、答えを貼り戻していた。そのコピペをクラウドの定期クロコに任せる
     （APIで頼むと1回ごとに有料なので、今のプランの範囲で動かす）。
 
-    プロンプトはシートが今までどおり組み立てて置く。答えはここに置くだけで、
-    欄へ振り分けるのはシートの画面（貼ったときと同じ処理）が行う。
-    シートは丸ごと上書き保存なので、サーバーが欄を書くと次の保存で消える。
+    プロンプトはシートが今までどおり組み立てて置く。答えが届いたら、サーバーが
+    欄に振り分けて（services/draft_apply.py）次のSTEPを頼む。シートを開いていなくても進む。
+    シートには上書き防止（版の確認）があるので、開いている画面とは取り合わない。
     """
     __tablename__ = "draft_jobs"
 
@@ -35,3 +35,7 @@ class DraftJob(Base):
                         onupdate=func.now())
     answered_at = Column(DateTime(timezone=True), nullable=True)
     applied_at = Column(DateTime(timezone=True), nullable=True)
+    # 次のSTEPのプロンプトの型（JSON：{"step2": …, "step3": …}）。⟦…⟧ を入れた値で埋めて頼む
+    chain = Column(Text, nullable=True)
+    # サーバーが欄に入れなかった理由（手で書いた欄がある・鍵など）。人がボタンで入れる
+    note = Column(Text, nullable=True)
