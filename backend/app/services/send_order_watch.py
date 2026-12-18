@@ -160,7 +160,7 @@ def _send(n: dict) -> None:
             if n.get("carrier"):
                 lines.append(f"業者: {n['carrier']}")
             lines.append(f"追跡番号: {n['sn']}")
-            lines.append("納品プランの⑥で追跡番号を入れてください。")
+            lines.append("追跡番号はツールが自動でAmazonへ入れます。")
         if n.get("boxes_ready"):
             lines.append("インボイスができています。"
                          "納品プランの④（箱の中身）まで進められます。")
@@ -196,9 +196,10 @@ def _send(n: dict) -> None:
 def _line(n: dict) -> bool:
     """FBA宛で、自分が納品プランを進める番になったらLINEへ。送ったら True。
 
-    知らせるのは2つだけ。
-      インボイスができた → ③〜⑤（箱の中身まで）
-      出荷済みになった   → ⑥（追跡番号）
+    知らせるのはインボイスができたときだけ（→ ③〜⑤ 箱の中身まで）。
+
+    出荷済みの知らせは止めた。追跡番号は fba_tracking_watch が自動で
+    入れ、入れ終わったときにLINEが届くので、同じことを2回知らせていた。
 
     チャットワークのタスクは自分あてでも通知が出るが、チャットワークを
     開いていないと気づかない。納品プランは自分しか進められないので、
@@ -209,27 +210,19 @@ def _line(n: dict) -> bool:
     """
     if n.get("dest") != "fba":
         return False
-    shipped = n.get("state") == 2
-    if not (n.get("boxes_ready") or shipped):
+    # 出荷済みは知らせない（追跡番号は自動で入り、そのときLINEが届く）
+    if not n.get("boxes_ready"):
         return False
     if not secretary_line.is_configured():
         logger.info(f"[send-order-watch] LINE未設定のため送れません: {n['sn']}")
         return False
-    if shipped:
-        lines = ["🚢 出荷されました（FBA）", f"配送依頼 {n['sn']}"]
-        if n.get("carrier"):
-            lines.append(f"業者: {n['carrier']}")
-        lines.append(f"追跡番号: {n['sn']}")
-        lines.append("")
-        lines.append("納品プランの⑥で追跡番号を入れてください。")
-    else:
-        lines = ["🧾 インボイスができました（FBA）", f"配送依頼 {n['sn']}"]
-        if n.get("total"):
-            lines.append(f"金額: {n['total']} 元")
-        if n.get("weight"):
-            lines.append(f"重量: {n['weight']} kg")
-        lines.append("")
-        lines.append("納品プランの④（箱の中身）まで進めてください。")
+    lines = ["🧾 インボイスができました（FBA）", f"配送依頼 {n['sn']}"]
+    if n.get("total"):
+        lines.append(f"金額: {n['total']} 元")
+    if n.get("weight"):
+        lines.append(f"重量: {n['weight']} kg")
+    lines.append("")
+    lines.append("納品プランの④（箱の中身）まで進めてください。")
     lines.append(SITE_URL)
     try:
         secretary_line.push("\n".join(lines))
