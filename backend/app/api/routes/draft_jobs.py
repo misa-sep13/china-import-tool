@@ -248,7 +248,28 @@ def _apply_and_chain(db: Session, j: DraftJob):
     db.commit()
     if nxt is not None:
         db.refresh(nxt)
+    if j.kind == "step3":
+        _notify_ready(j)
     return j.note, nxt
+
+
+def _notify_ready(j: DraftJob) -> None:
+    """STEP3まで入ったら、読んで「進める」を押してもらう合図をLINEに送る。
+    送れなくても止めない（シートの表示でも分かる）。"""
+    try:
+        import os
+        from app.services import secretary_line
+        if not secretary_line.is_configured():
+            return
+        site = os.environ.get("PUBLIC_SITE_URL",
+                              "https://misa-sep13.github.io/china-import-tool").rstrip("/")
+        secretary_line.push(
+            "📝 出品原稿がそろいました\n" + (j.title or "（商品名なし）")
+            + "\n\nリサーチシートの「出品原稿をつくる」で読んで、"
+            "「🐊 読んだので進める」を押してください（❶出品の準備→画像外注へ指示書→初回発注数の確認）"
+            + "\n" + site + "/#/research")
+    except Exception:
+        pass
 
 
 @router.post("/job/{job_id}/applied")

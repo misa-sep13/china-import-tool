@@ -7405,6 +7405,14 @@ if(FIREBASE_CONFIG.databaseURL){
                   + '\nファイル：' + doc.name
                   + (!doc.guide ? '\n\n※構成案が空です。■の項目だけのファイルになります' : '')
                   + '\n\nよろしいですか？')) return;
+      await sendGuide(room, roomName);
+    });
+
+    // 指示書をChatworkへ送り、画像依頼の一覧に残す。送れたら true。
+    // 「💬 Chatworkで送る」と「🐊 読んだので進める」の両方が使う
+    async function sendGuide(room, roomName){
+      const doc = buildGuideDoc();
+      let sentOk = false;
       cwBtn.disabled = true;
       dStatus.classList.remove('warn');
       dStatus.textContent = '送っています…';
@@ -7420,6 +7428,7 @@ if(FIREBASE_CONFIG.databaseURL){
         const j = await res.json().catch(() => ({}));
         if(!res.ok) throw new Error(j.detail || ('HTTP ' + res.status));
         dStatus.textContent = '送りました：' + roomName + '　' + doc.name;
+        sentOk = true;
         // 送ったことを画像依頼の一覧に残す。チャットの履歴をさかのぼらないと
         // 「何を頼んでいて、いまどうなっているか」が分からなかった
         try{
@@ -7454,6 +7463,105 @@ if(FIREBASE_CONFIG.databaseURL){
         dStatus.classList.add('warn');
       }finally{
         cwBtn.disabled = false;
+      }
+      return sentOk;
+    }
+
+    // ---- 🐊 読んだので進める ----------------------------------------------
+    // 原稿（STEP1〜3）を人が読んだら、1回押すだけで
+    //   ❶出品の準備（SKU・JAN） → 画像外注へ指示書を送る → 初回発注数とVINEを聞く
+    // まで進める。前はそれぞれ別の場所のボタンを順に押していた。
+    // ❷商品マスタ登録は、仕入URLと入数の対応表を人が見てから押すので含めない
+    // （発注は❷が済むのを待ってから出る）。
+    const goRow = el('div', 'an-row');
+    const goBtn = el('button', 'primary', '🐊 読んだので進める（❶→指示書を送る→初回発注数を聞く）');
+    goBtn.dataset.writes = '1';
+    const goStatus = el('span', 'an-status');
+    goRow.appendChild(goBtn); goRow.appendChild(goStatus);
+    goRow.style.display = 'none';
+    body.appendChild(goRow);
+    const goRefresh = () => {
+      goRow.style.display = (cwBtn.style.display !== 'none' && gTa.value.trim()) ? '' : 'none';
+      if(research.handoffAt && !goStatus.textContent)
+        goStatus.textContent = '進めました（' + draftWhen(research.handoffAt) + '）';
+    };
+    gTa.addEventListener('input', goRefresh);
+    setTimeout(goRefresh, 0);
+    new MutationObserver(goRefresh).observe(cwBtn, {attributes: true, attributeFilter: ['style']});
+
+    goBtn.addEventListener('click', async () => {
+      const room = cwSel.value;
+      if(!room){ goStatus.textContent = '指示書の送り先（画像外注のルーム）を選んでください';
+                 goStatus.classList.add('warn'); return; }
+      const roomName = cwSel.options[cwSel.selectedIndex].textContent;
+      const miss = [];
+      if(!(research.kwDraft || '').trim()) miss.push('①検索キーワード');
+      if(!(research.titleParent || '').trim()) miss.push('③商品タイトル');
+      if(!cTa.value.trim()) miss.push('⑤5行');
+      if(!(research.rows || []).some(r => r && (r.asin || '').trim())) miss.push('競合のASIN（❶に要ります）');
+      if(miss.length && !ask('まだ空の欄があります：' + miss.join('・') + '\nこのまま進めますか？')) return;
+      if(!ask('次の順に進めます。\n\n'
+          + '1. ❶出品の準備（商品タイプ・SKU・JAN）\n'
+          + '2. 画像作成指示書をChatworkで送る（送り先：' + roomName + '）\n'
+          + '3. 初回発注数とVINEを聞く（状況確認シートとLINEに届きます）\n\n'
+          + (research.handoffAt ? '※前に一度進めています（' + draftWhen(research.handoffAt) + '）。もう一度送ります。\n\n' : '')
+          + '❷商品マスタ登録は含みません。対応表を見てから押してください（発注は❷のあとに出ます）。\n'
+          + 'よろしいですか？')) return;
+      goBtn.disabled = true;
+      goStatus.classList.remove('warn');
+      const done = [];
+      const fail = (m) => { goStatus.textContent = (done.length ? done.join('・') + ' まで済みました。' : '') + m;
+                            goStatus.classList.add('warn'); };
+      try{
+        // 1. ❶出品の準備
+        goStatus.textContent = '❶出品の準備をしています…';
+        try{ await flushSave(); }catch(e){}
+        let lst;
+        try{
+          lst = await regApi('/sync/' + encodeURIComponent(research.id), {method: 'POST'});
+          lst = await regApi('/' + lst.id + '/prepare', {method: 'POST'});
+        }catch(e){ fail('❶で止まりました：' + (e.message || e)); return; }
+        if(lst.parent_sku && research.parentSku !== lst.parent_sku){
+          research.parentSku = lst.parent_sku;
+          const inp = document.querySelector('[data-parent-sku-for="' + (research.id || '') + '"]');
+          if(inp) inp.value = lst.parent_sku;
+          scheduleSave();
+        }
+        done.push('❶（' + (lst.parent_sku || 'SKU') + '）');
+        // 2. 指示書を送る（ファイル名に親SKUが入るので❶のあと）
+        goStatus.textContent = done.join('・') + '　指示書を送っています…';
+        if(!(await sendGuide(room, roomName))){ fail('指示書を送れませんでした：' + dStatus.textContent); return; }
+        done.push('指示書を送信');
+        // 3. 初回発注数とVINEを聞く
+        goStatus.textContent = done.join('・') + '　初回発注数を聞いています…';
+        const names = (research.titleChildren || []).map(c => (splitKidName(c.name) || '').trim()).filter(Boolean);
+        const kids = names.length
+          ? names.map(k => ({key: k, label: k, cn: ((research.cnNames || {})[k] || '').trim()}))
+          : [{key: '', label: '', cn: (research.cnName || '').trim()}];
+        const row0 = (research.rows || [])[0] || {};
+        const p0 = ((row0.parts || [])[0] || {}).price;
+        const qr = await fetch(API_BASE + '/qty-asks', {
+          method: 'POST',
+          headers: Object.assign({'Content-Type': 'application/json'}, apiHeaders()),
+          body: JSON.stringify({
+            research_id: String(research.id),
+            sku: (research.parentSku || lst.parent_sku || '').trim(),
+            name: (shortName(research) || research.title || '').trim(),
+            kids: kids,
+            price: row0.price ? Number(row0.price) : null,
+            unit: p0 ? Number(p0) : null,
+            asin: row0.asin || '',
+            room_id: '',          // 空ならサーバーが北田さんとのルームに送る
+          }),
+        }).catch(() => null);
+        if(!qr || !qr.ok){ fail('初回発注数を聞けませんでした'); return; }
+        done.push('初回発注数を確認中');
+        research.handoffAt = new Date().toISOString();
+        scheduleSave();
+        goStatus.textContent = '進めました：' + done.join('・')
+          + '。残りは❷商品マスタ登録（「商品マスタ登録＆Amazon出品」で対応表を見てから）です';
+      }finally{
+        goBtn.disabled = false;
       }
     });
 
