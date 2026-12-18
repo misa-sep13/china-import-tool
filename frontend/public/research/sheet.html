@@ -11649,16 +11649,22 @@ if(FIREBASE_CONFIG.databaseURL){
     research.matAuto[key] = text;
   }
   function sugSeedsOf(research){
+    // Amazonのサジェストは1〜2語で引かないと候補がほとんど出ない。
+    // 商品名はまるごと使わず、ブランドらしい英数字の語と長すぎる語を飛ばして先頭の語だけ使う
+    const words = t => String(t || '').replace(/[【】\[\]（）()「」『』《》〈〉,，、。・\/｜|]/g, ' ').split(/\s+/)
+      .filter(x => x && !/^[A-Za-z0-9&.+\-]+$/.test(x) && !/セット|^[0-9０-９]/.test(x) && x.length <= 12);
     const out = [];
-    const add = s => { s = String(s || '').replace(/[【】\[\]（）()]/g, ' ').trim(); if(s && out.indexOf(s) < 0) out.push(s); };
-    add(research.title);
+    const add = s => { s = String(s || '').trim(); if(s && out.indexOf(s) < 0) out.push(s); };
+    const w = words(research.title);
     const r0 = matRows(research)[0];
-    const comp = r0 ? ((getPage(r0.id) || {}).title || r0.competitor || r0.title || '') : '';
-    // 競合の商品名は長いので、ブランドらしい先頭を飛ばして最初の2語だけ
-    const w = String(comp).replace(/[【】\[\]（）()]/g, ' ').split(/\s+/).filter(x => x && !/^[A-Za-z0-9&.\-]+$/.test(x));
-    if(w.length) add(w.slice(0, 2).join(' '));
+    const c = words(r0 ? ((getPage(r0.id) || {}).title || r0.competitor || r0.title || '') : '');
+    if(w[0]) add(w[0]);
+    if(w[1]) add(w[0] + ' ' + w[1]);
+    if(c[0]) add(c[0]);
+    if(c[1]) add(c[0] + ' ' + c[1]);
     return out.slice(0, 3);
   }
+
   async function autoSuggest(research){
     if((research.sugGroups || []).some(g => (g.list || []).length)) return 'もう取ってあります';
     const seeds = sugSeedsOf(research);
