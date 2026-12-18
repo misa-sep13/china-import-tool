@@ -2185,6 +2185,29 @@ async def _listing_health_watch():
         logger.warning(f"[scheduler] 出品の見張りでエラー: {e}")
 
 
+async def _fba_tracking_watch():
+    """出荷済みになった便の追跡番号を、FBA納品の箱に自動で入れる。"""
+    def _run():
+        from app.core.database import SessionLocal
+        from app.services.fba_tracking_watch import watch_tick
+        db = SessionLocal()
+        try:
+            return watch_tick(db)
+        finally:
+            db.close()
+    try:
+        out = await asyncio.to_thread(_run)
+        if out and out.get("new"):
+            logger.info(f"[scheduler] 追跡番号を入れました: {out}")
+            names = "／".join(f"{x['fba']}（{x['tracking']}）"
+                              for x in (out.get("put") or [])[:3])
+            _log_auto("fba_tracking_watch", "amazon",
+                      f"出荷済みの便の追跡番号を{out['new']}件入れました"
+                      + (f"：{names}" if names else ""), "done")
+    except Exception as e:
+        logger.warning(f"[scheduler] 追跡番号の見張りでエラー: {e}")
+
+
 async def _taotaro_qty_watch():
     """タオタロウの注文数と、ツールの発注済が合っているか見張る。
 
@@ -2605,6 +2628,10 @@ async def _scheduler_loop():
         # エラーを出さずに落とされることがあるので、枚数で気づく
         if tick % 60 == 36:
             await _job("画像が出ているかの見張り", _amazon_image_watch())
+        # 1時間ごとに見に行き、前回から4時間経っていたら走る。
+        # 出荷済みになった便の追跡番号を、FBA納品の箱に自動で入れる
+        if tick % 60 == 38:
+            await _job("追跡番号の見張り", _fba_tracking_watch())
         # 1時間ごと: ツールの原価を tool4seller のコストセンターへ。
         # 違うものだけ送る。0円のままだと tool4seller の粗利が売上と同じになる
         if tick % 60 == 15:

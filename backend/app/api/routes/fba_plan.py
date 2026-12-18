@@ -775,6 +775,20 @@ def send_tracking(req: TrackingIn):
             "destination": found.get("destination") or ""}
 
 
+@router.get("/tracking-watch")
+def tracking_watch_check(db: Session = Depends(get_db)):
+    """出荷済みなのに追跡番号が入っていない納品を見るだけ（入れない）。"""
+    from app.services.fba_tracking_watch import check
+    return check(db, dry=True)
+
+
+@router.post("/tracking-watch/run")
+def tracking_watch_run(db: Session = Depends(get_db)):
+    """見張りを今すぐ走らせる（入れる）。"""
+    from app.services.fba_tracking_watch import watch_tick
+    return watch_tick(db, min_hours=0)
+
+
 @router.post("/export-excel")
 def export_plan_excel(req: PlanExportRequest, db: Session = Depends(get_db)):
     if not req.items:
