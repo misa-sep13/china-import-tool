@@ -162,7 +162,7 @@ SEED = [
 
     # ---- 物販
     dict(area="resale", sort_order=110, title="2か月前の締めをする",
-         cadence="monthly", day_of_month=15, lead_days=0, target_month_offset=-2,
+         cadence="monthly", day_of_month=20, lead_days=0, target_month_offset=-2,
          checklist="RMS店舗別内訳書を入れる\nヤマトの請求書を入れる\nアップサイダーの明細を入れる\n月次管理表の「書類」で欠けが無いか見る",
          link_url="#/accounting"),
     dict(area="resale", sort_order=120,
