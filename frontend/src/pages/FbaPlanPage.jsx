@@ -1093,8 +1093,12 @@ export default function FbaPlanPage() {
                 （出荷日 {shipPreview.ready_date}）
                 <div style={{ fontSize: 12, color: '#64748b', marginTop: 6, display: 'flex',
                   flexWrap: 'wrap', gap: '6px 14px', alignItems: 'center' }}>
-                  {shipPreview.items.map(x => (
-                    <label key={x.sku} title={x.name || x.sku}
+                  {shipPreview.items.map(x => {
+                    // 数を直すときはこちらのSKU（箱の中身と同じ）で持つ。
+                    // x.sku はAmazon側の本当のSKU（親子のとき別名になる）
+                    const key = x.our_sku || x.sku
+                    return (
+                    <label key={key} title={x.name || key}
                       style={{ display: 'inline-flex', alignItems: 'center', gap: 5 }}>
                       {/* 写真も出す。似たSKUを取り違えないため（読めなければ枠ごと消す） */}
                       {x.photo_url ? (
@@ -1104,19 +1108,19 @@ export default function FbaPlanPage() {
                           style={{ width: 34, height: 34, objectFit: 'contain', flexShrink: 0,
                             border: '1px solid #e5e7eb', borderRadius: 3, background: '#fff' }} />
                       ) : null}
-                      {x.sku}
-                      <input type="number" min={0} defaultValue={x.qty} key={`${x.sku}-${x.qty}`}
+                      {key}
+                      <input type="number" min={0} defaultValue={x.qty} key={`${key}-${x.qty}`}
                         style={{ width: 64, fontSize: 12, padding: '2px 4px',
-                          background: shipQty[x.sku] != null ? '#fef9c3' : undefined }}
+                          background: shipQty[key] != null ? '#fef9c3' : undefined }}
                         onBlur={e => {
                           const v = Number(e.target.value)
                           if (!Number.isFinite(v) || v === x.qty) return
-                          const next = { ...shipQty, [x.sku]: v }
+                          const next = { ...shipQty, [key]: v }
                           setShipQty(next)
                           previewShipAll(next)
                         }} />
                     </label>
-                  ))}
+                  )})}
                 </div>
                 <div style={{ fontSize: 11, color: '#94a3b8', marginTop: 4 }}>
                   インボイスで数を減らしてもらった便は、ここで実際に箱に入っている数に直してから送ってください

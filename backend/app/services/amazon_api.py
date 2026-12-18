@@ -2931,6 +2931,50 @@ def list_inbound_plans(limit: int = 20) -> List[dict]:
     return out
 
 
+_msku_cache: Dict[str, tuple] = {}
+
+
+def find_msku_by_fnsku(fnsku: str) -> str:
+    """管理番号（FNSKU）から、Amazonで実際に納品できるSKUを引く。
+
+    親子（バリエーション）にしていると、こちらの商品マスタが親SKU
+    （例 y127）を持っていることがある。親は売り物ではないので納品に
+    使えず、Amazonは「MSKUs are not available for inbound」で断る。
+    実際に納品するのは子SKU（例 y127_10）なので、FNSKUから引き当てる。
+    """
+    fnsku = (fnsku or "").strip()
+    if not fnsku:
+        return ""
+    hit = _msku_cache.get(fnsku)
+    if hit and time.time() - hit[1] < 3600:
+        return hit[0]
+    try:
+        token = _get_access_token()
+        params = urllib.parse.urlencode({
+            "marketplaceIds": _RESEARCH_MP,
+            "identifiers": fnsku,
+            "identifiersType": "FNSKU",
+            "includedData": "summaries",
+            "pageSize": 10,
+        })
+        url = (f"https://sellingpartnerapi-fe.amazon.com/listings/2021-08-01/items/"
+               f"{_seller_id()}?{params}")
+        req = urllib.request.Request(url, headers={"x-amz-access-token": token})
+        with urllib.request.urlopen(req, timeout=60) as res:
+            d = json.loads(res.read())
+        out = ""
+        for it in d.get("items") or []:
+            out = it.get("sku") or ""
+            if out:
+                break
+    except Exception as e:
+        _logging.getLogger("amazon_api").warning(
+            f"[msku] {fnsku} から本当のSKUを引けません: {e}")
+        return ""
+    _msku_cache[fnsku] = (out, time.time())
+    return out
+
+
 def find_active_plan_for(sid: int) -> Optional[dict]:
     """その便で前に作った、まだ使える納品プラン。
 

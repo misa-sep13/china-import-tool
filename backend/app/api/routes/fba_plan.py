@@ -1739,11 +1739,24 @@ def _ship_all_items(sid: int, db: Session, qty_override: Optional[dict] = None) 
                     no_fnsku.append(sku)
                 continue
             totals[sku] = totals.get(sku, 0) + n
-    # 写真と名前も返す（よく似たSKUを取り違えないため）
+    # 写真と名前も返す（よく似たSKUを取り違えないため）。
+    # あわせて、Amazonで実際に納品できるSKUに直す。親子（バリエーション）に
+    # していると、マスタが親SKU（例 y127）を持っていることがあり、
+    # 親のままでは「納品できないSKU」として断られる
     items = []
     for k, v in totals.items():
         p = prods.get(k)
-        items.append({"sku": k, "qty": v,
+        msku = k
+        fn = (getattr(p, "fnsku", "") or "").strip() if p else ""
+        if fn:
+            try:
+                from app.services import amazon_api as amz
+                real = amz.find_msku_by_fnsku(fn)
+                if real and real != k:
+                    msku = real
+            except Exception as e:
+                logger.warning(f"[ship-all] {k} の本当のSKUを引けません: {e}")
+        items.append({"sku": msku, "our_sku": k, "qty": v,
                       "name": (getattr(p, "name", "") or "") if p else "",
                       "photo_url": (getattr(p, "photo_url", "") or "") if p else ""})
     return {"boxes": boxes, "items": items,
