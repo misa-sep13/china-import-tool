@@ -6019,7 +6019,7 @@ if(FIREBASE_CONFIG.databaseURL){
            (cert && cert._guess) || ma.cert || '', /できません|分かりません/.test(ma.cert || ''));
       line('レビュー', n && cnt('reviews') > 0, n ? cnt('reviews') + '／' + n + '商品' + (pend ? '（' + pend + '商品は拡張待ち）' : '') : '', ma.rv || '', /できません|読めません/.test(ma.rv || ''));
       line('商品画像の文字', n && cnt('imgtext') > 0, n ? cnt('imgtext') + '／' + n + '商品' : '',
-           '有料（1商品1〜3円）なので自動では取りません。要るときは手作業の道具の「⚡ 自動で取り込む」で');
+           ma.img || 'AIが競合の画像の文字を読みます（1商品1〜3円・最大3商品）', /読めません|繋がって/.test(ma.img || ''));
       mvBtn.disabled = !!ma.running;
       mvBtn.textContent = ma.running ? '集めています…' : '🔄 足りない材料を集める';
     }
@@ -11742,6 +11742,30 @@ if(FIREBASE_CONFIG.databaseURL){
     if(document.hidden || !API_BASE) return;
     (state.researches || []).forEach(r => { if((r.rvPending || []).length) pickUpReviews(r); });
   }, 600000);
+  // 競合の商品画像の文字を、空の商品にだけ取る（有料：1商品1〜3円・最大3商品）
+  async function autoImgtext(research){
+    const b = document.body.classList;
+    if(!b.contains('imgtext-ready') && !b.contains('ars-ready')) return '画像の文字を読めるサーバーに繋がっていません';
+    const need = matRows(research).filter(r => !((getPage(r.id) || {}).imgtext || '').trim()).slice(0, 3);
+    if(!need.length) return 'もう入っています';
+    let got = 0, yen = 0;
+    const errs = [];
+    for(const r of need){
+      const asin = r.asin.trim().toUpperCase();
+      const ctl = new AbortController();
+      const timer = setTimeout(() => ctl.abort(), 180000);
+      try{
+        const res = await fetch(apiFor('/imgtext?asin=' + asin), {signal: ctl.signal, headers: apiHeaders()});
+        const j = await res.json();
+        if(!j.ok){ errs.push(asin + '：' + (j.error || '不明')); continue; }
+        if(!((getPage(r.id) || {}).imgtext || '').trim()){ savePage(r.id, {imgtext: j.text}); got++; }
+        yen += Number(j.costYen) || 0;
+      }catch(e){ errs.push(asin + '：繋がらないか時間切れ'); }
+      finally{ clearTimeout(timer); }
+    }
+    return (got ? got + '商品ぶん読みました' + (yen ? '（約' + Math.round(yen) + '円）' : '') : '読めませんでした')
+      + (errs.length ? '・' + errs.join('／') : '');
+  }
   async function autoGatherMaterials(research){
     if(!API_BASE) return;
     const prev = research.matAuto || {};
@@ -11754,8 +11778,8 @@ if(FIREBASE_CONFIG.databaseURL){
     note('kw', !kwNeed ? 'もう入っています'
       : kw ? kw + '商品ぶん取りました（tool4seller）'
       : '取れませんでした（tool4sellerにこの商品のデータがありませんでした）');
-    const [sug, cert, rv] = await Promise.all([autoSuggest(research), autoCert(research), autoReviewsRequest(research)]);
-    note('sug', sug); note('cert', cert); note('rv', rv);
+    const [sug, cert, rv, img] = await Promise.all([autoSuggest(research), autoCert(research), autoReviewsRequest(research), autoImgtext(research)]);
+    note('sug', sug); note('cert', cert); note('rv', rv); note('img', img);
     delete research.matAuto.running;
     scheduleSave();
     try{ redrawResearch(String(research.id)); }catch(e){}
