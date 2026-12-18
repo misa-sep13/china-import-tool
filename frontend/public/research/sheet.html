@@ -11088,7 +11088,7 @@ if(FIREBASE_CONFIG.databaseURL){
         if(j && j.status === 'waiting'){ pollDraft(rid, kind); return; }
         draftRedraw(key);
       }catch(e){ pollDraft(rid, kind); }
-    }, 60000);   // クロコは1時間おきなので、1分ごとに見れば十分
+    }, 20000);   // 書き終わったらすぐ欄に入れて次のSTEPを頼む（クロコはその回の中で続きを待っている）
   }
   async function loadDraftJobs(){
     if(!API_BASE) return;
