@@ -539,6 +539,40 @@ def debug_shipments(plan_id: str):
     return out
 
 
+@router.post("/debug/new-plan/{sid}")
+def debug_new_plan(sid: int, db: Session = Depends(get_db)):
+    """納品プランを作り、箱の中身まで入れて、納品先の候補を見せる（確定しない）。
+
+    納品先によって自社手配の配送業者が選べたり選べなかったりするので、
+    確定する前にどんな候補があるのか見るためのもの。
+    """
+    from app.services import amazon_api as amz
+    d = _ship_all_items(sid, db, None)
+    source = amz.fetch_default_source_address()
+    r = amz.create_inbound_plan(d["items"], source_address=source,
+                                name=f"FBA納品 便{sid} {date.today().strftime('%Y/%m/%d')}")
+    plan_id = r["inbound_plan_id"]
+    amz.wait_inbound_operation(r["operation_id"], timeout_sec=180)
+    res = _send_packing(plan_id, sid, db, boxes=d["boxes"])
+    out = {"plan_id": plan_id, "packing": res, "options": []}
+    for o in amz.list_placement_options(plan_id):
+        dests = []
+        for shid in (o.get("shipmentIds") or []):
+            try:
+                sh = amz.get_plan_shipment(plan_id, shid)
+            except Exception as e:
+                dests.append({"error": str(e)[:200]})
+                continue
+            dst = sh.get("destination") or {}
+            dests.append({"fc": dst.get("warehouseId"),
+                          "type": dst.get("destinationType")})
+        out["options"].append({
+            "id": o.get("placementOptionId"), "status": o.get("status"),
+            "fees": [(f.get("description"), f.get("value")) for f in o.get("fees") or []],
+            "destinations": dests})
+    return out
+
+
 @router.get("/debug/plans")
 def debug_plans(limit: int = 20):
     """納品プランを新しい順に返す（確かめ用・読むだけ）。"""
