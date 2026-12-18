@@ -539,6 +539,14 @@ def debug_shipments(plan_id: str):
     return out
 
 
+@router.get("/debug/plans")
+def debug_plans(limit: int = 20):
+    """納品プランを新しい順に返す（確かめ用・読むだけ）。"""
+    from app.services import amazon_api as amz
+    return [{"id": p.get("inboundPlanId"), "name": p.get("name"),
+             "status": p.get("status")} for p in amz.list_inbound_plans(limit)]
+
+
 @router.get("/debug/transport/{plan_id}")
 def debug_transport(plan_id: str):
     """配送の候補をそのまま返す（読むだけ）。自社手配が出ないときの確かめ用。"""
