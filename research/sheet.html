@@ -6012,6 +6012,8 @@ if(FIREBASE_CONFIG.databaseURL){
         mvList.appendChild(it);
       };
       if(!n){ line('競合のASIN', false, '', '表にASINを入れると、商品仕様から順に集まります', true); }
+      const urlN = allUrls1688(research).length + ((research.mainUrl || '').trim() ? 1 : 0);
+      line('1688 URL', urlN > 0, urlN ? urlN + '件' : '', urlN ? '' : '入っていません。入るまで出品原稿は書きません', !urlN);
       line('商品仕様', n && cnt('spec') === n, n ? cnt('spec') + '／' + n + '商品' : '', 'ASINを入れるとSP-APIから自動で入ります');
       line('キーワード', n && cnt('keywords') > 0, n ? cnt('keywords') + '／' + n + '商品' : '', ma.kw || '', /取れません/.test(ma.kw || ''));
       line('サジェスト', sugN > 0, sugN ? sugN + '件' : '', ma.sug || '', /取れません|ありません|決められ/.test(ma.sug || ''));
@@ -7810,6 +7812,7 @@ if(FIREBASE_CONFIG.databaseURL){
         rvChips.appendChild(el('span', 'rv-chip ' + c, 'STEP' + (i + 1) + ' ' + STEP_LABEL[k] + '：' + t));
       });
       if(busy) msgs.unshift('🐊 クロコが毎時45分ごろ（9時台〜22時台）に書きます。シートを閉じていても進みます');
+      if(!has1688(research)) msgs.unshift('⛔ ' + NO_URL_MSG);
       rvMsg.textContent = msgs.join('\n');
       rvMsg.style.display = msgs.length ? '' : 'none';
       const any = ['step1', 'step2', 'step3'].some(k => DRAFT_JOBS[draftKey(research.id, k)]) || stepFilled.step1();
@@ -11554,8 +11557,27 @@ if(FIREBASE_CONFIG.databaseURL){
   // STEP1を頼んだのに材料集めが走っていない枠（古い画面で採用した など）を、
   // 開いた画面が拾い直す。材料を集めてから、待ちのSTEP1の頼みを材料入りに差し替える
   const CATCHUP_DONE = new Set();
+  const URL_STARTED = new Set();
   function catchUpAdopted(){
     if(!API_BASE) return;
+    (state.researches || []).forEach(r => {
+      if(!r || r.status !== 'adopted' || r.draftLocked) return;
+      const j1 = DRAFT_JOBS[draftKey(r.id, 'step1')];
+      // URLが無いのに待ちの頼みがある（古い画面で頼んだもの）→ クロコが書く前に取り下げる
+      if(!has1688(r) && j1 && j1.status === 'waiting' && !URL_STARTED.has('x' + r.id)){
+        URL_STARTED.add('x' + r.id);
+        fetch(API_BASE + '/draft-jobs/job/' + j1.id, {method: 'DELETE', headers: apiHeaders()})
+          .then(res => { if(res.ok){ delete DRAFT_JOBS[draftKey(r.id, 'step1')]; r.waitUrl = true; scheduleSave();
+                                     draftRedraw(draftKey(r.id, 'step1')); } }).catch(() => {});
+        return;
+      }
+      // URLが入るのを待っていた枠に、URLが入った → 書き始める
+      if(r.waitUrl && has1688(r) && !j1 && !URL_STARTED.has(r.id)){
+        URL_STARTED.add(r.id);
+        autoStartDraft(r).catch(() => {});
+        return;
+      }
+    });
     (state.researches || []).forEach(r => {
       if(!r || CATCHUP_DONE.has(r.id)) return;
       if(r.status !== 'adopted' || r.matAuto || r.draftLocked) return;
@@ -11599,7 +11621,16 @@ if(FIREBASE_CONFIG.databaseURL){
       return out;
     }catch(e){ return null; }
   }
+  // 仕入れる1688の商品が決まっていない枠は、原稿を書かせない（競合の写しの原稿になるため）
+  const NO_URL_MSG = '1688のURLが入っていないので、原稿は書かせていません。表の「1688 URL」に仕入れ先を入れると、自動で書き始めます';
+  function has1688(research){
+    return !!((research.mainUrl || '').trim() || allUrls1688(research).length);
+  }
   async function requestDraft(research, kind, prompt, opts){
+    if(kind === 'step1' && !has1688(research)){
+      research.waitUrl = true; scheduleSave();
+      throw new Error(NO_URL_MSG);
+    }
     let chain = kind === 'step3' ? null : draftChainTemplates(research, kind);
     // 「全部書き直させる」：書いてある欄もサーバーが置き換え、STEP3まで引き継ぐ
     if(opts && opts.replace) chain = {...(chain || {}), replace: true};
@@ -11765,6 +11796,8 @@ if(FIREBASE_CONFIG.databaseURL){
     scheduleSave();
     try{ redrawResearch(String(research.id)); }catch(e){}
   }
+  // URLが入るのを待っている採用枠を、1分おきに見直す
+  setInterval(() => { if(!document.hidden) try{ catchUpAdopted(); }catch(e){} }, 60000);
   // 開いているあいだ、届いていないレビューを10分おきに見に行く
   setInterval(() => {
     if(document.hidden || !API_BASE) return;
@@ -11819,9 +11852,15 @@ if(FIREBASE_CONFIG.databaseURL){
     if(!API_BASE || research.draftLocked) return;
     if((research.titleParent || '').trim() || (research.kwDraft || '').trim()) return;
     if(DRAFT_JOBS[draftKey(research.id, 'step1')]) return;
+    if(!has1688(research)){
+      research.waitUrl = true; scheduleSave();
+      try{ redrawResearch(String(research.id)); }catch(e){}
+      return;
+    }
     await fillMissingKeywords(research);
     const p = buildAnalysisPrompt(research);
     if(!p) return;
+    delete research.waitUrl;
     requestDraft(research, 'step1', p).catch(() => {});
   }
 
