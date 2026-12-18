@@ -6049,6 +6049,18 @@ if(FIREBASE_CONFIG.databaseURL){
       + '（別のPCからも見られます）。'
       + 'そのあと①②③を確かめて直し、④の「📋 STEP2」へ進んでください。';
     body.appendChild(pasteNote);
+    // コピペの代わりに、クロコに書かせる道（答えは下の欄に入り、貼ったときと同じく①②③へ振り分ける）
+    body.appendChild(crocoDraftRow(research, 'step1', {
+      makePrompt: () => buildAnalysisPrompt(research)
+        || {error: 'まず表に商品を入力するか、商品仕様・レビューを貼ってください'},
+      apply: ans => {
+        const ok = applyAnswerPaste(ans, pasteTa);
+        pasteTa.value = ans;                 // 原文は残す（読み返し用）
+        answerSave();
+        return ok ? '①②③に振り分けて、この答えも保存しました'
+                  : '答えだけ保存しました（■見出しが無いので①②③には入れていません。質問が来ていないか読んでください）';
+      },
+    }));
     const pasteTa = document.createElement('textarea');
     pasteTa.className = 'an-kwedit an-answer';
     pasteTa.placeholder = 'ここにSTEP1の答えを丸ごと貼り付けてください';
@@ -6915,6 +6927,17 @@ if(FIREBASE_CONFIG.databaseURL){
       + '下の3つに振り分けます。'
       + '「■最終セルフチェック」など残りは入りません（回答の中で確認してください）。';
     body.appendChild(p2Note);
+    body.appendChild(crocoDraftRow(research, 'step2', {
+      makePrompt: () => buildListingPrompt(research, searchTa.value, specTa.value, diffNow())
+        || {error: 'まず③商品タイトルを入れてください（STEP1の答えを入れると入ります）'},
+      apply: ans => {
+        const ok = applyAnswerPaste(ans, p2Ta);
+        p2Ta.value = ans;
+        p2SaveNow();
+        return ok ? '⑤・ハイライト・ターゲット顧客・色合いに振り分けて、この答えも保存しました'
+                  : '答えだけ保存しました（■見出しが無いので振り分けていません。読んで確かめてください）';
+      },
+    }));
     const p2Ta = document.createElement('textarea');
     p2Ta.className = 'an-kwedit an-answer';
     p2Ta.placeholder = 'ここにSTEP2の答えを丸ごと貼り付けてください';
@@ -7078,6 +7101,17 @@ if(FIREBASE_CONFIG.databaseURL){
     body.appendChild(iRow); body.appendChild(iOut);
     body.appendChild(el('div', 'an-note',
       '左：指示書を作ってデザイナーへ　／　右：ChatGPTに貼って、その場で画像を作らせる'));
+    body.appendChild(crocoDraftRow(research, 'step3', {
+      makePrompt: () => {
+        if(!cTa.value.trim()) return {error: '先に⑤の5行を入れてください（STEP2の答えで入ります）'};
+        return buildImagePrompt(research, perTa.value, toneTa.value, cTa.value, diffNow());
+      },
+      apply: ans => {
+        if(applyAnswerPaste(ans, gTa)) return '指示書を下の欄に入れました。直してからWordで書き出せます';
+        gTa.value = ans; edSave();
+        return '■画像作成指示書の見出しが無かったので、答えをそのまま下の欄に入れました';
+      },
+    }));
 
     // AIが返した構成案を貼っておく欄。ここまで入れば、そのままWordにして渡せる。
     const gLab = el('div', 'i-sub', 'AIの回答（指示書の全文）をここに貼り付け　→　この内容がそのままWordになります');
@@ -10874,6 +10908,134 @@ if(FIREBASE_CONFIG.databaseURL){
     drawAcc();
     gB.appendChild(accWrap);
   }
+  // ---- 出品原稿のSTEP1〜3をクロコに書かせる ----
+  //
+  // プロンプトは今までどおりこの画面が組み立てて、サーバー（/draft-jobs）に置く。
+  // クラウドの定期クロコが毎時45分ごろに答えを書いて返す。答えを欄に入れるのは
+  // この画面で、貼り付けたときとまったく同じ振り分けを通す。
+  let DRAFT_JOBS = {};          // 「枠ID:step1」→ 最新の頼み
+  const DRAFT_POLL = {};
+  const DRAFT_VIEWS = {};       // 鍵 → 表示を描き直す関数の集まり
+  function draftKey(rid, kind){ return rid + ':' + kind; }
+  function draftRedraw(key){
+    const set = DRAFT_VIEWS[key];
+    if(!set) return;
+    set.forEach(fn => { try{ fn(); }catch(e){ set.delete(fn); } });
+  }
+  function pollDraft(rid, kind){
+    const key = draftKey(rid, kind);
+    if(DRAFT_POLL[key] || !API_BASE) return;
+    DRAFT_POLL[key] = setTimeout(async () => {
+      DRAFT_POLL[key] = null;
+      try{
+        const r = await fetch(API_BASE + '/draft-jobs/for/' + encodeURIComponent(rid) + '/' + kind,
+                              {headers: apiHeaders()});
+        const j = r.ok ? await r.json() : null;
+        if(j) DRAFT_JOBS[key] = j;
+        if(j && j.status === 'waiting'){ pollDraft(rid, kind); return; }
+        draftRedraw(key);
+      }catch(e){ pollDraft(rid, kind); }
+    }, 60000);   // クロコは1時間おきなので、1分ごとに見れば十分
+  }
+  async function loadDraftJobs(){
+    if(!API_BASE) return;
+    try{
+      const r = await fetch(API_BASE + '/draft-jobs', {headers: apiHeaders()});
+      if(!r.ok) return;
+      DRAFT_JOBS = await r.json() || {};
+      Object.keys(DRAFT_JOBS).forEach(k => {
+        const j = DRAFT_JOBS[k];
+        if(j.status === 'waiting') pollDraft(j.research_id, j.kind);
+        draftRedraw(k);
+      });
+    }catch(e){ /* 読めなくてもシートは使える */ }
+  }
+  function draftWhen(iso){
+    if(!iso) return '';
+    const d = new Date(iso);
+    return (d.getMonth() + 1) + '/' + d.getDate() + ' '
+      + String(d.getHours()).padStart(2, '0') + ':' + String(d.getMinutes()).padStart(2, '0');
+  }
+
+  // STEPごとの「🐊 クロコに書かせる」の行。
+  //   makePrompt(): プロンプト（作れないときは {error: '理由'}）
+  //   apply(answer): 欄に入れて、結果の一言を返す
+  function crocoDraftRow(research, kind, opt){
+    const key = draftKey(research.id, kind);
+    const wrap = el('div', 'an-row croco-draft');
+    if(!API_BASE) return wrap;
+    const btn = el('button', 'mini', '');
+    const status = el('span', 'an-status');
+    const applyBtn = el('button', 'primary', '📥 クロコの答えを欄に入れる');
+    const viewBtn = el('button', 'mini', '👁 答えを見る');
+    const view = el('div', 'an-out');
+    view.style.display = 'none';
+    const box = el('div');
+    box.appendChild(wrap); box.appendChild(view);
+
+    function draw(){
+      if(!box.isConnected && wrap.dataset.drawn) throw new Error('gone');
+      wrap.dataset.drawn = '1';
+      const j = DRAFT_JOBS[key];
+      wrap.innerHTML = '';
+      btn.textContent = j && j.status !== 'failed' ? '🐊 クロコに書き直させる' : '🐊 クロコに書かせる';
+      btn.disabled = !!(j && j.status === 'waiting');
+      btn.title = '今の欄の内容でプロンプトを作り、クロコに渡します。'
+        + '\nクロコが毎時45分ごろ（9時台〜22時台）に書いて返します。費用はかかりません。';
+      wrap.appendChild(btn);
+      status.classList.remove('warn');
+      if(!j){ status.textContent = ''; }
+      else if(j.status === 'waiting'){ status.textContent = 'クロコの番を待っています（毎時45分ごろに書きます）'; }
+      else if(j.status === 'failed'){ status.textContent = '書けませんでした：' + (j.error || ''); status.classList.add('warn'); }
+      else if(j.status === 'ready'){
+        status.textContent = 'クロコの答えが届きました（' + draftWhen(j.answered_at) + '）。読んでから欄に入れてください';
+        wrap.appendChild(applyBtn); wrap.appendChild(viewBtn);
+      }else if(j.status === 'applied'){
+        status.textContent = 'クロコの答えを欄に入れました（' + draftWhen(j.applied_at) + '）';
+        wrap.appendChild(viewBtn);
+      }
+      wrap.appendChild(status);
+      if(view.style.display !== 'none') view.textContent = (j && j.answer) || '';
+    }
+    (DRAFT_VIEWS[key] = DRAFT_VIEWS[key] || new Set()).add(draw);
+
+    btn.addEventListener('click', async () => {
+      const p = opt.makePrompt();
+      if(!p || p.error){ status.textContent = (p && p.error) || 'プロンプトを作れませんでした'; status.classList.add('warn'); return; }
+      const j = DRAFT_JOBS[key];
+      if(j && j.status === 'ready'
+         && !ask('まだ欄に入れていないクロコの答えがあります。捨てて書き直させますか？')) return;
+      btn.disabled = true; status.textContent = '頼んでいます…';
+      try{
+        const r = await fetch(API_BASE + '/draft-jobs', {method: 'POST', headers: apiHeaders(),
+          body: JSON.stringify({research_id: String(research.id), kind: kind, prompt: p,
+                                title: (research.title || research.titleParent || '').slice(0, 200)})});
+        const res = await r.json().catch(() => ({}));
+        if(!r.ok){ status.textContent = res.detail || ('頼めませんでした（' + r.status + '）'); status.classList.add('warn'); btn.disabled = false; return; }
+        DRAFT_JOBS[key] = res; pollDraft(research.id, kind); draftRedraw(key);
+      }catch(e){ status.textContent = '頼めませんでした'; status.classList.add('warn'); btn.disabled = false; }
+    });
+    viewBtn.addEventListener('click', () => {
+      const open = view.style.display === 'none';
+      view.style.display = open ? 'block' : 'none';
+      view.textContent = open ? ((DRAFT_JOBS[key] || {}).answer || '') : '';
+    });
+    applyBtn.addEventListener('click', () => {
+      const j = DRAFT_JOBS[key];
+      if(!j || !j.answer) return;
+      let msg;
+      try{ msg = opt.apply(j.answer); }
+      catch(e){ status.textContent = '欄に入れられませんでした：' + (e.message || e); status.classList.add('warn'); return; }
+      fetch(API_BASE + '/draft-jobs/job/' + j.id + '/applied', {method: 'POST', headers: apiHeaders()})
+        .then(r => r.ok ? r.json() : null)
+        .then(x => { if(x){ DRAFT_JOBS[key] = {...j, ...x}; draftRedraw(key); if(msg) status.textContent = msg; } })
+        .catch(() => {});
+      if(msg) status.textContent = msg;
+    });
+    draw();
+    return box;
+  }
+
   // ---- クロコに商品構成を組ませる ----
   //
   // 管理者からのコメント（「黒とネイビーの2色」「別のリボンで3つセット」）を、
@@ -12569,6 +12731,7 @@ if(FIREBASE_CONFIG.databaseURL){
         setStatus('サーバーから読み込みました');
         loadCroco();
         loadPlans();
+        loadDraftJobs();
       }else if(localWasEmpty){
         setStatus('新規シートです');
       }else{
