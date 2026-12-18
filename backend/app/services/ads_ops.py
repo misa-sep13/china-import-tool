@@ -75,6 +75,7 @@ PARAMS = {
     "rollback_drop": 15.0,      # 比べる組より売上の伸びがこれ（pt）以上低ければ戻す
     "sale_after": 3,            # セールの後この日数も下げる動きを止める
     "sale_topup": 1.5,          # セール中、予算の9割を使ったら ×これ（1日2回まで）
+    "storage_months": 2.0,      # 1個が倉庫にいる月数（1個あたり保管料の計算に使う）
     "budget_a": 200,            # 新しく作るオートの予算（円）
     "budget_pge": 200,          # 新しく作る P/G/E の予算（円）
 }
@@ -190,7 +191,14 @@ class Ctx:
             for s in skus:
                 x = items.get(s)
                 if x and x.get("revenue"):
-                    pre += (x.get("profit") or 0) + (x.get("ads") or 0)
+                    # 保管料だけは「倉庫にある在庫ぜんぶ」の額で、ほかの費用は
+                    # 売れた分だけ。これを売れた数で割ると、Vineで配った分や
+                    # 売れ残りの保管料まで1個に乗る。a016_1 は有償1個に在庫
+                    # 10個ぶんが乗って、利益率が -20% に見えていた。
+                    # いったん戻して、1個が自分で食う分に置き換える
+                    pre += ((x.get("profit") or 0) + (x.get("ads") or 0)
+                            + (x.get("storage_est") or 0))
+                    pre -= _storage_unit(prods.get(s), self.p) * (x.get("paid_units") or 0)
                     rev += x["revenue"]
                     units += x.get("paid_units") or 0
             if rev > 0 and units > 0:
@@ -200,7 +208,7 @@ class Ctx:
             for s in skus:
                 p = prods.get(s)
                 if p and p.selling_price and p.cost_jpy is not None and p.fba_fee is not None:
-                    u = p.selling_price - p.cost_jpy - p.fba_fee
+                    u = p.selling_price - p.cost_jpy - p.fba_fee - _storage_unit(p, self.p)
                     est.append((u / p.selling_price, u))
             if est:
                 out[prod] = {"rate": sum(e[0] for e in est) / len(est),
@@ -267,6 +275,22 @@ class Ctx:
         return {r.entity_id for r in self.db.query(AdsChange).filter(
             AdsChange.mode == "live", AdsChange.status == "sent",
             AdsChange.created_at >= since).all()}
+
+
+def _storage_unit(p, params) -> float:
+    """1個が自分で食う保管料（円）。体積 × 年平均の料率 × 保管月数。
+
+    保管料は在庫ぜんぶにかかるので、売れた数で割ると新商品やVineを
+    多く配った商品で1個あたりが実際の10〜20倍に膨らむ。1個が倉庫に
+    いる間に食う分だけを乗せる。料率は年平均（STORAGE_RATE_AVG）で、
+    10〜12月の繁忙期料金で利益率が季節に振られないようにする。
+    """
+    from app.services.amazon_money import STORAGE_RATE_AVG
+    if not (p and p.pkg_l_cm and p.pkg_w_cm and p.pkg_h_cm):
+        return 0.0
+    vol = p.pkg_l_cm * p.pkg_w_cm * p.pkg_h_cm / 1000.0   # リットル
+    rate = STORAGE_RATE_AVG["大型" if (p.category or "") == "大型" else "標準"]
+    return vol * rate * float(params.get("storage_months") or 2.0)
 
 
 def _acos(cost, sales):
@@ -373,14 +397,21 @@ def job_newprod(ctx, notes: list = None) -> list:
                 if notes is not None:
                     notes.append({"product": prod, "ad_group": gid, "bid": bid, "skip": why})
                 continue
-            new = max(bid + 1, bid * 1.1)
-            if cap is not None:
-                new = min(new, cap)
+            # 1個の利益が分からない、またはマイナスなら上げない。
+            # 上限は「利益 × 7.5%」なので、利益が0以下だと上限が無くなり、
+            # 一番上げてはいけない商品の入札だけが毎日 ×1.1 で上がり続ける
+            # （a016_1 が 16→22円 まで上がった）
+            if cap is None:
+                if notes is not None:
+                    notes.append({"product": prod, "ad_group": gid, "bid": bid,
+                                  "skip": ["1個の広告前利益が0以下か分からないので上げません"]})
+                continue
+            new = min(max(bid + 1, bid * 1.1), cap)
             if new <= bid:
                 continue
             a = _bid_action(ctx, "新商品：前日クリック0 → ×1.1", "adgroup", gid, new,
-                            f"{day.month}/{day.day} のクリック0。上限{cap:.0f}円（1個の広告前利益{unit:.0f}円×{p['new_cap_rate']}%）"
-                            if cap else f"{day.month}/{day.day} のクリック0（利益が分からないので上限なし）",
+                            f"{day.month}/{day.day} のクリック0。上限{cap:.0f}円"
+                            f"（1個の広告前利益{unit:.0f}円×{p['new_cap_rate']}%）",
                             up=True)
             if a:
                 acts.append(a)
