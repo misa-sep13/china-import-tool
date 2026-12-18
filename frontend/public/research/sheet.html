@@ -6199,6 +6199,7 @@ if(FIREBASE_CONFIG.databaseURL){
     // コピペの代わりに、クロコに書かせる道（答えは下の欄に入り、貼ったときと同じく①②③へ振り分ける）
     body.appendChild(crocoDraftRow(research, 'step1', {
       next: 'step2',
+      prepare: () => fillMissingKeywords(research),
       // ①と③が空のときだけ自動で入れる（手で書いたものは上書きしない）
       canAuto: () => !searchTa.value.trim() && !(research.titleParent || '').trim(),
       makePrompt: () => buildAnalysisPrompt(research)
@@ -11122,12 +11123,34 @@ if(FIREBASE_CONFIG.databaseURL){
     DRAFT_JOBS[key] = res; pollDraft(research.id, kind); draftRedraw(key);
     return res;
   }
+  // 流入キーワードが空の競合は、STEP1を頼む前にサーバー経由で tool4seller から取っておく。
+  // 空のままだと、クロコは競合のタイトルからしか拾えず、キーワードが全部C段になる。
+  // 取れなくても止めない（今までどおり、無いまま頼む）
+  async function fillMissingKeywords(research){
+    if(!API_BASE) return 0;
+    const rows = (research.rows || []).filter(r => r && r.asin && !((getPage(r.id) || {}).keywords || '').trim()).slice(0, 3);
+    let got = 0;
+    for(const row of rows){
+      try{
+        const r = await fetch(API_BASE + '/amazon-research/t4s-keywords?asin=' + encodeURIComponent(row.asin.trim()) + '&limit=100',
+                              {headers: apiHeaders()});
+        if(!r.ok) continue;
+        const j = await r.json();
+        const head = ['キーワード', '検索ボリューム', 'コンバージョン率', 'オーガニック順位', '競合品数', 'PPC入札'];
+        const body = (j.keywords || []).map(k => [k.kw, k.volume, k.cvr, k.rank, k.competitors, k.ppc].map(v => String(v == null ? '' : v)));
+        const f = formatKeywords(head, body);
+        if(f.list.length){ savePage(row.id, {keywords: f.list.join('\n')}); got++; }
+      }catch(e){ /* 取れなければ無いまま */ }
+    }
+    return got;
+  }
   // 採用にしたら、STEP1（キーワード・タイトル）をクロコに頼んでおく。
   // 入ればSTEP2・STEP3まで自動で進む。もう書いてある枠・鍵を掛けた枠は頼まない
-  function autoStartDraft(research){
+  async function autoStartDraft(research){
     if(!API_BASE || research.draftLocked) return;
     if((research.titleParent || '').trim() || (research.kwDraft || '').trim()) return;
     if(DRAFT_JOBS[draftKey(research.id, 'step1')]) return;
+    await fillMissingKeywords(research);
     const p = buildAnalysisPrompt(research);
     if(!p) return;
     requestDraft(research, 'step1', p).catch(() => {});
@@ -11207,6 +11230,11 @@ if(FIREBASE_CONFIG.databaseURL){
       chainNext();
     }
     async function request(auto){
+      if(opt.prepare){
+        btn.disabled = true; status.textContent = '材料をそろえています…';
+        try{ await opt.prepare(); }catch(e){}
+        btn.disabled = false;
+      }
       const p = opt.makePrompt();
       if(!p || p.error){
         status.textContent = (auto ? '次のSTEPを頼めませんでした：' : '') + ((p && p.error) || 'プロンプトを作れませんでした');
