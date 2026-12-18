@@ -2131,8 +2131,13 @@ def _ship_rest(plan_id, pid, ids, ready_date, step, fail, job_id):
             o = amz.pick_spd_own_carrier(opts)
             if o is None:
                 modes = sorted({f"{x.get('shippingMode')}/{x.get('shippingSolution')}" for x in opts})
-                return fail("個口配送（SPD）・自社手配の配送業者の候補がありませんでした。出てきた候補："
-                            + ("、".join(modes) or "なし"), plan_id=plan_id)
+                return fail(
+                    "個口配送（SPD）・自社手配の配送業者の候補がありませんでした。"
+                    "出てきた候補：" + ("、".join(modes) or "なし") + "。\n"
+                    "セラーセントラルの「Amazonへ納品」画面で途中まで進めた納品プランは、"
+                    "パートナーキャリアしか選べなくなることがあります。"
+                    "「前の納品プランを消す」を押して、最初からやり直してください",
+                    plan_id=plan_id)
             selections.append({"shipmentId": s,
                                "transportationOptionId": o.get("transportationOptionId")})
         # 納品予定の期間が先（「requires confirmed delivery windows」で弾かれるため）
