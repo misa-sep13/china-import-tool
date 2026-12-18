@@ -11549,6 +11549,28 @@ if(FIREBASE_CONFIG.databaseURL){
         draftRedraw(k);
       });
     }catch(e){ /* 読めなくてもシートは使える */ }
+    catchUpAdopted();
+  }
+  // STEP1を頼んだのに材料集めが走っていない枠（古い画面で採用した など）を、
+  // 開いた画面が拾い直す。材料を集めてから、待ちのSTEP1の頼みを材料入りに差し替える
+  const CATCHUP_DONE = new Set();
+  function catchUpAdopted(){
+    if(!API_BASE) return;
+    (state.researches || []).forEach(r => {
+      if(!r || CATCHUP_DONE.has(r.id)) return;
+      if(r.status !== 'adopted' || r.matAuto || r.draftLocked) return;
+      if((r.titleParent || '').trim() || (r.kwDraft || '').trim() || !matRows(r).length) return;
+      // 昔の採用枠まで拾わないよう、STEP1の頼みが待ちのもの（自動の流れに乗ったもの）だけ
+      const j = DRAFT_JOBS[draftKey(r.id, 'step1')];
+      if(!j || j.status !== 'waiting') return;
+      CATCHUP_DONE.add(r.id);
+      autoGatherMaterials(r).catch(() => {}).then(() => {
+        const cur = DRAFT_JOBS[draftKey(r.id, 'step1')];
+        if(!cur || cur.status !== 'waiting') return;
+        const pr = buildAnalysisPrompt(r);
+        if(pr) return requestDraft(r, 'step1', pr);
+      }).catch(() => {});
+    });
   }
   function draftWhen(iso){
     if(!iso) return '';
