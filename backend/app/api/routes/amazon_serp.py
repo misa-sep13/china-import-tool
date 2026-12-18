@@ -25,6 +25,12 @@ router = APIRouter(prefix="/amazon-serp", tags=["amazon-serp"])
 STALE_HOURS = 24      # これより新しい結果があれば頼み直さない
 STALE_HOURS_DP = 24 * 7   # レビューはそう変わらないので1週間
 
+# 続けて読むとAmazonが検索結果を返さなくなる（2026-12-16に20語を1分ほどで
+# 読ませて、後半10語が丸ごと「検索結果が読めませんでした」になった）。
+# 拡張は5分ごとに queue を見に来るので、直前に読んでからこの秒数が経つまでは
+# 空で返し、1回につき1語だけ読ませる。急がないかわりに弾かれない。
+SERP_GAP_SEC = 4 * 60
+
 
 PRIME_DAYS = 4   # 読んだ日からこの日数以内に届く案内があれば「早く届く」（FBA＝primeと同じ扱い）
 
@@ -116,10 +122,28 @@ def request_serp(req: RequestIn, db: Session = Depends(get_db)):
 
 @router.get("/queue")
 def queue(db: Session = Depends(get_db)):
-    """拡張機能が見る。まだ読んでいないキーワード。"""
-    rows = (db.query(AmazonSerp).filter(AmazonSerp.status == "pending")
-            .order_by(AmazonSerp.id).limit(30).all())
-    return {"keywords": [r.keyword for r in rows]}
+    """拡張機能が見る。次に読む1語だけ。
+
+    拡張は1語読むたびにここを見て、返ってきたら続けて読む作りなので、
+    間を空けるのはここでやる（拡張を入れ直さなくてよい）。
+    直前に読んでから SERP_GAP_SEC 経っていなければ空で返す。
+    """
+    now = datetime.now(timezone.utc)
+    pending = db.query(AmazonSerp).filter(AmazonSerp.status == "pending").count()
+    last = (db.query(AmazonSerp.fetched_at)
+            .filter(AmazonSerp.fetched_at.isnot(None))
+            .order_by(AmazonSerp.fetched_at.desc()).limit(1).scalar())
+    if last is not None:
+        if last.tzinfo is None:
+            last = last.replace(tzinfo=timezone.utc)
+        waited = (now - last).total_seconds()
+        if waited < SERP_GAP_SEC:
+            # 次の見回り（5分後）で読む
+            return {"keywords": [], "pending": pending,
+                    "wait_sec": int(SERP_GAP_SEC - waited)}
+    row = (db.query(AmazonSerp).filter(AmazonSerp.status == "pending")
+           .order_by(AmazonSerp.id).first())
+    return {"keywords": [row.keyword] if row else [], "pending": pending}
 
 
 class ResultIn(BaseModel):

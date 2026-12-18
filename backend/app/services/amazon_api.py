@@ -3080,6 +3080,19 @@ def list_placement_options(plan_id: str) -> List[dict]:
     return _call_sp_api(path).get("placementOptions") or []
 
 
+def generate_placement_options(plan_id: str) -> List[dict]:
+    """納品先の候補を作り直す。
+
+    セラーセントラルの「Amazonへ納品」で途中まで進めたプランは、
+    候補が画面側で作られているため、APIからは確定できない
+    （Amazonが generatePlacementOptions を呼べと言ってくる）。
+    """
+    path = f"/inbound/fba/2024-03-20/inboundPlans/{plan_id}/placementOptions"
+    op = _post_sp_api(path, {})
+    wait_inbound_operation(op.get("operationId") or "")
+    return _call_sp_api(path).get("placementOptions") or []
+
+
 def confirm_placement_option(plan_id: str, placement_option_id: str) -> None:
     op = _post_sp_api(
         f"/inbound/fba/2024-03-20/inboundPlans/{plan_id}"

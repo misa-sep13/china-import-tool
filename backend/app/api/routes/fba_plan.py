@@ -2013,11 +2013,30 @@ def _run_ship_all(job_id: str, sid: int, ready_date: str, qty_override: Optional
         options = amz.list_placement_options(plan_id)
         if not options:
             return fail("納品先の候補がありません", plan_id=plan_id)
-        options.sort(key=lambda o: (_fee_total(o)[0], len(o.get("shipmentIds") or [])))
-        chosen = options[0]
-        pid = chosen.get("placementOptionId") or ""
+        chosen = pid = None
+        for attempt in (0, 1):
+            options.sort(key=lambda o: (_fee_total(o)[0], len(o.get("shipmentIds") or [])))
+            # すでに確定済みならそれを使う（作り直すと納品が二重になる）
+            done = next((o for o in options
+                         if (o.get("status") or "").upper() in ("ACCEPTED", "CONFIRMED")), None)
+            chosen = done or options[0]
+            pid = chosen.get("placementOptionId") or ""
+            if done is not None:
+                break
+            try:
+                amz.confirm_placement_option(plan_id, pid)
+                break
+            except Exception as e:
+                # セラーセントラルの画面で途中まで進めたプランは、
+                # 候補を作り直さないとAPIからは確定できない
+                if attempt == 0 and "generatePlacementOptions" in str(e):
+                    step("納品先の候補を作り直します（Amazonの画面で途中まで進んでいたため）")
+                    options = amz.generate_placement_options(plan_id)
+                    if not options:
+                        return fail("納品先の候補を作り直せませんでした", plan_id=plan_id)
+                    continue
+                raise
         fee, cur = _fee_total(chosen)
-        amz.confirm_placement_option(plan_id, pid)
         shipments = amz.list_plan_shipments(plan_id)
         ids = [s.get("shipmentId") for s in shipments if s.get("shipmentId")]
         step(f"納品先を確定しました（{len(ids)}納品・配置手数料 {fee} {cur}）")
