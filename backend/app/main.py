@@ -2156,6 +2156,33 @@ async def _fba_receipt_watch():
         logger.warning(f"[scheduler] FBAの受領差異の見張りでエラー: {e}")
 
 
+async def _listing_health_watch():
+    """Amazonの出品が検索対象外や差し止めになっていないか見張る。
+
+    セラーセントラルを開かないと気づけない。検索対象外になると
+    検索に出ず広告も出せないので、売れているのに止まったままになる。
+    """
+    def _run():
+        from app.core.database import SessionLocal
+        from app.services.listing_health_watch import watch_tick
+        db = SessionLocal()
+        try:
+            return watch_tick(db)
+        finally:
+            db.close()
+    try:
+        out = await asyncio.to_thread(_run)
+        if out and out.get("new"):
+            logger.info(f"[scheduler] 止まっている出品: {out}")
+            names = "／".join(f"{x['name']}（{x['kind']}）"
+                              for x in (out.get("items") or [])[:3])
+            _log_auto("listing_health_watch", "amazon",
+                      f"止まっているAmazonの出品が{out['new']}件あります"
+                      + (f"：{names}" if names else ""), "stopped")
+    except Exception as e:
+        logger.warning(f"[scheduler] 出品の見張りでエラー: {e}")
+
+
 async def _taotaro_qty_watch():
     """タオタロウの注文数と、ツールの発注済が合っているか見張る。
 
@@ -2562,6 +2589,10 @@ async def _scheduler_loop():
         # タオタロウ側で数を増やされると発注済がずれ、付属品だけ足りなくなる
         if tick % 60 == 52:
             await _job("タオタロウの数の見張り", _taotaro_qty_watch())
+        # 1時間ごとに見に行き、前回から20時間経っていたら走る。
+        # 検索対象外は画面を開かないと気づけず、売れているのに止まる
+        if tick % 60 == 53:
+            await _job("出品の見張り", _listing_health_watch())
         # 1時間ごとに見に行き、前回から7日経っていたら走る。休みの予定は
         # めったに変わらないので、週1回で足りる。
         # タオタロウの営業日カレンダーを取り込む。春節に工場が何日止まるかを

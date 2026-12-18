@@ -3747,6 +3747,18 @@ def listings_health_check():
     return {"count": len(items), "problems": len(bad), "items": items}
 
 
+@router.post("/health/notify")
+def listings_health_notify(force: bool = False):
+    """止まっている出品をいま知らせる（ふだんは1日1回ひとりでに動く）。"""
+    from app.core.database import SessionLocal
+    from app.services.listing_health_watch import watch_tick
+    db = SessionLocal()
+    try:
+        return watch_tick(db, force=force)
+    finally:
+        db.close()
+
+
 
 @router.get("/aplus/check")
 def aplus_check():

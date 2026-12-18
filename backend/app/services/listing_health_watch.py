@@ -1,0 +1,147 @@
+"""Amazonの出品に付いた「検索対象外」や差し止めを見張る。1日1回。
+
+セラーセントラルを開かないと気づけない。検索対象外になると検索に
+出ず、広告も出せないので、売れているのに止まったままになる
+（a015_silver が11/14から検索対象外のまま、12/18まで気づけなかった）。
+
+売れる状態（BUYABLE）なのに検索に出ない（DISCOVERABLE でない）ものを
+いちばん重く見る。出品前の親SKUや作りかけは毎日鳴っても仕方がないので、
+売れる状態のものだけ知らせる。
+"""
+import json
+import logging
+from datetime import datetime, timedelta, timezone
+
+from sqlalchemy.orm import Session
+
+log = logging.getLogger("listing_health_watch")
+
+JST = timezone(timedelta(hours=9))
+MIN_HOURS = 20
+RUN_KEY = "listing_health_last_run"
+STATE_KEY = "listing_health_seen"
+
+
+def _get(db: Session, key: str, default=None):
+    from app.models.ads_ops import AdsOpsState
+    row = db.query(AdsOpsState).filter(AdsOpsState.key == key).first()
+    if not row or row.value is None:
+        return default
+    try:
+        return json.loads(row.value)
+    except Exception:
+        return default
+
+
+def _set(db: Session, key: str, value) -> None:
+    from app.models.ads_ops import AdsOpsState
+    row = db.query(AdsOpsState).filter(AdsOpsState.key == key).first()
+    if row is None:
+        row = AdsOpsState(key=key)
+        db.add(row)
+    row.value = json.dumps(value, ensure_ascii=False)
+    db.commit()
+
+
+def _name_of(db: Session, sku: str, fallback: str = "") -> str:
+    """商品マスタの名前。無ければAmazonの題名の頭だけ。"""
+    from app.models.product import Product
+    p = db.query(Product).filter(Product.sku == sku).first()
+    if p and (p.name or "").strip():
+        return (p.name or "").strip()[:24]
+    return (fallback or "")[:24]
+
+
+def find_problems(db: Session) -> list:
+    """知らせる値打ちのある出品だけ返す。
+
+    売れる状態なのに検索に出ないもの（いちばん困る）と、
+    Amazonが差し止めているもの。
+    """
+    from app.services.amazon_api import listings_health
+
+    out = []
+    for x in listings_health():
+        sku = (x.get("sku") or "").strip()
+        status = x.get("status") or []
+        errs = [i for i in (x.get("issues") or []) if i.get("severity") == "ERROR"]
+        if not sku:
+            continue
+        buyable = "BUYABLE" in status
+        found = "DISCOVERABLE" in status
+        # 売れる状態なのに検索に出ない＝検索対象外。売上に直に響く
+        if buyable and not found:
+            kind = "検索対象外"
+        # 売れる状態で、Amazonが問題として挙げているもの
+        elif buyable and errs:
+            kind = "出品に問題"
+        else:
+            # 出品前・作りかけ・親SKUは毎日鳴らさない
+            continue
+        out.append({
+            "sku": sku,
+            "name": _name_of(db, sku, x.get("name") or ""),
+            "kind": kind,
+            "codes": sorted({str(i.get("code")) for i in errs}),
+            "why": (errs[0].get("message") if errs else "")[:120],
+        })
+    return out
+
+
+def _text(rows: list) -> str:
+    lines = ["⚠️ Amazonの出品が止まっています", ""]
+    for r in rows[:8]:
+        lines.append(f"・{r['name']}（{r['sku']}）　{r['kind']}")
+        if r["why"]:
+            lines.append(f"　{r['why'][:70]}")
+    if len(rows) > 8:
+        lines.append(f"・ほか{len(rows) - 8}件")
+    lines += ["", "検索対象外になると検索に出ず、広告も出せません。",
+              "セラーセントラルの「出品情報の検索対象外に関する問題を修正する」"
+              "から直してください。"]
+    return "\n".join(lines)
+
+
+def watch_tick(db: Session, force: bool = False) -> dict:
+    """止まっている出品だけLINEで知らせる。同じものは1回だけ。"""
+    from app.services import secretary_line
+
+    now = datetime.now(timezone.utc)
+    if not force:
+        last = _get(db, RUN_KEY)
+        if last:
+            try:
+                if (now - datetime.fromisoformat(last)).total_seconds() < MIN_HOURS * 3600:
+                    return {"skipped": "まだ時間が経っていません"}
+            except Exception:
+                pass
+    _set(db, RUN_KEY, now.isoformat())
+
+    rows = find_problems(db)
+    seen = _get(db, STATE_KEY, {}) or {}
+    fresh = [r for r in rows if force or seen.get(r["sku"]) != r["kind"]]
+    if not fresh:
+        # 直ったものは控えから消す。また起きたらもう一度知らせる
+        now_skus = {r["sku"] for r in rows}
+        if set(seen) - now_skus:
+            _set(db, STATE_KEY, {k: v for k, v in seen.items() if k in now_skus})
+        return {"problems": len(rows), "new": 0, "sent": False}
+
+    sent = False
+    err = None
+    if secretary_line.is_configured():
+        try:
+            secretary_line.push(_text(fresh))
+            sent = True
+        except secretary_line.LineError as e:
+            err = e.message
+
+    if sent:
+        now_skus = {r["sku"] for r in rows}
+        seen = {k: v for k, v in seen.items() if k in now_skus}
+        for r in fresh:
+            seen[r["sku"]] = r["kind"]
+        _set(db, STATE_KEY, seen)
+
+    return {"problems": len(rows), "new": len(fresh), "sent": sent,
+            "error": err, "items": fresh}
