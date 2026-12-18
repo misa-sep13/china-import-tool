@@ -795,11 +795,13 @@ export default function FbaPlanPage() {
 
       {/* やること。番号は下のカードと合わせる。
           タオタロウ側は手作業、Amazon側はこのツールで完結させる */}
-      <div className="card" style={{ marginBottom: 16, background: '#f8fafc' }}>
-        <div style={{ fontSize: 14, fontWeight: 700, color: '#0f172a', marginBottom: 10 }}>
+      {/* 普段は閉じておく。覚えてしまえば毎回読むものではないため */}
+      <details className="card" style={{ marginBottom: 16, background: '#f8fafc' }}>
+        <summary style={{ fontSize: 14, fontWeight: 700, color: '#0f172a',
+          cursor: 'pointer', listStyle: 'revert' }}>
           やること（上から順に）
-        </div>
-        <ol style={{ margin: 0, paddingLeft: 20, fontSize: 13, lineHeight: 2 }}>
+        </summary>
+        <ol style={{ margin: '10px 0 0', paddingLeft: 20, fontSize: 13, lineHeight: 2 }}>
           <li>
             <b>⓪ の「はじめに」</b>で、管理番号の空いている注文があれば入れる
             <span style={{ color: '#64748b' }}>　→ Amazon・楽天の見分けと付属品のチェックに使う</span>
@@ -852,7 +854,7 @@ export default function FbaPlanPage() {
           <b>⑤は必ず④のあと：</b>納品先を先に確定すると、Amazonが
           「納品先が確定済みなので梱包は作れない」と言って止めます。
         </div>
-      </div>
+      </details>
 
       {/* ⓪ 配送依頼。発注管理にあったが、発注ではなく「倉庫に届いたものを送る」作業なので
           ここへ移した。何個・どの便で送るかのおすすめと、付属品が揃っているかの確かめが付く */}
