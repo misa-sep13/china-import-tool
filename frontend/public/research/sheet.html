@@ -4804,7 +4804,7 @@ if(FIREBASE_CONFIG.databaseURL){
 
   function buildAnalyzePanel(research){
     const box = el('details', 'analyze');
-    const summary = el('summary', null, '📋 商品仕様・レビュー・キーワード');
+    const summary = el('summary', null, '📋 材料（商品仕様・キーワード・サジェスト・認証・レビュー）');
     box.appendChild(summary);
     const body = el('div', 'an-body');
     box.appendChild(body);
@@ -5980,6 +5980,65 @@ if(FIREBASE_CONFIG.databaseURL){
     // 使い方の説明は右上の「📝 記入方法」にまとめた（2026-08-09 京平様の指示）。
     // ここに長文を置くと、毎回スクロールの邪魔になるため。
     // 表で商品名を直したぶんをタブに反映したいので、開いたときに作り直す
+    // ==== 材料の一覧（採用のとき自動で集める前提の画面）====
+    // 商品ごとのタブ・取り込みの道具・STEP1のコピーは「手作業の道具」にたたんで残す
+    const mv = el('div', 'rv');
+    const mvHead = el('div', 'rv-head');
+    mvHead.appendChild(el('span', 'rv-label', '採用にすると、下の材料を自動で集めてからクロコに原稿を頼みます'));
+    const mvBtn = el('button', 'mini', '🔄 足りない材料を集める');
+    mvBtn.dataset.writes = '1';
+    mvHead.appendChild(mvBtn);
+    mv.appendChild(mvHead);
+    const mvList = el('div', 'rv-list');
+    mv.appendChild(mvList);
+    function drawMat(){
+      mvList.innerHTML = '';
+      const rows = matRows(research);
+      const n = rows.length;
+      const pages = rows.map(r => getPage(r.id) || {});
+      const cnt = k => pages.filter(p => (p[k] || '').trim()).length;
+      const ma = research.matAuto || {};
+      const sugN = (research.sugGroups || []).reduce((a, g) => a + (g.list || []).length, 0);
+      let cert = null;
+      try{ cert = pages[0] && pages[0].cert ? (typeof pages[0].cert === 'string' ? JSON.parse(pages[0].cert) : pages[0].cert) : null; }catch(e){}
+      const pend = (research.rvPending || []).length;
+      const line = (name, ok, val, note, warn) => {
+        const it = el('div', 'rv-item');
+        const top = el('div', 'rv-top');
+        top.appendChild(el('span', 'rv-chip ' + (ok ? 'ok' : (warn ? 'ng' : 'wait')), (ok ? '✓ ' : '✗ ') + name));
+        top.appendChild(el('span', 'rv-meta', val));
+        it.appendChild(top);
+        if(note) it.appendChild(el('div', 'rv-view' + (warn ? '' : ' empty'), note));
+        mvList.appendChild(it);
+      };
+      if(!n){ line('競合のASIN', false, '', '表にASINを入れると、商品仕様から順に集まります', true); }
+      line('商品仕様', n && cnt('spec') === n, n ? cnt('spec') + '／' + n + '商品' : '', 'ASINを入れるとSP-APIから自動で入ります');
+      line('キーワード', n && cnt('keywords') > 0, n ? cnt('keywords') + '／' + n + '商品' : '', ma.kw || '', /取れません/.test(ma.kw || ''));
+      line('サジェスト', sugN > 0, sugN ? sugN + '件' : '', ma.sug || '', /取れません|ありません|決められ/.test(ma.sug || ''));
+      line('認証チェック', !!cert, cert ? String(cert.verdict || '') + ' ' + (cert.summary || cert.message || '') : '',
+           (cert && cert._guess) || ma.cert || '', /できません|分かりません/.test(ma.cert || ''));
+      line('レビュー', n && cnt('reviews') > 0, n ? cnt('reviews') + '／' + n + '商品' + (pend ? '（' + pend + '商品は拡張待ち）' : '') : '', ma.rv || '', /できません|読めません/.test(ma.rv || ''));
+      line('商品画像の文字', n && cnt('imgtext') > 0, n ? cnt('imgtext') + '／' + n + '商品' : '',
+           '有料（1商品1〜3円）なので自動では取りません。要るときは手作業の道具の「⚡ 自動で取り込む」で');
+      mvBtn.disabled = !!ma.running;
+      mvBtn.textContent = ma.running ? '集めています…' : '🔄 足りない材料を集める';
+    }
+    mvBtn.addEventListener('click', async () => {
+      mvBtn.disabled = true; mvBtn.textContent = '集めています…';
+      await autoGatherMaterials(research).catch(() => {});
+      drawMat();
+    });
+    const mvTools = el('details', 'rv-tools');
+    mvTools.appendChild(el('summary', null, '🧰 手作業の道具（商品ごとの中身を見る・ファイルで取り込む・判定し直す・STEP1のプロンプトをコピーなど）'));
+    const mvToolsBody = el('div', 'an-body');
+    mvTools.appendChild(mvToolsBody);
+    Array.from(body.childNodes).forEach(nd => mvToolsBody.appendChild(nd));
+    body.appendChild(mv);
+    body.appendChild(mvTools);
+    drawMat();
+    box.addEventListener('toggle', () => { if(box.open) drawMat(); });
+    mvTools.addEventListener('toggle', () => { if(!mvTools.open) drawMat(); });
+
     box.addEventListener('toggle', () => { if(box.open){ drawPick(); load(); } });
     return box;
   }
@@ -11552,6 +11611,156 @@ if(FIREBASE_CONFIG.databaseURL){
     }
     return got;
   }
+  // ---- 材料を自動でそろえる（採用にしたとき）------------------------------
+  // STEP1 の前に、PCが無くても取れる材料をそろえる。結果は research.matAuto に残し、
+  // 材料パネルの一覧に出す（黙って空のままにしない）。
+  //   キーワード：tool4seller（サーバー経由）
+  //   サジェスト：元の語をリサーチ名と競合の商品名から決めて、サーバーで取る
+  //   認証チェック：仕様の文字から電源・無線などを推定して、タオタロウの判定APIへ
+  //   レビュー：Chrome拡張への頼み（dp:ASIN）だけ出す。拡張のPCが開いたら届く
+  // 商品画像の文字は有料（1商品1〜3円）なので、自動では取らない。
+  function matRows(research){
+    return (research.rows || []).filter(r => r && /^[A-Z0-9]{10}$/.test((r.asin || '').trim().toUpperCase()));
+  }
+  function matNote(research, key, text){
+    research.matAuto = research.matAuto || {};
+    research.matAuto[key] = text;
+  }
+  function sugSeedsOf(research){
+    const out = [];
+    const add = s => { s = String(s || '').replace(/[【】\[\]（）()]/g, ' ').trim(); if(s && out.indexOf(s) < 0) out.push(s); };
+    add(research.title);
+    const r0 = matRows(research)[0];
+    const comp = r0 ? ((getPage(r0.id) || {}).title || r0.competitor || r0.title || '') : '';
+    // 競合の商品名は長いので、ブランドらしい先頭を飛ばして最初の2語だけ
+    const w = String(comp).replace(/[【】\[\]（）()]/g, ' ').split(/\s+/).filter(x => x && !/^[A-Za-z0-9&.\-]+$/.test(x));
+    if(w.length) add(w.slice(0, 2).join(' '));
+    return out.slice(0, 3);
+  }
+  async function autoSuggest(research){
+    if((research.sugGroups || []).some(g => (g.list || []).length)) return 'もう取ってあります';
+    const seeds = sugSeedsOf(research);
+    if(!seeds.length) return '元の語が決められませんでした（リサーチ名を入れてください）';
+    try{
+      const res = await fetch(apiFor('/suggest?q=' + encodeURIComponent(seeds.join(','))), {headers: apiHeaders()});
+      const j = await res.json();
+      if(!(j && j.ok)) return '取れませんでした：' + ((j && j.error) || res.status);
+      const gs = (Array.isArray(j.groups) && j.groups.length)
+        ? j.groups.map(g => ({seed: g.seed || '', list: g.suggestions || []}))
+        : [{seed: seeds.join(','), list: j.suggestions || []}];
+      const got = gs.reduce((n, g) => n + g.list.length, 0);
+      if(!got) return '候補がありませんでした（元の語：' + seeds.join('・') + '）';
+      const perKeep = Math.max(20, Math.floor(300 / gs.length));
+      research.sugGroups = gs.map(g => ({seed: g.seed, list: g.list.slice(0, perKeep)}));
+      research.sugSeed = seeds.join('\n');
+      research.sugAt = new Date().toISOString().slice(0, 10);
+      return '元の語：' + seeds.join('・') + '（違う語で取り直すときは手作業の道具で）';
+    }catch(e){ return '取れませんでした：サーバーに繋がりません'; }
+  }
+  // 仕様の文字から、認証の判定に要る4項目を推定する。
+  // 「充電器も入る」のような収納の説明で電源ありにしないよう、電気の仕様らしい語だけを見る
+  function guessCert(text){
+    const t = String(text || '');
+    const power = /コンセント|AC\s?100|AC100|ACアダプタ|100V|電源コード/i.test(t) ? 'ac'
+      : /充電式|バッテリー容量|内蔵バッテリー|リチウム|mAh|乾電池|単[1-4]電池|単[1-4]形|電池式/i.test(t) ? 'battery'
+      : /USB給電|USB電源|USB充電|Type-?C充電|USB-?C充電/i.test(t) ? 'usb' : 'none';
+    const wireless = /Bluetooth|ブルートゥース/i.test(t) ? 'bt'
+      : /Wi-?Fi|無線LAN/i.test(t) ? 'wifi'
+      : /リモコン|ワイヤレス接続|無線接続/i.test(t) ? 'other' : 'none';
+    return {power: power, wireless: wireless,
+            food_contact: /食品|食器|弁当|水筒|タンブラー|コップ|マグ|調理|まな板|保存容器|ストロー|哺乳|カトラリー|箸|スプーン|フォーク/.test(t),
+            for_children: /乳幼児|ベビー|赤ちゃん|キッズ|子ども用|子供用|知育|おもちゃ|玩具/.test(t)};
+  }
+  const CERT_LABEL = {none: 'なし', ac: 'コンセント', battery: '電池・バッテリー', usb: 'USB', bt: 'Bluetooth', wifi: 'Wi-Fi', other: 'その他の無線'};
+  async function autoCert(research){
+    const r0 = matRows(research)[0];
+    if(!r0) return 'ASINの入った商品がありません';
+    const pg = getPage(r0.id) || {};
+    if(pg.cert) return 'もう判定してあります';
+    const name = (pg.title || r0.competitor || research.title || '').trim();
+    if(!name) return '商品名が分かりません';
+    const g = guessCert([name, pg.spec || ''].join('\n'));
+    const body = {product_name: name.slice(0, 120), power: g.power, wireless: g.wireless,
+                  food_contact: g.food_contact, for_children: g.for_children};
+    try{
+      const res = await fetch(API_BASE + '/taotaro/tools/screening',
+        {method: 'POST', headers: Object.assign({'Content-Type': 'application/json'}, apiHeaders()), body: JSON.stringify(body)});
+      const j = await res.json().catch(() => ({}));
+      if(!res.ok) return '判定できませんでした：' + (j.detail || res.status);
+      const data = (j && j.data) ? j.data : j;
+      data._guess = '自動（仕様の文字から推定）：電源' + CERT_LABEL[g.power] + '・無線' + CERT_LABEL[g.wireless]
+        + (g.food_contact ? '・食品に触れる' : '') + (g.for_children ? '・子ども向け' : '');
+      savePage(r0.id, {cert: JSON.stringify(data)});
+      return String(data.verdict || '') + ' ' + (data.summary || data.message || '判定しました')
+        + '（' + data._guess.replace(/^自動（仕様の文字から推定）：/, '推定：') + '。違えば手作業の道具で判定し直してください）';
+    }catch(e){ return '判定できませんでした：サーバーに繋がりません'; }
+  }
+  async function autoReviewsRequest(research){
+    const need = matRows(research).filter(r => !((getPage(r.id) || {}).reviews || '').trim()).slice(0, 3);
+    if(!need.length) return 'もう入っています';
+    const asins = need.map(r => r.asin.trim().toUpperCase());
+    try{
+      const res = await fetch(API_BASE + '/amazon-serp/request', {method: 'POST',
+        headers: Object.assign({'Content-Type': 'application/json'}, apiHeaders()),
+        body: JSON.stringify({keywords: asins.map(a => 'dp:' + a)})});
+      if(!res.ok) return '頼めませんでした（' + res.status + '）';
+      research.rvPending = need.map(r => ({rowId: r.id, asin: r.asin.trim().toUpperCase()}));
+      setTimeout(() => pickUpReviews(research), 3000);
+      return asins.length + '商品ぶん頼みました（Chrome拡張の入ったPCが開いているときに届きます）';
+    }catch(e){ return '頼めませんでした：サーバーに繋がりません'; }
+  }
+  // 拡張が読んだレビューを、空の商品にだけ入れる（手で入れたものは触らない）
+  async function pickUpReviews(research){
+    const pend = Array.isArray(research.rvPending) ? research.rvPending : [];
+    if(!pend.length || !API_BASE) return;
+    const left = [];
+    let got = 0;
+    for(const p of pend){
+      try{
+        const res = await fetch(API_BASE + '/amazon-serp/reviews?asin=' + encodeURIComponent(p.asin), {headers: apiHeaders()});
+        if(!res.ok){ left.push(p); continue; }
+        const j = await res.json();
+        if(j.status !== 'done'){ if(j.status !== 'error') left.push(p); continue; }
+        const items = j.reviews || [];
+        if(items.length && !((getPage(p.rowId) || {}).reviews || '').trim()){
+          const text = items.map(x => ['★' + (x.star == null ? '?' : x.star) + '　' + (x.date || ''),
+                                        x.title || '', x.body || ''].filter(Boolean).join('\n')).join('\n\n');
+          savePage(p.rowId, {reviews: text});
+          got++;
+        }
+      }catch(e){ left.push(p); }
+    }
+    if(left.length === pend.length && !got) return;
+    research.rvPending = left;
+    if(got) matNote(research, 'rv', got + '商品ぶん届きました（Chrome拡張が読んだもの）' + (left.length ? '・残り' + left.length + '商品は待ち' : ''));
+    else if(!left.length) matNote(research, 'rv', '拡張が読めませんでした（手作業の道具で取り込めます）');
+    scheduleSave();
+    try{ redrawResearch(String(research.id)); }catch(e){}
+  }
+  // 開いているあいだ、届いていないレビューを10分おきに見に行く
+  setInterval(() => {
+    if(document.hidden || !API_BASE) return;
+    (state.researches || []).forEach(r => { if((r.rvPending || []).length) pickUpReviews(r); });
+  }, 600000);
+  async function autoGatherMaterials(research){
+    if(!API_BASE) return;
+    const prev = research.matAuto || {};
+    research.matAuto = {at: new Date().toISOString(), running: true};
+    // 「もう取ってあります」のときは、前に集めたときの説明（元の語・推定の中身）を残す
+    const note = (k, t) => matNote(research, k, /^もう/.test(t) && prev[k] ? prev[k] : t);
+    try{ redrawResearch(String(research.id)); }catch(e){}
+    const kwNeed = matRows(research).filter(r => !((getPage(r.id) || {}).keywords || '').trim()).length;
+    const kw = await fillMissingKeywords(research).catch(() => 0);
+    note('kw', !kwNeed ? 'もう入っています'
+      : kw ? kw + '商品ぶん取りました（tool4seller）'
+      : '取れませんでした（tool4sellerにこの商品のデータがありませんでした）');
+    const [sug, cert, rv] = await Promise.all([autoSuggest(research), autoCert(research), autoReviewsRequest(research)]);
+    note('sug', sug); note('cert', cert); note('rv', rv);
+    delete research.matAuto.running;
+    scheduleSave();
+    try{ redrawResearch(String(research.id)); }catch(e){}
+  }
+
   // 採用にしたら、STEP1（キーワード・タイトル）をクロコに頼んでおく。
   // 入ればSTEP2・STEP3まで自動で進む。もう書いてある枠・鍵を掛けた枠は頼まない
   async function autoStartDraft(research){
@@ -12064,7 +12273,8 @@ if(FIREBASE_CONFIG.databaseURL){
       // 消さずに縮めるのは、作り直せない写真があるため。
       // 失敗してもリサーチの作業は止めない
       // 採用にしたら、出品原稿（STEP1→2→3）をクロコに頼んでおく
-      if(nowAdopted && !wasAdopted) autoStartDraft(research);
+      // 先に材料（キーワード・サジェスト・認証・レビューの頼み）をそろえてから頼む
+      if(nowAdopted && !wasAdopted) autoGatherMaterials(research).catch(() => {}).then(() => autoStartDraft(research));
       if(research.status === 'listed' && before !== 'listed' && API_BASE){
         fetch(API_BASE + '/amazon-listings/archive-images', {
           method: 'POST', headers: apiHeaders(),
