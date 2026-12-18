@@ -2112,9 +2112,27 @@ def _run_ship_all(job_id: str, sid: int, ready_date: str, qty_override: Optional
         options = amz.list_placement_options(plan_id)
         if not options:
             return fail("納品先の候補がありません", plan_id=plan_id)
+        def _optimized(o) -> int:
+            """1なら「Amazonにおまかせ」の納品先。
+
+            同じFCでも AMAZON_OPTIMIZED で確定すると、配送が
+            パートナーキャリアだけになり、自社手配が選べなくなる。
+            手数料が同じなら AMAZON_WAREHOUSE を選ぶ。
+            """
+            for shid in (o.get("shipmentIds") or []):
+                try:
+                    sh = amz.get_plan_shipment(plan_id, shid)
+                except Exception:
+                    continue
+                if ((sh.get("destination") or {}).get("destinationType") or "") \
+                        .upper() == "AMAZON_OPTIMIZED":
+                    return 1
+            return 0
+
         chosen = pid = None
         for attempt in (0, 1):
-            options.sort(key=lambda o: (_fee_total(o)[0], len(o.get("shipmentIds") or [])))
+            options.sort(key=lambda o: (_optimized(o), _fee_total(o)[0],
+                                        len(o.get("shipmentIds") or [])))
             # すでに確定済みならそれを使う（作り直すと納品が二重になる）
             done = next((o for o in options
                          if (o.get("status") or "").upper() in ("ACCEPTED", "CONFIRMED")), None)
