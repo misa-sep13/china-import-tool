@@ -2277,6 +2277,26 @@ def _send_packing(plan_id: str, sid: int, db: Session, boxes=None) -> dict:
             if msku:
                 group_of[msku] = gid
 
+    # 箱の中身はこちらのSKUで持っているが、Amazon側は親子（バリエーション）
+    # のとき子SKUで持っている（例 こちら y127 ／ Amazon y127_10）。
+    # そのままでは「プランに無い商品」になるので、FNSKUで引き直す
+    _fn = {p.sku: (p.fnsku or "").strip()
+           for p in db.query(Product).all() if (p.fnsku or "").strip()}
+    _resolved: dict = {}
+
+    def as_msku(sku: str) -> str:
+        if sku in group_of or sku in _resolved:
+            return _resolved.get(sku, sku)
+        fn = _fn.get(sku) or ""
+        real = ""
+        if fn:
+            try:
+                real = amazon_api.find_msku_by_fnsku(fn)
+            except Exception:
+                real = ""
+        _resolved[sku] = real if (real and real in group_of) else sku
+        return _resolved[sku]
+
     groups, split, unknown = {}, [], []
     skipped = 0
     parts = {p.sku for p in db.query(Product)
@@ -2294,7 +2314,9 @@ def _send_packing(plan_id: str, sid: int, db: Session, boxes=None) -> dict:
         if not items:
             skipped += 1
             continue
-        missing = [it["sku"] for it in items if not group_of.get(it["sku"])]
+        for it in items:
+            it["msku"] = as_msku(it["sku"])
+        missing = [it["sku"] for it in items if not group_of.get(it["msku"])]
         if missing and len(missing) == len(items):
             # 箱まるごと今回の納品プランに入っていない。便には他の便ぶんも
             # 載るので、これは普通のこと。黙って飛ばす
@@ -2305,7 +2327,7 @@ def _send_packing(plan_id: str, sid: int, db: Session, boxes=None) -> dict:
             # 現物の箱と納品内容が食い違うので、人が見るしかない
             unknown.append({"box_no": b.get("box_no"), "skus": missing})
             continue
-        gids = {group_of.get(it["sku"], "") for it in items}
+        gids = {group_of.get(it["msku"], "") for it in items}
         if len(gids) > 1:
             # 1箱に別グループのSKUが混ざっている。Amazonは受け付けない
             split.append({"box_no": b.get("box_no"),
@@ -2316,7 +2338,7 @@ def _send_packing(plan_id: str, sid: int, db: Session, boxes=None) -> dict:
             "l": b.get("length_cm"), "w": b.get("width_cm"),
             "h": b.get("height_cm"), "weight_kg": b.get("weight_kg"),
             # Amazonの数はセット単位
-            "items": [{"sku": it["sku"],
+            "items": [{"sku": it["msku"],
                        "qty": it.get("units", it["qty"])} for it in items],
         })
 
