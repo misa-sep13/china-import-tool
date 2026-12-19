@@ -89,6 +89,7 @@ from app.models import rakuten_ad as rakuten_ad_models
 from app.models import page_snapshot as page_snapshot_models
 from app.models import secretary as secretary_models
 from app.models import amazon_money as amazon_money_models
+from app.models import amazon_storage_fee as amazon_storage_fee_models
 from app.models import market_trend as market_trend_models
 from app.models import amazon_serp as amazon_serp_models
 from app.models import qty_ask as qty_ask_models  # noqa: F401

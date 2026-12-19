@@ -308,6 +308,24 @@ def sync_vine(start: str = Query(...), end: str = Query(...),
         raise HTTPException(status_code=502, detail=str(e))
 
 
+@router.post("/sync/storage")
+def sync_storage(year: int = 0, month: int = 0, force: bool = False,
+                 db: Session = Depends(get_db)):
+    """FBA在庫保管料のレポートを月ごとに取り込む（年・月を省くと締まった最新月）。"""
+    from app.services.amazon_money import sync_storage_fees
+    try:
+        return sync_storage_fees(db, year, month, force)
+    except amazon_reports.ReportError as e:
+        raise HTTPException(status_code=502, detail=str(e))
+
+
+@router.get("/storage-table")
+def storage_table_view(db: Session = Depends(get_db)):
+    """取り込んだ保管料レポートから作った、ASINごとの料率・体積・免除割合。"""
+    from app.services.amazon_money import storage_table
+    return storage_table(db)
+
+
 @router.get("/debug/report")
 def debug_report(kind: str = Query("orders", pattern="^(orders|ledger|storage)$"),
                  start: str = Query(...), end: str = Query(...), sku: str = ""):

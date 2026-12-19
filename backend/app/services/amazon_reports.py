@@ -17,6 +17,7 @@
 """
 import csv
 import gzip
+import calendar
 import io
 import json
 import logging
@@ -430,3 +431,48 @@ def probe_transactions(start: date, end: date, max_pages: int = 30) -> dict:
     return {"pages": pages, "more": bool(token), "types": kinds, "status": status,
             "amounts": {k: round(v) for k, v in sorted(sums.items())},
             "sample": sample}
+
+
+def fetch_storage_fees(year: int, month: int) -> List[dict]:
+    """1か月ぶんのFBA在庫保管料を、ASINごとにまとめて返す。
+
+    戻り: [{asin, tier, category, base_rate, vol_m3, avg_qty, fee, surcharge, waived}]
+
+    1つのASINが倉庫（fulfillment_center）ごとに複数行になるので足し合わせる。
+    料率・体積・区分は、金額がいちばん大きい行のものを使う。
+    """
+    last = calendar.monthrange(year, month)[1]
+    rid = _create_report("GET_FBA_STORAGE_FEE_CHARGES_DATA",
+                         date(year, month, 1), date(year, month, last))
+    doc = _wait_report(rid)
+    if not doc:
+        return []
+    agg: Dict[str, dict] = {}
+    for r in _rows(_download(doc)):
+        asin = (r.get("asin") or "").strip()
+        if not asin:
+            continue
+        fee = _num(r.get("estimated_monthly_storage_fee"))
+        waived = _num(r.get("total_incentive_fee_amount"))
+        a = agg.setdefault(asin, {
+            "asin": asin, "tier": "", "category": "", "base_rate": 0.0,
+            "vol_m3": 0.0, "avg_qty": 0.0, "fee": 0.0, "surcharge": 0.0,
+            "waived": 0.0, "_top": -1.0})
+        a["fee"] += fee
+        a["waived"] += waived
+        a["surcharge"] += _num(r.get("est_sus"))
+        a["avg_qty"] += _num(r.get("average_quantity_on_hand"))
+        # 料率・体積・区分は倉庫ごとに同じはずだが、念のため金額の大きい行を採る
+        if fee + waived > a["_top"]:
+            a["_top"] = fee + waived
+            a["tier"] = (r.get("product_size_tier") or "").strip()
+            a["category"] = (r.get("category") or "").strip()
+            a["base_rate"] = _num(r.get("base_rate"))
+            vol = _num(r.get("item_volume"))
+            # 単位は cubic meters のことが多いが、cubic feet で来ることもある
+            if "feet" in (r.get("volume_units") or "").lower():
+                vol *= 0.0283168
+            a["vol_m3"] = vol
+    for a in agg.values():
+        a.pop("_top", None)
+    return list(agg.values())

@@ -281,6 +281,12 @@ def daily_sync(db: Session, back_days: int = 14) -> dict:
     except Exception as e:
         db.rollback()
         out["ads_error"] = str(e)[:200]
+    try:
+        # 保管料は月ごと。すでに入っている月はそのまま返るので毎日呼んでよい
+        out["storage"] = sync_storage_fees(db)
+    except Exception as e:
+        db.rollback()
+        out["storage_error"] = str(e)[:200]
     return out
 
 
@@ -292,6 +298,98 @@ def _storage_rate(category: str, d: date, leveled: bool = False) -> float:
         return STORAGE_RATE_AVG[key]
     r = STORAGE_RATE[key]
     return r["peak"] if d.month >= 10 else r["normal"]
+
+
+# 保管料の料率（円/㎥・税抜）の組。左が1〜9月、右が10〜12月。
+# レポートの base_rate をこの表に照らして、その商品がどの区分かを決める。
+# 寸法から当てずっぽうで決めるより確かで、靴&バッグのように料率が
+# 安い区分も正しく拾える（標準として計算すると1.8倍高く見積もっていた）。
+STORAGE_RATE_PAIRS = [
+    (5160.0, 9170.0),      # 小型・標準
+    (4370.0, 7760.0),      # 大型・特大型
+    (2818.18, 5000.0),     # 服&ファッション小物・靴&バッグ
+    (2980.0, 6349.09),     # 大型（別の料率で来ることがある）
+]
+
+
+def _rate_pair(base_rate: float):
+    """レポートの料率から「通常期・繁忙期」の組を引く。分からなければ None。"""
+    for n, pk in STORAGE_RATE_PAIRS:
+        for r in (n, pk):
+            if r > 0 and abs(base_rate - r) / r <= 0.03:
+                return n, pk
+    return None
+
+
+def storage_table(db: Session) -> dict:
+    """ASINごとの保管料の下敷き。いちばん新しい月のレポートから作る。
+
+    戻り: {asin: {normal, peak, vol_m3, waiver}}
+      normal/peak … 円/㎥。分からなければ None（寸法からの推定に戻す）
+      vol_m3      … Amazonが実測した1個の体積
+      waiver      … 免除された割合（0〜1）。新商品特典で保管料がタダの間は1に近い
+    """
+    from sqlalchemy import func as _func
+
+    from app.models.amazon_storage_fee import AmazonStorageFee
+    ym = db.query(_func.max(AmazonStorageFee.ym)).scalar()
+    if not ym:
+        return {}
+    out = {}
+    for r in db.query(AmazonStorageFee).filter(AmazonStorageFee.ym == ym).all():
+        pair = _rate_pair(r.base_rate or 0)
+        tot = (r.fee or 0) + (r.waived or 0)
+        out[(r.asin or "").strip()] = {
+            "normal": pair[0] if pair else None,
+            "peak": pair[1] if pair else None,
+            "vol_m3": float(r.vol_m3 or 0),
+            "waiver": ((r.waived or 0) / tot) if tot > 0 else 0.0,
+        }
+    return out
+
+
+def sync_storage_fees(db: Session, year: int = 0, month: int = 0,
+                      force: bool = False) -> dict:
+    """FBA在庫保管料のレポートを月ごとに取り込む。
+
+    締まった月の値は変わらないので、一度入れたら取り直さない（force で上書き）。
+    取り直して件数か総額が半分未満になったら、取りこぼしとみなして上書きしない。
+    """
+    from app.models.amazon_storage_fee import AmazonStorageFee
+    from app.services import amazon_reports
+
+    if not year or not month:
+        # 締まった月のうち一番新しい月。月初の数日はレポートが出ないので前々月
+        t = date.today()
+        y, m = (t.year, t.month - 1) if t.month > 1 else (t.year - 1, 12)
+        if t.day <= 5:
+            y, m = (y, m - 1) if m > 1 else (y - 1, 12)
+        year, month = y, m
+    ym = f"{year:04d}-{month:02d}"
+
+    have = db.query(AmazonStorageFee).filter(AmazonStorageFee.ym == ym).all()
+    if have and not force:
+        return {"ym": ym, "skipped": "すでに取り込み済み", "rows": len(have)}
+
+    rows = amazon_reports.fetch_storage_fees(year, month)
+    if not rows:
+        return {"ym": ym, "rows": 0, "note": "レポートに行がありませんでした"}
+
+    if have:
+        old_n, old_sum = len(have), sum((h.fee or 0) + (h.waived or 0) for h in have)
+        new_sum = sum(r["fee"] + r["waived"] for r in rows)
+        if len(rows) < old_n * 0.5 or (old_sum > 0 and new_sum < old_sum * 0.5):
+            return {"ym": ym, "skipped": "取りこぼしの疑い（件数か総額が半減）",
+                    "old_rows": old_n, "new_rows": len(rows)}
+        db.query(AmazonStorageFee).filter(AmazonStorageFee.ym == ym).delete(
+            synchronize_session=False)
+
+    for r in rows:
+        db.add(AmazonStorageFee(ym=ym, **r))
+    db.commit()
+    return {"ym": ym, "rows": len(rows),
+            "fee": round(sum(r["fee"] for r in rows)),
+            "waived": round(sum(r["waived"] for r in rows))}
 
 
 def _sea_costs(db: Session) -> dict:
@@ -387,6 +485,7 @@ def compute_profit(db: Session, start: date, end: date) -> dict:
         log.warning("在庫の取得に失敗（保管料の推定は台帳だけで行う）: %s", e)
 
     sea = _sea_costs(db)
+    stor = storage_table(db)     # ASINごとの体積・料率・免除割合
     days = [start + timedelta(days=i) for i in range((end - start).days + 1)]
     items = []
     for sku, v in s.items():
@@ -442,14 +541,34 @@ def compute_profit(db: Session, start: date, end: date) -> dict:
         storage = 0.0          # 実力：年平均の料率
         storage_season = 0.0   # 実績：その月の料率（10〜12月は繁忙期）
         vol = 0.0
-        if p and p.pkg_l_cm and p.pkg_w_cm and p.pkg_h_cm:
+        waiver = 0.0           # 新商品特典で免除されている割合
+        rate_src = "寸法から推定"
+        # 体積と料率は、Amazonの保管料レポート（ASINごと）があればそちらを使う。
+        # 商品マスタの寸法より確かで、寸法を入れていない商品も拾える
+        st = stor.get((getattr(p, "asin", "") or "").strip()) if p else None
+        if st and st["vol_m3"] > 0:
+            vol = st["vol_m3"] * 1000.0        # ㎥ → L（料率もLあたりに直す）
+            waiver = st["waiver"]
+            rate_src = "レポート"
+        elif p and p.pkg_l_cm and p.pkg_w_cm and p.pkg_h_cm:
             vol = p.pkg_l_cm * p.pkg_w_cm * p.pkg_h_cm / 1000.0
+        if vol > 0:
+            n = pk = None
+            if st and st.get("normal"):
+                n, pk = st["normal"] / 1000.0, st["peak"] / 1000.0
+                avg_rate = (n * 9 + pk * 3) / 12
             fallback = inv_now.get(sku, 0)
             for d in days:
                 oh = v["onhand"].get(d, fallback)
                 dim = calendar.monthrange(d.year, d.month)[1]
-                storage += oh * vol * _storage_rate(p.category, d, True) / dim
-                storage_season += oh * vol * _storage_rate(p.category, d) / dim
+                if n:
+                    r_avg, r_season = avg_rate, (pk if d.month >= 10 else n)
+                else:
+                    cat = getattr(p, "category", "") if p else ""
+                    r_avg = _storage_rate(cat, d, True)
+                    r_season = _storage_rate(cat, d)
+                storage += oh * vol * r_avg / dim
+                storage_season += oh * vol * r_season / dim
 
         net_sales = net - refund_sales
         total_cost = (cost + commission + fba + other_fee + ads + storage
@@ -473,6 +592,7 @@ def compute_profit(db: Session, start: date, end: date) -> dict:
             "per_unit": round(profit / paid) if paid > 0 else None,
             "fee_source": fee_src,
             "no_cost": cost_unit <= 0, "no_dims": vol <= 0,
+            "storage_waiver": round(waiver, 3), "storage_rate_src": rate_src,
             "incentive": round(incentive_sku),
             "brand_discount": round(brand_discount),
         }
@@ -488,18 +608,21 @@ def compute_profit(db: Session, start: date, end: date) -> dict:
         items.append(item)
 
     # 特典込みの実績：保管料は実際の請求（店全体）を推定の割合で配り、SKUの特典を足す
-    est_total = sum(i["storage_est"] for i in items) or 0
     actual_storage = -shop.get("storage", 0)
-    for i in items:
-        share = (i["storage_est"] / est_total) if est_total else 0
+    # 新商品特典で免除された分は請求に出ない。ASINごとの免除割合を掛けて
+    # 「実際に払う額」にする（特典が切れたら戻る）
+    pay = [i["storage_season"] * (1 - i.get("storage_waiver", 0)) for i in items]
+    pay_total = sum(pay) or 0
+    for i, p0 in zip(items, pay):
         # 実績の保管料。店全体の実請求があればそれを配り、まだ無ければ
         # その月の料率で出した推定を使う（0にすると実績が良く見えてしまう）
-        if actual_storage > 0:
-            real = actual_storage * share
+        if actual_storage > 0 and pay_total > 0:
+            real = actual_storage * p0 / pay_total
             i["storage_src"] = "実額"
         else:
-            real = float(i["storage_season"])
-            i["storage_src"] = "季節料率の推定"
+            real = float(p0)
+            i["storage_src"] = ("免除を引いた推定" if i.get("storage_waiver")
+                                else "季節料率の推定")
         i["storage_real"] = round(real)
         i["actual_profit"] = round(i["profit"] + i["storage_est"] - real
                                    + i["incentive"] + i["brand_discount"])
