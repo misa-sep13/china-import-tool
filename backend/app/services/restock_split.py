@@ -469,16 +469,26 @@ def send_check(db, oids: list, pages: int = 5) -> dict:
             if k == "component" and s == c and o.get("oid") not in picked and more < n:
                 add.append(o.get("oid"))
                 more += int(o.get("quantity") or 0) * pack.get(c, 1)
-        text = (f"セット組みの付属品 {label} が足りません：{h}/{n}個"
+        # タオタロウは、配送依頼に入れていない注文からも倉庫の残りを出して
+        # 補ってくれる（a030の替えロール・y48の不織布袋が実際にそうだった）。
+        # そのため数が合わなくても組めていることが多く、毎回「承知のうえで
+        # 送る」を押させると、本当に危ないときまで素通りしてしまう。
+        # 埋められる見込みがあるうちは止めずに「計算が合いません」と出すだけ。
+        arriving = coming.get(c) or []
+        text = (f"セット組みの付属品 {label} の計算が合いません：{h}/{n}個"
                 f"（使う本体：{'、'.join(users[c])}）。")
         if more >= n:
-            text += "倉庫にある付属品の注文を一緒に入れれば揃います。"
+            text += ("倉庫にある付属品の注文を一緒に入れれば揃います"
+                     "（入れなくても、タオタロウが倉庫の残りから補うことがあります）")
+            level = "warn"
+        elif arriving:
+            text += ("まだ届いていない注文：" + "、".join(arriving)
+                     + "。届くのを待つか、タオタロウに倉庫の残りから補えるか聞いてください")
+            level = "warn"
         else:
-            arriving = coming.get(c) or []
-            text += ("まだ届いていない注文：" + "、".join(arriving) + "。届くまで本体は送らないでください"
-                     if arriving else "届く予定の注文もありません。発注漏れの可能性があります")
-        problems.append({"level": "error", "add_oids": add if more >= n else add,
-                         "text": text})
+            text += "届く予定の注文もありません。発注漏れの可能性があります"
+            level = "error"
+        problems.append({"level": level, "add_oids": add, "text": text})
 
     # 行き先が決まっていない本体。付属品の必要数には数えていないので、
     # 黙って外さずに知らせる
