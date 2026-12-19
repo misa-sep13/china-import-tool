@@ -903,27 +903,38 @@ export default function CreateSendOrder({ onCreated, channel = 'amazon' } = {}) 
             background: '#fff', borderTop: `2px solid ${C.line}`, padding: '10px 0',
             boxShadow: '0 -4px 12px rgba(15,23,42,.06)' }}>
             {probs.length > 0 && (
+              // 選び直した直後は、まだ前の結果が出ている。直したのに赤い
+              // 「送れません」が残って見えるので、確かめ直している間は
+              // 灰色にして「古い結果」と分かるようにする
               <div style={{ marginBottom: 8, padding: '8px 12px', borderRadius: 8, fontSize: 13,
                 lineHeight: 1.7, maxHeight: 200, overflowY: 'auto',
-                border: `2px solid ${errors.length ? C.bad : '#f59e0b'}`,
-                background: errors.length ? '#fef2f2' : '#fffbeb' }}>
+                border: `2px solid ${checking ? C.line : errors.length ? C.bad : '#f59e0b'}`,
+                background: checking ? '#f8fafc' : errors.length ? '#fef2f2' : '#fffbeb',
+                color: checking ? C.sub : 'inherit' }}>
+                {checking && (
+                  <div style={{ fontSize: 12, fontWeight: 700, color: C.sub, paddingBottom: 4 }}>
+                    ⏳ 選び直したので確かめ直しています…（下は直す前の結果です）
+                  </div>
+                )}
                 {probs.map((p, i) => (
                   <div key={i} style={{ display: 'flex', gap: 8, alignItems: 'flex-start',
                     padding: '3px 0', borderTop: i ? '1px dashed #fecaca' : 'none' }}>
-                    <span style={{ fontWeight: 700, color: p.level === 'error' ? C.bad : C.warn,
-                      whiteSpace: 'nowrap' }}>{p.level === 'error' ? '⛔ 送れません' : '⚠ 確認'}</span>
+                    <span style={{ fontWeight: 700, whiteSpace: 'nowrap',
+                      color: checking ? C.sub : p.level === 'error' ? C.bad : C.warn }}>
+                      {p.level === 'error' ? '⛔ 送れません' : '⚠ 確認'}</span>
                     <span style={{ flex: 1 }}>{p.text}</span>
                     {p.add_oids?.length > 0 && (
-                      <button onClick={() => addOids(p.add_oids)}
+                      <button onClick={() => addOids(p.add_oids)} disabled={checking}
                         style={{ whiteSpace: 'nowrap', fontSize: 12, padding: '3px 10px',
-                          border: `1px solid ${C.key}`, color: C.key, background: '#fff',
-                          borderRadius: 5, cursor: 'pointer' }}>
+                          border: `1px solid ${checking ? C.line : C.key}`,
+                          color: checking ? C.sub : C.key, background: '#fff',
+                          borderRadius: 5, cursor: checking ? 'default' : 'pointer' }}>
                         ＋ 付属品の注文（{p.add_oids.length}件）を入れる
                       </button>
                     )}
                   </div>
                 ))}
-                {errors.length > 0 && (
+                {errors.length > 0 && !checking && (
                   <label style={{ display: 'flex', gap: 6, alignItems: 'center', marginTop: 6,
                     fontSize: 12, color: C.sub }}>
                     <input type="checkbox" checked={override} onChange={e => setOverride(e.target.checked)} />
