@@ -191,10 +191,27 @@ def probe(kind: str, start: date, end: date, sku: str = "") -> dict:
         out["row_count"] = len(rows)
         out["columns"] = list(rows[0].keys()) if rows else []
         if sku:
-            # 1商品の行だけ。住所・注文番号は返さない
+            # 1商品の行だけ。住所・注文番号は返さない。
+            # 保管料レポートには sku 列が無いので ASIN・FNSKU でも引く
             out["rows"] = [{k: v for k, v in r.items()
                             if not k.startswith("ship-") and "order-id" not in k}
-                           for r in rows if r.get("sku") == sku][:50]
+                           for r in rows
+                           if sku in (r.get("sku"), r.get("asin"), r.get("fnsku"))][:50]
+        if kind == "storage":
+            # 商品ごとの保管料を一覧で返す（料率と区分の確かめに使う）
+            out["storage"] = sorted(
+                ({"asin": r.get("asin"),
+                  "tier": r.get("product_size_tier"),
+                  "category": r.get("category"),
+                  "rate": _num(r.get("base_rate")),
+                  "vol_l": _num(r.get("item_volume")),
+                  "vol_unit": r.get("volume_units"),
+                  "qty": _num(r.get("average_quantity_on_hand")),
+                  "fee": _num(r.get("estimated_monthly_storage_fee")),
+                  "surcharge": _num(r.get("est_sus")),
+                  "waived": _num(r.get("total_incentive_fee_amount"))}
+                 for r in rows),
+                key=lambda x: -x["fee"])
     return out
 
 
