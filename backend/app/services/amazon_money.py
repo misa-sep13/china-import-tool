@@ -357,6 +357,53 @@ def storage_table(db: Session) -> dict:
     return out
 
 
+def storage_check(db: Session, ym: str = "") -> dict:
+    """月1回の答え合わせ。自分の寸法で出した保管料とレポートを突き合わせる。
+
+    ずれが大きい商品は、寸法の測り間違いか、Amazonの採寸が違う。
+    Amazonは自分たちが測った体積で請求するので、大きくずれていたら測り直す。
+    """
+    from sqlalchemy import func as _func
+
+    from app.models.amazon_storage_fee import AmazonStorageFee
+    from app.models.product import Product
+
+    if not ym:
+        ym = db.query(_func.max(AmazonStorageFee.ym)).scalar() or ""
+    if not ym:
+        return {"ym": "", "rows": [], "note": "取り込んだ保管料レポートがありません"}
+
+    by_asin = {}
+    for p in db.query(Product).all():
+        if p.asin:
+            by_asin[p.asin.strip()] = p
+
+    rows, gaps = [], 0
+    for r in db.query(AmazonStorageFee).filter(AmazonStorageFee.ym == ym).all():
+        charged = (r.fee or 0) + (r.waived or 0)
+        p = by_asin.get((r.asin or "").strip())
+        own_l = 0.0
+        if p and p.pkg_l_cm and p.pkg_w_cm and p.pkg_h_cm:
+            own_l = p.pkg_l_cm * p.pkg_w_cm * p.pkg_h_cm / 1000.0
+        est = own_l / 1000.0 * (r.avg_qty or 0) * (r.base_rate or 0) if own_l else 0.0
+        diff = (est / charged - 1) * 100 if charged > 0 else None
+        big = bool(own_l and charged > 0 and abs(diff) >= 15)
+        gaps += 1 if big else 0
+        rows.append({
+            "asin": r.asin, "sku": (p.sku if p else ""),
+            "name": (p.name if p else "")[:30],
+            "own_l": round(own_l, 3), "report_l": round((r.vol_m3 or 0) * 1000, 3),
+            "avg_qty": round(r.avg_qty or 0, 2), "rate": r.base_rate,
+            "charged": round(charged), "est": round(est),
+            "diff_pct": round(diff, 1) if diff is not None else None,
+            "check": big, "no_dims": not own_l,
+        })
+    rows.sort(key=lambda x: -(abs(x["diff_pct"]) if x["diff_pct"] is not None else -1))
+    return {"ym": ym, "rows": rows, "need_check": gaps,
+            "charged_total": round(sum(x["charged"] for x in rows)),
+            "est_total": round(sum(x["est"] for x in rows))}
+
+
 def sync_storage_fees(db: Session, year: int = 0, month: int = 0,
                       force: bool = False) -> dict:
     """FBA在庫保管料のレポートを月ごとに取り込む。
@@ -556,12 +603,17 @@ def compute_profit(db: Session, start: date, end: date) -> dict:
         # 商品マスタの寸法より確かで、寸法を入れていない商品も拾える
         st = stor.get((getattr(p, "asin", "") or "").strip()) if p else None
         waiver = (stor.get("_default") or {}).get("waiver", 0.0)
-        if st and st["vol_m3"] > 0:
-            vol = st["vol_m3"] * 1000.0        # ㎥ → L（料率もLあたりに直す）
+        if st:
             waiver = st["waiver"]
-            rate_src = "レポート"
-        elif p and p.pkg_l_cm and p.pkg_w_cm and p.pkg_h_cm:
+        # 体積は自分で測った寸法を使う。レポートの体積は0.1L刻みに丸められていて、
+        # 1.5Lの商品で±3%ずれる（寸法があるならそちらのほうが細かい）。
+        # レポートは料率・区分・免除割合と、月1回の答え合わせに使う
+        if p and p.pkg_l_cm and p.pkg_w_cm and p.pkg_h_cm:
             vol = p.pkg_l_cm * p.pkg_w_cm * p.pkg_h_cm / 1000.0
+            rate_src = "寸法＋レポートの料率" if st and st.get("normal") else "寸法から推定"
+        elif st and st["vol_m3"] > 0:
+            vol = st["vol_m3"] * 1000.0        # ㎥ → L（料率もLあたりに直す）
+            rate_src = "レポート（寸法が未入力）"
         if vol > 0:
             n = pk = None
             if st and st.get("normal"):

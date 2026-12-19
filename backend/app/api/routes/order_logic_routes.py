@@ -326,6 +326,13 @@ def storage_table_view(db: Session = Depends(get_db)):
     return storage_table(db)
 
 
+@router.get("/storage-check")
+def storage_check_view(ym: str = "", db: Session = Depends(get_db)):
+    """月1回の答え合わせ。寸法で出した保管料とAmazonのレポートを突き合わせる。"""
+    from app.services.amazon_money import storage_check
+    return storage_check(db, ym)
+
+
 @router.get("/debug/report")
 def debug_report(kind: str = Query("orders", pattern="^(orders|ledger|storage)$"),
                  start: str = Query(...), end: str = Query(...), sku: str = ""):
