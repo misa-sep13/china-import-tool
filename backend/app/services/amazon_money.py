@@ -336,15 +336,24 @@ def storage_table(db: Session) -> dict:
     if not ym:
         return {}
     out = {}
+    fee_all = waived_all = 0.0
     for r in db.query(AmazonStorageFee).filter(AmazonStorageFee.ym == ym).all():
         pair = _rate_pair(r.base_rate or 0)
         tot = (r.fee or 0) + (r.waived or 0)
+        fee_all += r.fee or 0
+        waived_all += r.waived or 0
         out[(r.asin or "").strip()] = {
             "normal": pair[0] if pair else None,
             "peak": pair[1] if pair else None,
             "vol_m3": float(r.vol_m3 or 0),
             "waiver": ((r.waived or 0) / tot) if tot > 0 else 0.0,
         }
+    # レポートに載っていない商品（その月はまだ在庫が無かった新商品など）用。
+    # 保管料の免除は店ぜんぶにかかるので、店の免除割合を既定値にする。
+    # 0にすると、新商品だけ実績の保管料を払っていることになってしまう
+    both = fee_all + waived_all
+    out["_default"] = {"normal": None, "peak": None, "vol_m3": 0.0,
+                       "waiver": (waived_all / both) if both > 0 else 0.0}
     return out
 
 
@@ -546,6 +555,7 @@ def compute_profit(db: Session, start: date, end: date) -> dict:
         # 体積と料率は、Amazonの保管料レポート（ASINごと）があればそちらを使う。
         # 商品マスタの寸法より確かで、寸法を入れていない商品も拾える
         st = stor.get((getattr(p, "asin", "") or "").strip()) if p else None
+        waiver = (stor.get("_default") or {}).get("waiver", 0.0)
         if st and st["vol_m3"] > 0:
             vol = st["vol_m3"] * 1000.0        # ㎥ → L（料率もLあたりに直す）
             waiver = st["waiver"]
