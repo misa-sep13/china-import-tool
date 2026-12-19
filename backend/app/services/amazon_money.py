@@ -605,15 +605,20 @@ def compute_profit(db: Session, start: date, end: date) -> dict:
         waiver = (stor.get("_default") or {}).get("waiver", 0.0)
         if st:
             waiver = st["waiver"]
-        # 体積は自分で測った寸法を使う。レポートの体積は0.1L刻みに丸められていて、
-        # 1.5Lの商品で±3%ずれる（寸法があるならそちらのほうが細かい）。
-        # レポートは料率・区分・免除割合と、月1回の答え合わせに使う
-        if p and p.pkg_l_cm and p.pkg_w_cm and p.pkg_h_cm:
-            vol = p.pkg_l_cm * p.pkg_w_cm * p.pkg_h_cm / 1000.0
+        # 体積は、ふだんは自分で測った寸法を使う。レポートの体積は0.1L刻みに
+        # 丸められていて、1.5Lの商品で±3%ずれるため。
+        # ただし大きく食い違うときはレポートを採る。Amazonは自分が測った体積で
+        # 請求するので、納品状態（ラベルを貼った袋・外箱）のほうが実態に近い。
+        rep_l = st["vol_m3"] * 1000.0 if st else 0.0     # ㎥ → L
+        own_l = (p.pkg_l_cm * p.pkg_w_cm * p.pkg_h_cm / 1000.0
+                 if p and p.pkg_l_cm and p.pkg_w_cm and p.pkg_h_cm else 0.0)
+        if own_l and rep_l and abs(own_l - rep_l) / rep_l > 0.15:
+            vol, rate_src = rep_l, "レポート（寸法と15%以上ちがう）"
+        elif own_l:
+            vol = own_l
             rate_src = "寸法＋レポートの料率" if st and st.get("normal") else "寸法から推定"
-        elif st and st["vol_m3"] > 0:
-            vol = st["vol_m3"] * 1000.0        # ㎥ → L（料率もLあたりに直す）
-            rate_src = "レポート（寸法が未入力）"
+        elif rep_l:
+            vol, rate_src = rep_l, "レポート（寸法が未入力）"
         if vol > 0:
             n = pk = None
             if st and st.get("normal"):
