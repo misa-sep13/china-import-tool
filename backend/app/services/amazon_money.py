@@ -599,7 +599,7 @@ def compute_profit(db: Session, start: date, end: date) -> dict:
         storage_season = 0.0   # 実績：その月の料率（10〜12月は繁忙期）
         vol = 0.0
         waiver = 0.0           # 新商品特典で免除されている割合
-        rate_src = "寸法から推定"
+        rate_src = "体積が分かりません（寸法もレポートも無し）"
         # 体積と料率は、Amazonの保管料レポート（ASINごと）があればそちらを使う。
         # 商品マスタの寸法より確かで、寸法を入れていない商品も拾える
         st = stor.get((getattr(p, "asin", "") or "").strip()) if p else None
