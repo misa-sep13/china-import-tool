@@ -4395,3 +4395,65 @@ def set_points(body: PointsIn, db: Session = Depends(get_db)):
                         "error": (detail.decode()[:300] if detail else str(e)[:200])})
     return {"検証のみ": body.validate_only, "対象": len(out),
             "成功": sum(1 for x in out if x.get("ok")), "結果": out}
+
+
+@router.get("/family/{asin}")
+def family(asin: str, db: Session = Depends(get_db)):
+    """バリエーションの親子を丸ごと見る。親でも子でも渡せる。読むだけ。"""
+    import urllib.parse
+    from app.services.amazon_api import _call_sp_api, _RESEARCH_MP, fetch_inventory
+    from app.models.product import Product
+
+    def _get(a):
+        params = urllib.parse.urlencode({
+            "marketplaceIds": _RESEARCH_MP,
+            "includedData": "summaries,relationships",
+        })
+        return _call_sp_api(f"/catalog/2022-04-01/items/{a}?{params}")
+
+    def _rel(d):
+        r = next((x for x in (d.get("relationships") or [])
+                  if x.get("marketplaceId") == _RESEARCH_MP), {})
+        return r.get("relationships") or []
+
+    a0 = asin.strip().upper()
+    d = _get(a0)
+    rs = _rel(d)
+    parent = next((p for r in rs for p in (r.get("parentAsins") or [])), "")
+    kids = [c for r in rs for c in (r.get("childAsins") or [])]
+    if parent and not kids:                      # 子を渡された → 親から取り直す
+        d = _get(parent)
+        rs = _rel(d)
+        kids = [c for r in rs for c in (r.get("childAsins") or [])]
+        a0 = parent
+
+    try:
+        inv = fetch_inventory() or {}
+    except Exception:
+        inv = {}
+    amz_sku = {}
+    for v in inv.values():
+        if v.get("asin"):
+            amz_sku.setdefault(v["asin"], []).append(v.get("sku") or "")
+    mast = {}
+    for p in db.query(Product).all():
+        if (p.asin or "").strip():
+            mast.setdefault(p.asin.strip(), []).append(p.sku or "")
+
+    s0 = next((x for x in (d.get("summaries") or [])
+               if x.get("marketplaceId") == _RESEARCH_MP), {})
+    out = []
+    for c in kids:
+        cd = _get(c)
+        cs = next((x for x in (cd.get("summaries") or [])
+                   if x.get("marketplaceId") == _RESEARCH_MP), {})
+        out.append({
+            "asin": c,
+            "title": (cs.get("itemName") or "")[:46],
+            "AmazonのSKU": sorted(set(amz_sku.get(c) or [])),
+            "マスタのSKU": sorted(set(mast.get(c) or [])),
+            "FBA在庫に出る": bool(amz_sku.get(c)),
+        })
+    return {"親ASIN": a0, "親の名前": (s0.get("itemName") or "")[:60],
+            "子の数": len(kids), "子": out,
+            "FBA在庫に出ない子": [x["asin"] for x in out if not x["FBA在庫に出る"]]}
