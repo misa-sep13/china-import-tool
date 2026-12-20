@@ -4175,3 +4175,36 @@ def live_content(asin: str):
                      if any(k in str(b) for k in ("2個", "2点", "2枚", "セット"))],
         },
     }
+
+
+class PriceIn(BaseModel):
+    sku: str
+    price: int
+    validate_only: bool = True
+
+
+@router.post("/set-price")
+def set_price(body: PriceIn, db: Session = Depends(get_db)):
+    """出品中の売価を変える。既定は検証だけ（validate_only=true）。
+
+    値付けを直すときに、セラーセントラルを開かずに済ませるため。
+    本当に変えるときだけ validate_only=false で呼ぶ。
+    """
+    from app.services.amazon_api import patch_listing_price
+    from app.models.product import Product
+
+    sku = (body.sku or "").strip()
+    if not sku:
+        raise HTTPException(400, "SKUがありません")
+    if body.price < 1:
+        raise HTTPException(400, "価格が不正です")
+
+    r = patch_listing_price(sku, body.price, validate_only=body.validate_only)
+    # 本番で通ったときだけ、商品マスタの売価も合わせる
+    if r.get("ok") and not body.validate_only:
+        p = db.query(Product).filter(Product.sku == sku).first()
+        if p:
+            p.selling_price = float(body.price)
+            db.commit()
+            r["master_updated"] = True
+    return r
