@@ -4139,3 +4139,39 @@ def rivals(keywords: str, limit: int = 20):
     found = [x for x in found if x.get("price")]
     found.sort(key=lambda x: x["price"])
     return {"keywords": keywords, "件数": len(found), "items": found}
+
+
+@router.get("/live-content/{asin}")
+def live_content(asin: str):
+    """Amazonにいま出ているタイトル・箇条書きを見る。
+
+    手元の控えではなく実物を確かめるため（a07は2個セットなのに
+    タイトルに個数が無く、1個売りに見えていた）。読むだけ。
+    """
+    import urllib.parse
+    from app.services.amazon_api import _call_sp_api, _RESEARCH_MP
+    params = urllib.parse.urlencode({
+        "marketplaceIds": _RESEARCH_MP,
+        "includedData": "summaries,attributes",
+    })
+    d = _call_sp_api(f"/catalog/2022-04-01/items/{asin.strip().upper()}?{params}")
+    s = next((x for x in (d.get("summaries") or [])
+              if x.get("marketplaceId") == _RESEARCH_MP), {})
+    at = d.get("attributes") or {}
+
+    def _vals(key):
+        return [v.get("value") for v in (at.get(key) or []) if v.get("value")]
+
+    return {
+        "asin": asin,
+        "title": s.get("itemName") or "",
+        "brand": s.get("brand") or "",
+        "bullets": _vals("bullet_point"),
+        "description": (_vals("product_description") or [""])[0][:800],
+        "個数の記載": {
+            "タイトル": any(k in (s.get("itemName") or "")
+                        for k in ("2個", "2点", "2枚", "セット")),
+            "箇条書き": [b for b in _vals("bullet_point")
+                     if any(k in str(b) for k in ("2個", "2点", "2枚", "セット"))],
+        },
+    }
