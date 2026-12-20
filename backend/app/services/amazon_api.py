@@ -2648,6 +2648,10 @@ def fetch_listing(sku: str) -> dict:
         "image_urls": image_urls,
         "issues": [{"message": i.get("message"), "severity": i.get("severity")}
                    for i in (d.get("issues") or []) if isinstance(i, dict)],
+        # Amazonの返事そのまま。ここで拾っていない項目（ポイントなど）を
+        # 読みたいときに使う。入れていなかったので、呼び出し側が
+        # cur["raw"] を見ても常に空で、ポイントが全部0に見えていた
+        "raw": d,
     }
 
 
