@@ -1450,6 +1450,14 @@ def tick(db: Session) -> dict:
         except Exception as e:
             last["reports_error"] = f"{today} {e}"[:300]
             logger.warning(f"[ads_ops] レポートの取り込みに失敗: {e}")
+        # 画面の「広告」一覧（キャンペーンの費用・売上）も同じときに更新する。
+        # こちらは手で押したときだけ動く作りだったので、12/11から10日間
+        # 止まったままになり、古い数字を見て判断しかけた
+        try:
+            done["campaigns"] = _sync_campaigns(days=14)
+        except Exception as e:
+            logger.warning(f"[ads_ops] 広告一覧の更新に失敗: {e}")
+            done["campaigns"] = {"error": str(e)[:200]}
         _set(db, "last_run", last)
     if last.get("reports") != today:
         return done   # レポートが今日入っていないうちは、判断する処理は動かさない
@@ -1554,3 +1562,19 @@ def hourly(db: Session) -> dict:
         except Exception as e:
             out["watch"] = {"error": str(e)[:200]}
     return out
+
+
+def _sync_campaigns(days: int = 14) -> dict:
+    """画面の「広告」一覧（キャンペーンごとの費用・売上）を取り直す。
+
+    毎朝のレポート取り込みと一緒に呼ぶ。別の糸で動かして待たない。
+    """
+    import threading
+    import uuid as _uuid
+    from app.api.routes.ads import _run_ads_sync, _resolve_report_range
+    start, end, n = _resolve_report_range(days, None, None)
+    job_id = str(_uuid.uuid4())
+    t = threading.Thread(target=_run_ads_sync,
+                         args=(job_id, n, start, end, 14), daemon=True)
+    t.start()
+    return {"job_id": job_id, "from": start, "to": end}
