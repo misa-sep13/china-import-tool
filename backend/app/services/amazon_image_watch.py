@@ -125,9 +125,30 @@ def check(db: Session, skus: list = None, deep: bool = True) -> dict:
     if skus:
         rows = [p for p in rows if p.sku in skus]
 
+    # 在庫が無い子は、Amazonのページが同じ親の別の色を出す。
+    # 絵が違って当たり前なので、すり替わりとして数えない
+    # （a022_gradation_black と a010_white で毎回知らせが飛んでいた）
+    try:
+        inv = amazon_api.fetch_inventory() or {}
+    except Exception as e:
+        log.warning("FBA在庫が取れません（在庫0の判定をしません）: %s", e)
+        inv = {}
+    in_stock = set()
+    for v in inv.values():
+        have = ((v.get("available") or 0) + (v.get("inbound") or 0)
+                + (v.get("transshipment") or 0) + (v.get("processing") or 0))
+        if have > 0 and v.get("fnsku"):
+            in_stock.add(v["fnsku"])
+
     gaps = []
     swapped = []
+    skipped = []
     for p in rows:
+        # 在庫が無い子は、ページが同じ親の別の色を出す。枚数も絵も
+        # 違って当たり前なので、まるごと見ない
+        if inv and (p.fnsku or "").strip() not in in_stock:
+            skipped.append(p.sku)
+            continue
         live = _live_images(p.asin)
         if live is None:
             continue
@@ -168,7 +189,8 @@ def check(db: Session, skus: list = None, deep: bool = True) -> dict:
                 "slots": slots,
                 "live_variants": live,
             })
-    return {"checked": len(rows), "gaps": gaps, "swapped": swapped}
+    return {"checked": len(rows), "gaps": gaps, "swapped": swapped,
+            "在庫0で見なかった": skipped}
 
 
 def notify(db: Session, force: bool = False) -> dict:
