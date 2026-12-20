@@ -118,9 +118,21 @@ def sync_ledger(db: Session, start: Optional[date] = None,
 
     row = _sync_row(db, "ledger")
     seen: set = set()
+    # Amazonの出品SKUと商品マスタのSKUが違うことがある
+    # （母乳パッドはマスタ y127 / Amazon y127_10）。そのままだと
+    # 在庫の履歴がマスタに乗らないので、FNSKUでマスタのSKUに直す
+    from app.models.product import Product
+    mine = {p.sku for p in db.query(Product).all() if p.sku}
+    by_fnsku = {(p.fnsku or "").strip(): p.sku
+                for p in db.query(Product).all()
+                if (p.fnsku or "").strip() and p.sku}
     try:
         for s, e in _ranges(start, end):
             for x in amazon_reports.fetch_ledger(s, e):
+                sku = x["sku"]
+                if sku not in mine:
+                    sku = by_fnsku.get((x.get("fnsku") or "").strip(), sku)
+                x["sku"] = sku
                 _upsert(db, x["sku"], x["day"],
                         sellable_end=x["sellable_end"],
                         in_stock=bool(x["sellable_end"] > 0))

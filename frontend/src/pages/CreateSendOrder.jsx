@@ -629,6 +629,20 @@ export default function CreateSendOrder({ onCreated, channel = 'amazon' } = {}) 
           <div style={{ color: C.sub, marginTop: 4 }}>
             {result.delivery_name}　／　{result.oids?.length}件　／　{result.remark}
           </div>
+          {/* 配送依頼を出しただけでは倉庫は動けない。ラベルと指示書を
+              WeChatで送るまでが1セットなのに、画面が「できました」で
+              終わっていて送り忘れが起きた */}
+          <div style={{ marginTop: 8, padding: '8px 10px', borderRadius: 5,
+            background: '#fffbeb', border: '1px solid #fcd34d', color: '#92400e' }}>
+            <b>⚠ このあと、タオタロウへ2つ送ってください</b>
+            <ol style={{ margin: '4px 0 0', paddingLeft: 18 }}>
+              <li><b>商品ラベル</b>（FBA納品プランの「① 商品ラベル」で刷る）</li>
+              <li><b>FBA指示書</b>（同じ画面の「② 便から指示書を取ってくる」で作る）</li>
+            </ol>
+            <div style={{ marginTop: 4, fontSize: 12 }}>
+              2つを<b>一緒にWeChatへ送る</b>まで、倉庫は作業できません。
+            </div>
+          </div>
         </div>
       )}
 

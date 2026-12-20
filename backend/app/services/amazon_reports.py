@@ -288,7 +288,11 @@ def fetch_orders(start: date, end: date) -> List[dict]:
 def fetch_ledger(start: date, end: date) -> List[dict]:
     """FBA在庫元帳（日次）から、日ごとの販売可能在庫の期末残を返す。
 
-    戻り: [{sku, day, sellable_end}]
+    戻り: [{sku, day, sellable_end, fnsku}]
+
+    sku は Amazon の出品SKU。商品マスタのSKUと違うことがある
+    （母乳パッドはマスタ y127 / Amazon y127_10）ので、
+    取り込む側がFNSKUで引き直せるように一緒に返す。
 
     在庫が無かった日を「売れなかった日」として平均に入れると、
     実力を低く見て発注を絞り、また欠品する。それを避けるための材料。
@@ -325,7 +329,8 @@ def fetch_ledger(start: date, end: date) -> List[dict]:
 
         end_bal = int(_num(_pick(r, "Ending Warehouse Balance",
                                  "ending-warehouse-balance", "期末残高")))
-        out.append({"sku": sku, "day": day, "sellable_end": end_bal})
+        out.append({"sku": sku, "day": day, "sellable_end": end_bal,
+                    "fnsku": _pick(r, "FNSKU", "fnsku", "fn-sku") or ""})
     return out
 
 

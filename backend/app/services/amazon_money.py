@@ -178,11 +178,35 @@ def sync_finance(db: Session, start: date, end: date) -> dict:
         sku = sku_items[0][0]["sku"] if len(sku_items) == 1 else ""
         acc[(day, sku, kind)] += total
 
+    # お金の記録はAmazonの出品SKUで来る。マスタのSKUと違うことがある
+    # （母乳パッドはマスタ y127 / Amazon y127_10）ので、
+    # マスタに無いSKUはFNSKU経由でマスタのSKUに直してから入れる。
+    # そのままだと手数料が商品に乗らず、利益が出せなかった
+    from app.models.product import Product
+    from app.services.amazon_api import fetch_inventory
+    prods = db.query(Product).all()
+    mine = {p.sku for p in prods if p.sku}
+    by_fnsku = {(p.fnsku or "").strip(): p.sku for p in prods
+                if (p.fnsku or "").strip() and p.sku}
+    alias = {}
+    if by_fnsku:
+        try:
+            for v in (fetch_inventory() or {}).values():
+                amz = (v.get("sku") or "").strip()
+                mast = by_fnsku.get((v.get("fnsku") or "").strip())
+                if amz and mast and amz != mast and amz not in mine:
+                    alias[amz] = mast
+        except Exception:
+            pass
+
     db.query(AmazonMoneyDaily).filter(
         AmazonMoneyDaily.source == "fin",
         AmazonMoneyDaily.day >= start, AmazonMoneyDaily.day <= end,
     ).delete(synchronize_session=False)
+    merged = defaultdict(float)
     for (day, sku, kind), amt in acc.items():
+        merged[(day, alias.get(sku, sku), kind)] += amt
+    for (day, sku, kind), amt in merged.items():
         db.add(AmazonMoneyDaily(source="fin", day=day, sku=sku, kind=kind,
                                 amount=round(amt, 2)))
     db.commit()
