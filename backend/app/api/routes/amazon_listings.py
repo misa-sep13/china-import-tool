@@ -4289,3 +4289,109 @@ def variation_check(db: Session = Depends(get_db)):
     rows.sort(key=lambda x: (x.get("種別") or "", x["asin"]))
     return {"件数": len(rows), "親から外れている": alone,
             "親から外れた数": len(alone), "一覧": rows}
+
+
+@router.get("/points-survey")
+def points_survey(db: Session = Depends(get_db)):
+    """出品ごとに、いま何ポイント付いているかを一覧で見る。読むだけ。"""
+    from app.services.amazon_api import fetch_listing
+    from app.models.product import Product
+
+    rows = []
+    for p in (db.query(Product)
+              .filter(Product.is_active == True)   # noqa: E712
+              .order_by(Product.sku).all()):
+        if not (p.asin or "").strip():
+            continue
+        try:
+            cur = fetch_listing(p.sku)
+        except Exception as e:
+            rows.append({"sku": p.sku, "error": str(e)[:100]})
+            continue
+        if not cur.get("found"):
+            rows.append({"sku": p.sku, "error": cur.get("error") or "Amazonに無し"})
+            continue
+        at = (cur.get("raw") or {}).get("attributes") or {}
+        pt = at.get("points") or []
+        n = None
+        for v in pt:
+            if v.get("points_number") is not None:
+                n = v.get("points_number")
+                break
+        rows.append({"sku": p.sku, "price": p.selling_price,
+                     "points": n, "has_points": bool(n)})
+    付き = [r for r in rows if r.get("points")]
+    return {"件数": len(rows), "ポイント付き": len(付き),
+            "ポイント付きの一覧": 付き, "全部": rows}
+
+
+class PointsIn(BaseModel):
+    skus: list = []
+    points: int = 0
+    validate_only: bool = True
+
+
+@router.post("/set-points")
+def set_points(body: PointsIn, db: Session = Depends(get_db)):
+    """出品のポイントを変える。既定は検証だけ。
+
+    何も指定しなければ、ポイントが付いている出品すべてを0にする。
+    """
+    import urllib.parse
+    import json as _json
+    import urllib.request
+    from app.services import amazon_api as A
+    from app.models.product import Product
+
+    skus = [s.strip() for s in (body.skus or []) if s and s.strip()]
+    if not skus:
+        skus = [p.sku for p in db.query(Product)
+                .filter(Product.is_active == True).all()   # noqa: E712
+                if (p.asin or "").strip()]
+
+    out = []
+    for sku in skus:
+        cur = A.fetch_listing(sku)
+        if not cur.get("found"):
+            out.append({"sku": sku, "ok": False,
+                        "error": cur.get("error") or "Amazonに無し"})
+            continue
+        at = (cur.get("raw") or {}).get("attributes") or {}
+        now = None
+        for v in (at.get("points") or []):
+            if v.get("points_number") is not None:
+                now = v.get("points_number")
+                break
+        if now in (None, body.points):
+            out.append({"sku": sku, "ok": True, "skipped": True, "points": now})
+            continue
+        ptype = cur.get("product_type") or (cur.get("raw") or {}).get("productType")
+        q = {"marketplaceIds": A._RESEARCH_MP, "issueLocale": "ja_JP"}
+        if body.validate_only:
+            q["mode"] = "VALIDATION_PREVIEW"
+        url = (f"https://sellingpartnerapi-fe.amazon.com/listings/2021-08-01/items/"
+               f"{A._seller_id()}/{urllib.parse.quote(sku)}?"
+               + urllib.parse.urlencode(q))
+        payload = _json.dumps({
+            "productType": ptype,
+            "patches": [{"op": "replace", "path": "/attributes/points",
+                         "value": [{"points_number": int(body.points),
+                                    "marketplace_id": A._RESEARCH_MP}]}],
+        }).encode()
+        req = urllib.request.Request(url, data=payload, method="PATCH", headers={
+            "x-amz-access-token": A._get_access_token(),
+            "Content-Type": "application/json"})
+        try:
+            with urllib.request.urlopen(req, timeout=60) as res:
+                r = _json.loads(res.read())
+            issues = r.get("issues") or []
+            fatal = [i for i in issues if i.get("severity") == "ERROR"]
+            out.append({"sku": sku, "before": now, "after": body.points,
+                        "ok": r.get("status") in ("ACCEPTED", "VALID") and not fatal,
+                        "status": r.get("status"), "issues": issues})
+        except Exception as e:
+            detail = getattr(e, "read", lambda: b"")()
+            out.append({"sku": sku, "ok": False,
+                        "error": (detail.decode()[:300] if detail else str(e)[:200])})
+    return {"検証のみ": body.validate_only, "対象": len(out),
+            "成功": sum(1 for x in out if x.get("ok")), "結果": out}
