@@ -884,11 +884,23 @@ export default function CreateSendOrder({ onCreated, channel = 'amazon' } = {}) 
                           color: rec.fba_available > 0 ? C.text : C.bad }}>
                           受領済 {rec.fba_available ?? 0}個
                         </div>
-                        {rec.fba_inbound > 0 && (
-                          <div style={{ color: '#7c3aed' }}>納品中 {rec.fba_inbound}個</div>
+                        {/* 「納品中」の合計だけだと、まだ出していない分まで
+                            輸送中に見える。物がどこにあるかで分けて出す */}
+                        {rec.fba_inbound_shipped > 0 && (
+                          <div style={{ color: '#7c3aed', fontWeight: 700 }}>
+                            輸送中 {rec.fba_inbound_shipped}個
+                          </div>
+                        )}
+                        {rec.fba_inbound_working > 0 && (
+                          <div style={{ color: C.warn }}>
+                            未発送 {rec.fba_inbound_working}個
+                          </div>
+                        )}
+                        {rec.fba_inbound_receiving > 0 && (
+                          <div style={{ color: C.sub }}>受領処理中 {rec.fba_inbound_receiving}個</div>
                         )}
                         {rec.fba_processing > 0 && (
-                          <div style={{ color: C.sub }}>作業中 {rec.fba_processing}個</div>
+                          <div style={{ color: C.sub }}>FC作業中 {rec.fba_processing}個</div>
                         )}
                         {rec.fba_transshipment > 0 && (
                           <div style={{ color: C.sub }}>FC移動中 {rec.fba_transshipment}個</div>

@@ -150,6 +150,9 @@ def _run_plan_job(job_id: str, only_skus: Optional[list] = None):
             inbound = inv.get("inbound", 0)
             processing = inv.get("processing", 0)
             transship = inv.get("transshipment", 0)
+            in_working = inv.get("inbound_working", 0)
+            in_shipped = inv.get("inbound_shipped", 0)
+            in_receiving = inv.get("inbound_receiving", 0)
             ordered = ordered_qty_by_sku.get(p.sku, 0)
             extra = p.extra_stock or 0
 
@@ -214,6 +217,9 @@ def _run_plan_job(job_id: str, only_skus: Optional[list] = None):
                 "fba_inbound": inbound,
                 "fba_processing": processing,
                 "fba_transshipment": transship,
+                "fba_inbound_working": in_working,
+                "fba_inbound_shipped": in_shipped,
+                "fba_inbound_receiving": in_receiving,
                 "ordered": ordered,
                 "extra_stock": extra,
                 "pipeline_stock": pipeline_stock,

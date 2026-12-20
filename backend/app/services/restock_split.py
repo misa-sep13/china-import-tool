@@ -650,7 +650,10 @@ def split(stock: dict, plan_items: list, lt_sea: int, lt_air: int,
         # 「もうFBA側にある分」は3つに分かれる。あと何個送るかの計算では
         # まとめて数えるが、画面には分けて出す（作業中を輸送中と書いていて、
         # 日本へ向かっている途中だと読み違えた）
-        coming = int(it.get("fba_inbound") or 0)          # 納品中（日本へ輸送中）
+        coming = int(it.get("fba_inbound") or 0)          # 納品中（下の3つの合計）
+        in_work = int(it.get("fba_inbound_working") or 0)    # まだ出していない
+        in_ship = int(it.get("fba_inbound_shipped") or 0)    # 発送済み＝本当の輸送中
+        in_recv = int(it.get("fba_inbound_receiving") or 0)  # FCに着いて受領処理中
         proc = int(it.get("fba_processing") or 0)         # FC内で作業中
         trans = int(it.get("fba_transshipment") or 0)     # FC間を移動中
         inbound = coming + proc
@@ -691,6 +694,9 @@ def split(stock: dict, plan_items: list, lt_sea: int, lt_air: int,
             "daily": round(daily, 2),
             "fba_available": fba,
             "fba_inbound": coming,
+            "fba_inbound_working": in_work,
+            "fba_inbound_shipped": in_ship,
+            "fba_inbound_receiving": in_recv,
             "fba_processing": proc,
             "fba_transshipment": trans,
             "fba_days": int(have / daily) if daily > 0 else None,

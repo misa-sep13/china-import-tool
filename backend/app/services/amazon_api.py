@@ -106,11 +106,15 @@ def fetch_inventory() -> Dict[str, dict]:
             details = item.get("inventoryDetails") or {}
             # fulfillableQuantity=0（売り切れ）は正しい0として扱う（or判定だと総数に化ける）
             fulfillable = details.get("fulfillableQuantity")
-            inbound = (
-                (details.get("inboundWorkingQuantity") or 0)
-                + (details.get("inboundShippedQuantity") or 0)
-                + (details.get("inboundReceivingQuantity") or 0)
-            )
+            # 「納品中」は3つに分かれていて、意味がまるで違う。
+            #   working   : 納品プランを作っただけ。まだ出していない
+            #   shipped   : 発送済み。これが本当に輸送中
+            #   receiving : FCに着いて受領処理の途中。もう着いている
+            # 合計だけ見ていると、まだ出していない分を輸送中と読み違える
+            in_working = details.get("inboundWorkingQuantity") or 0
+            in_shipped = details.get("inboundShippedQuantity") or 0
+            in_receiving = details.get("inboundReceivingQuantity") or 0
+            inbound = in_working + in_shipped + in_receiving
             # reservedQuantityは中身で意味が違うので分けて扱う。
             #   pendingCustomerOrder : 注文が入り出荷準備中（≒売れた分）
             #   pendingTransshipment : FC間を移動中。すでにFBAにある在庫
@@ -128,6 +132,9 @@ def fetch_inventory() -> Dict[str, dict]:
                 "name": item.get("productName", ""),
                 "available": fulfillable if fulfillable is not None else item.get("totalQuantity", 0),
                 "inbound": inbound,
+                "inbound_working": in_working,
+                "inbound_shipped": in_shipped,
+                "inbound_receiving": in_receiving,
                 # FC間移動中は在庫としてすぐ戻るので、販売可能の側に含める
                 "transshipment": transshipment,
                 "processing": fc_processing,
