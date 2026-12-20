@@ -1,5 +1,6 @@
 from fastapi import APIRouter, Query, HTTPException
 from pydantic import BaseModel
+from typing import Optional
 from app.core.database import SessionLocal
 from app.models.ads import (
     AdsCampaign, AdsAdGroup, AdsKeyword, AdsTarget, AdsSearchTerm, AdsSyncLog,
@@ -1833,5 +1834,62 @@ def ads_ops_why_newprod():
                    for a in ctx.pads]
         return {"notes": notes, "bids": [a for a in acts if a["entity"] != "campaign_create"],
                 "product_ads": serving}
+    finally:
+        db.close()
+
+
+class SetBidIn(BaseModel):
+    sku: Optional[str] = None
+    campaign_id: Optional[str] = None
+    bid: float
+    apply: bool = False
+
+
+@router.post("/set-bid")
+def ads_set_bid(body: SetBidIn):
+    """1キャンペーンの入札（ターゲットとグループの既定）をまとめて変える。
+
+    自動運用の「予算」「週次」は1回に10%までしか動かさないので、
+    16円を10円にするような大きな直しが手でできなかった。
+    apply=false（既定）は今の入札を見せるだけで、Amazonへは何も送らない。
+    """
+    from app.services import ads_sp
+    from app.services.ads_ops import Ctx
+    db = SessionLocal()
+    try:
+        cid = (body.campaign_id or "").strip()
+        if not cid:
+            if not body.sku:
+                raise HTTPException(400, "skuかcampaign_idを指定してください")
+            c = db.query(AdsCampaign).filter(AdsCampaign.sku == body.sku,
+                                             AdsCampaign.campaign_type == "A_").first()
+            if not c:
+                raise HTTPException(404, f"{body.sku} のオートキャンペーンがありません")
+            cid = c.campaign_id
+        ctx = Ctx(db)
+        tgts = [t for t in ctx.targets.values() if str(t.get("campaignId")) == str(cid)]
+        grps = [g for g in ctx.ad_groups.values() if str(g.get("campaignId")) == str(cid)]
+        before = {
+            "campaign_id": cid,
+            "ターゲット": [{"id": str(t.get("targetId")), "入札": t.get("bid"),
+                            "状態": t.get("state")} for t in tgts],
+            "グループ既定": [{"id": str(g.get("adGroupId")),
+                              "入札": g.get("defaultBid")} for g in grps],
+        }
+        if not body.apply:
+            return {"確認のみ": True, "新しい入札": body.bid, **before}
+
+        bid = round(float(body.bid), 2)
+        out = {"確認のみ": False, "新しい入札": bid, **before, "結果": {}}
+        if grps:
+            out["結果"]["グループ既定"] = ads_sp.update_ad_groups(
+                ctx.rt, ctx.pid,
+                [{"adGroupId": str(g.get("adGroupId")), "defaultBid": bid} for g in grps])
+        live = [t for t in tgts if t.get("bid") is not None]
+        if live:
+            out["結果"]["ターゲット"] = ads_sp.update_targets(
+                ctx.rt, ctx.pid,
+                [{"targetId": str(t.get("targetId")), "bid": bid} for t in live])
+        return out
     finally:
         db.close()
