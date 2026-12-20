@@ -23,6 +23,18 @@ const C = {
 
 const td = { padding: '6px 8px', borderTop: `1px solid ${C.line}`, fontSize: 12,
   verticalAlign: 'top' }
+
+/**
+ * 商品名を短くする。
+ *
+ * 商品マスタの名前はAmazonの検索対策で長く、頭の【】とキーワードの羅列で
+ * 2行になり、肝心のSKUやおすすめの数が見づらかった。
+ * 頭の【】を外して、残りを切る。全文はマウスを乗せると出る。
+ */
+const shortName = (s, max = 26) => {
+  const body = String(s || '').replace(/^\s*【[^】]*】\s*/, '').trim() || String(s || '')
+  return body.length > max ? body.slice(0, max) + '…' : body
+}
 const th = { padding: '6px 8px', textAlign: 'left', whiteSpace: 'nowrap',
   fontSize: 12, color: C.sub, background: '#f8fafc' }
 
@@ -790,8 +802,9 @@ export default function CreateSendOrder({ onCreated, channel = 'amazon' } = {}) 
                             border: `1px solid ${C.line}`, flex: '0 0 40px' }} />
                       : <span style={{ width: 40, height: 40, background: '#f1f5f9', borderRadius: 4, flex: '0 0 40px' }} />}
                     <div style={{ minWidth: 0 }}>
-                      <div style={{ fontSize: 13, fontWeight: 600, color: C.text }}>
-                        {k.name || (r.title_trans || r.title || '').slice(0, 40)}
+                      <div style={{ fontSize: 13, fontWeight: 600, color: C.text }}
+                        title={k.name || r.title_trans || r.title || ''}>
+                        {shortName(k.name || r.title_trans || r.title || '')}
                       </div>
                       <div style={{ fontSize: 11, color: C.sub, marginTop: 2 }}>
                         {tag && <span style={{ fontSize: 10, padding: '1px 5px', borderRadius: 4,
@@ -868,6 +881,14 @@ export default function CreateSendOrder({ onCreated, channel = 'amazon' } = {}) 
                       <div style={{ fontSize: 10, color: C.sub }}>
                         日販 {rec.daily}　FBA在庫 {rec.fba_days === null ? '—' : `${rec.fba_days}日分`}
                         {rec.rakuten_reserve > 0 && `　楽天ぶん取り置き ${rec.rakuten_reserve}個`}
+                        {/* 「あと何個送るか」はFBAに今ある数と、もう送った数で変わる。
+                            この2つが見えないと、おすすめの数が妥当か判断できなかった */}
+                        <div>
+                          Amazon受領済 {rec.fba_available ?? 0}個
+                          <span style={{ color: rec.fba_inbound > 0 ? '#7c3aed' : C.sub }}>
+                            　輸送中 {rec.fba_inbound ?? 0}個
+                          </span>
+                        </div>
                       </div>
                     </>
                   ) : isComp ? <span style={{ fontSize: 11, color: C.sub }}>本体と一緒に送る</span>
