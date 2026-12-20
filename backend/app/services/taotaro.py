@@ -808,10 +808,21 @@ def match_sku(skus: list, color: str, size: str, spec: str = "") -> dict:
       2. それで決まらなければ、いちばん特徴の出る先頭（たいてい色）だけで探す
     の順に絞る。どちらも1つに決まらなければ諦める。
     """
-    want = []
+    # 探し方は2通り試す。仕様だけ → 色・サイズも足したもの、の順。
+    #
+    # 仕様は仕入先のページから写した中国語（「晨雾粉【防尘防水/站立式】」）
+    # だが、色は自分たちが付けた日本語（「ピンク」）。両方を「全部そろう
+    # もの」として求めると、日本語の色が中国語のラベルに当たらず、
+    # 必ず全滅する。メイクブラシケースが毎回選び直しになっていた
+    tries = []
+    if _parts(spec):
+        tries.append(_parts(spec))
+    both = []
     for x in (color, size, spec):
-        want.extend(_parts(x))
-    if not want or not skus:
+        both.extend(_parts(x))
+    if both and both not in tries:
+        tries.append(both)
+    if not tries or not skus:
         return None
 
     # 訳と原文の両方を候補にする。どちらかで当たればよい
@@ -828,18 +839,19 @@ def match_sku(skus: list, color: str, size: str, spec: str = "") -> dict:
     def exact(w, parts):
         return any(w == p for p in parts)
 
-    for test in (exact, _fits):
-        # 1. 指定された属性がすべて当てはまるもの
-        hit = [s for s, parts in labels if all(test(w, parts) for w in want)]
-        if len(hit) == 1:
-            return hit[0]
+    for want in tries:
+        for test in (exact, _fits):
+            # 1. 指定された属性がすべて当てはまるもの
+            hit = [s for s, parts in labels if all(test(w, parts) for w in want)]
+            if len(hit) == 1:
+                return hit[0]
 
-        # 2. 先頭の断片（色であることが多い）だけで絞る。
-        #    「藍色12粒、HS-88」の HS-88 が仕入先のラベルに無い、という形で
-        #    落ちることが多いため
-        hit = [s for s, parts in labels if test(want[0], parts)]
-        if len(hit) == 1:
-            return hit[0]
+            # 2. 先頭の断片（色であることが多い）だけで絞る。
+            #    「藍色12粒、HS-88」の HS-88 が仕入先のラベルに無い、という形で
+            #    落ちることが多いため
+            hit = [s for s, parts in labels if test(want[0], parts)]
+            if len(hit) == 1:
+                return hit[0]
 
     return None
 
