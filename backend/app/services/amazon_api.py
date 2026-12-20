@@ -2819,6 +2819,62 @@ def patch_listing_price(sku: str, price: int, validate_only: bool = False) -> di
             "issues": issues}
 
 
+def patch_listing_bullets(sku: str, bullets: list,
+                          validate_only: bool = False) -> dict:
+    """出品中の箇条書きだけを差し替える。
+
+    PATCH なので、名前・価格・画像は触らない。
+    Amazonは箇条書き5つまで。1つ500文字までを目安にする。
+    """
+    cur = fetch_listing(sku)
+    if not cur.get("found"):
+        return {"ok": False, "error": cur.get("error") or "Amazonにありません"}
+    ptype = cur.get("product_type") or (cur.get("raw") or {}).get("productType")
+    if not ptype:
+        return {"ok": False, "error": "商品タイプが読めませんでした"}
+
+    vals = [{"value": b, "language_tag": "ja_JP",
+             "marketplace_id": _RESEARCH_MP} for b in bullets[:5] if b]
+    if not vals:
+        return {"ok": False, "error": "箇条書きが空です"}
+
+    token = _get_access_token()
+    q = {"marketplaceIds": _RESEARCH_MP, "issueLocale": "ja_JP"}
+    if validate_only:
+        q["mode"] = "VALIDATION_PREVIEW"
+    url = (f"https://sellingpartnerapi-fe.amazon.com/listings/2021-08-01/items/"
+           f"{_seller_id()}/{urllib.parse.quote(sku)}?"
+           + urllib.parse.urlencode(q))
+    body = json.dumps({
+        "productType": ptype,
+        "patches": [{"op": "replace",
+                     "path": "/attributes/bullet_point",
+                     "value": vals}],
+    }, ensure_ascii=False).encode()
+    req = urllib.request.Request(url, data=body, method="PATCH", headers={
+        "x-amz-access-token": token,
+        "Content-Type": "application/json",
+    })
+    try:
+        with urllib.request.urlopen(req, timeout=60) as res:
+            r = json.loads(res.read())
+    except urllib.error.HTTPError as e:
+        detail = ""
+        try:
+            detail = e.read().decode()[:800]
+        except Exception:
+            pass
+        return {"ok": False, "status": e.code, "error": detail}
+    except Exception as e:
+        return {"ok": False, "error": f"{type(e).__name__}: {str(e)[:300]}"}
+
+    issues = r.get("issues") or []
+    fatal = [i for i in issues if i.get("severity") == "ERROR"]
+    return {"ok": r.get("status") in ("ACCEPTED", "VALID") and not fatal,
+            "status": r.get("status"), "sku": sku,
+            "count": len(vals), "issues": issues}
+
+
 def fetch_attr_definition(product_type: str, name: str) -> dict:
     """商品タイプの定義から、1項目ぶんをそのまま返す。
 

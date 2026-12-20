@@ -4208,3 +4208,20 @@ def set_price(body: PriceIn, db: Session = Depends(get_db)):
             db.commit()
             r["master_updated"] = True
     return r
+
+
+class BulletsIn(BaseModel):
+    sku: str
+    bullets: list
+    validate_only: bool = True
+
+
+@router.post("/set-bullets")
+def set_bullets(body: BulletsIn):
+    """出品中の箇条書きを差し替える。既定は検証だけ。"""
+    from app.services.amazon_api import patch_listing_bullets
+    sku = (body.sku or "").strip()
+    if not sku:
+        raise HTTPException(400, "SKUがありません")
+    return patch_listing_bullets(sku, body.bullets,
+                                 validate_only=body.validate_only)
