@@ -798,6 +798,13 @@ export default function CreateSendOrder({ onCreated, channel = 'amazon' } = {}) 
             const ch = { amazon: 'Amazon', rakuten: '楽天', both: 'Amazon・楽天' }[k.channel]
             const isComp = k.kind === 'component'
             const rec = !isComp ? splitBySku[k.sku || r.out_id] : null
+            // 付属品は本体の下にぶら下げる。ただし本体がこの一覧に無い
+            // （もう便に入った・出荷済み）ときに下げると、直前の別商品の
+            // 子に見える（替えロールがおしりふきウォーマーの下に出た）。
+            // そのときは下げずに、どの本体のものかを文字で出す
+            const parentHere = isComp && k.group
+              && shown.some(x => (kindOf(x).sku || x.out_id) === k.group)
+            const orphan = isComp && !parentHere
             const d = daysAgo(r.arrived_at)
             const spec = (r.sku_props || []).map(p => p.value).join(' / ')
             return (
@@ -806,9 +813,9 @@ export default function CreateSendOrder({ onCreated, channel = 'amazon' } = {}) 
                   <input type="checkbox" checked={picked.has(r.oid)}
                     onChange={() => toggle(r.oid)} />
                 </td>
-                <td style={{ ...td, paddingLeft: isComp ? 34 : 8 }}>
+                <td style={{ ...td, paddingLeft: (isComp && !orphan) ? 34 : 8 }}>
                   <div style={{ display: 'flex', gap: 8, alignItems: 'flex-start' }}>
-                    {isComp && <span style={{ color: C.sub }}>└</span>}
+                    {isComp && !orphan && <span style={{ color: C.sub }}>└</span>}
                     {r.image
                       ? <img src={r.image.startsWith('//') ? 'https:' + r.image : r.image} alt=""
                           referrerPolicy="no-referrer" loading="lazy"
@@ -934,6 +941,10 @@ export default function CreateSendOrder({ onCreated, channel = 'amazon' } = {}) 
                         {rec.rakuten_reserve > 0 && `　楽天ぶん取り置き ${rec.rakuten_reserve}個`}
                       </div>
                     </>
+                  ) : orphan ? (
+                    <span style={{ fontSize: 11, color: C.warn }}>
+                      本体（{k.group}）はこの一覧にありません
+                    </span>
                   ) : isComp ? <span style={{ fontSize: 11, color: C.sub }}>本体と一緒に送る</span>
                     : <span style={{ fontSize: 11, color: '#cbd5e1' }}>—</span>}
                 </td>
