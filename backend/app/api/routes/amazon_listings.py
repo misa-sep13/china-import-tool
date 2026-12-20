@@ -4059,3 +4059,83 @@ def catalog_images(asin: str):
             best[v] = x
     return {"asin": asin, "枚数": len(best),
             "最大": sorted(best.values(), key=lambda x: str(x["variant"]))}
+
+
+@router.get("/rivals")
+def rivals(keywords: str, limit: int = 20):
+    """キーワードで似た商品を探し、売価と相乗り数を返す。
+
+    値付けを決めるときに「相場はいくらか」を見るため。
+    Amazonの検索ページはブラウザから開けないので、カタログAPIで代える。
+    読むだけで、出品も価格も変えない。
+    """
+    import urllib.parse
+    from app.services.amazon_api import _call_sp_api, _RESEARCH_MP
+
+    params = urllib.parse.urlencode({
+        "marketplaceIds": _RESEARCH_MP,
+        "keywords": keywords,
+        "includedData": "summaries,dimensions,salesRanks",
+        "pageSize": max(1, min(20, limit)),
+    })
+    data = _call_sp_api(f"/catalog/2022-04-01/items?{params}")
+
+    found = []
+    for it in data.get("items") or []:
+        asin = it.get("asin") or ""
+        s = next((x for x in (it.get("summaries") or [])
+                  if x.get("marketplaceId") == _RESEARCH_MP), {})
+        dim = next((x for x in (it.get("dimensions") or [])
+                    if x.get("marketplaceId") == _RESEARCH_MP), {})
+        pkg = dim.get("package") or {}
+
+        def _cm(k):
+            v = pkg.get(k) or {}
+            n = v.get("value")
+            if n is None:
+                return None
+            u = (v.get("unit") or "").lower()
+            return round(float(n) * (2.54 if "inch" in u else 1), 1)
+
+        rank = next((r for x in (it.get("salesRanks") or [])
+                     if x.get("marketplaceId") == _RESEARCH_MP
+                     for r in (x.get("displayGroupRanks") or [])), {})
+        found.append({
+            "asin": asin,
+            "title": (s.get("itemName") or "")[:70],
+            "brand": s.get("brand") or "",
+            "l_cm": _cm("length"), "w_cm": _cm("width"), "h_cm": _cm("height"),
+            "rank": rank.get("rank"), "rank_cat": rank.get("title"),
+            "price": None, "sellers": None,
+        })
+
+    # 価格はまとめて引く（1回20ASINまで）
+    by_asin = {x["asin"]: x for x in found if x["asin"]}
+    asins = list(by_asin)
+    for i in range(0, len(asins), 20):
+        chunk = ",".join(asins[i:i + 20])
+        p = urllib.parse.urlencode({"MarketplaceId": _RESEARCH_MP, "Asins": chunk})
+        try:
+            pr = _call_sp_api(f"/products/pricing/v0/competitivePrice?ItemType=Asin&{p}")
+        except Exception:
+            continue
+        for row in pr.get("payload") or []:
+            a = row.get("ASIN") or ""
+            tgt = by_asin.get(a)
+            if not tgt or row.get("status") != "Success":
+                continue
+            prod = row.get("Product") or {}
+            cp = ((prod.get("CompetitivePricing") or {}).get("CompetitivePrices") or [])
+            for c in cp:
+                amt = ((c.get("Price") or {}).get("ListingPrice") or {}).get("Amount")
+                if amt:
+                    tgt["price"] = round(float(amt))
+                    break
+            counts = ((prod.get("CompetitivePricing") or {})
+                      .get("NumberOfOfferListings") or [])
+            tgt["sellers"] = next((c.get("Count") for c in counts
+                                   if c.get("condition") == "New"), None)
+
+    found = [x for x in found if x.get("price")]
+    found.sort(key=lambda x: x["price"])
+    return {"keywords": keywords, "件数": len(found), "items": found}
