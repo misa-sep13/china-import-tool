@@ -1861,11 +1861,16 @@ def ads_set_bid(body: SetBidIn):
         if not cid:
             if not body.sku:
                 raise HTTPException(400, "skuかcampaign_idを指定してください")
-            c = db.query(AdsCampaign).filter(AdsCampaign.sku == body.sku,
-                                             AdsCampaign.campaign_type == "A_").first()
-            if not c:
+            # SKUは列ではなく、名前「A_オート_a018_1」の末尾に入っている
+            cands = [c for c in db.query(AdsCampaign).all()
+                     if (c.name or "").endswith("_" + body.sku)
+                     and (c.campaign_type or "") == "A_"]
+            if not cands:
                 raise HTTPException(404, f"{body.sku} のオートキャンペーンがありません")
-            cid = c.campaign_id
+            if len(cands) > 1:
+                raise HTTPException(400, f"{body.sku} のオートキャンペーンが"
+                                         f"{len(cands)}件あります。campaign_idで指定してください")
+            cid = cands[0].campaign_id
         ctx = Ctx(db)
         tgts = [t for t in ctx.targets.values() if str(t.get("campaignId")) == str(cid)]
         grps = [g for g in ctx.ad_groups.values() if str(g.get("campaignId")) == str(cid)]
