@@ -18,6 +18,8 @@ log = logging.getLogger("daily_sales")
 
 # 発注ロジックが見る窓は60日。少し余裕を持って遡る
 KEEP_DAYS = 90
+# 元帳はAmazonが遅れて出すので、この日数ぶんは毎回取り直す
+LEDGER_REDO_DAYS = 30
 # レポートは1回で取れる期間に限りがあるので、この日数ずつに切る
 CHUNK_DAYS = 30
 # 売上APIを続けて叩くときの間隔（秒）。毎秒0.5回までなので少し余裕を見る
@@ -104,8 +106,13 @@ def sync_ledger(db: Session, start: Optional[date] = None,
     end = end or (today - timedelta(days=1))
     if start is None:
         row = _sync_row(db, "ledger")
-        start = (row.last_day + timedelta(days=1)) if row.last_day \
-            else (end - timedelta(days=KEEP_DAYS - 1))
+        # 元帳はAmazon側が遅れて出す。続きから取るだけだと、
+        # まだ空だった日を「取り込み済み」にしてしまい、あとから
+        # 出てきてもう取りに行かない（11/20〜11/30と12/11〜12/19が
+        # まるごと抜け、保管料と日販がその分ずれていた）。
+        # 直近はいつも取り直す
+        start = ((row.last_day + timedelta(days=1) - timedelta(days=LEDGER_REDO_DAYS))
+                 if row.last_day else (end - timedelta(days=KEEP_DAYS - 1)))
     if start > end:
         return {"skipped": True, "reason": "取り込む日がありません"}
 
