@@ -360,8 +360,9 @@ def storage_table(db: Session) -> dict:
 def storage_check(db: Session, ym: str = "") -> dict:
     """月1回の答え合わせ。自分の寸法で出した保管料とレポートを突き合わせる。
 
-    ずれが大きい商品は、寸法の測り間違いか、Amazonの採寸が違う。
-    Amazonは自分たちが測った体積で請求するので、大きくずれていたら測り直す。
+    保管料そのものはAmazonの実測で出しているので、ここは請求の検算ではなく
+    「納品状態の梱包が、こちらが測った箱よりどれだけ大きいか」を見るもの。
+    ずれが大きい商品は、梱包を小さくできないかタオタロウに相談する材料になる。
     """
     from sqlalchemy import func as _func
 
@@ -605,20 +606,22 @@ def compute_profit(db: Session, start: date, end: date) -> dict:
         waiver = (stor.get("_default") or {}).get("waiver", 0.0)
         if st:
             waiver = st["waiver"]
-        # 体積は、ふだんは自分で測った寸法を使う。レポートの体積は0.1L刻みに
-        # 丸められていて、1.5Lの商品で±3%ずれるため。
-        # ただし大きく食い違うときはレポートを採る。Amazonは自分が測った体積で
-        # 請求するので、納品状態（ラベルを貼った袋・外箱）のほうが実態に近い。
+        # 体積はAmazonが測った実測（保管料レポート）を使う。保管料はその実測で
+        # 請求されるので、こちらが箱を測り直しても請求は変わらないため。
+        # レポートの表示は0.1L刻みに丸められているが、丸めの幅は±0.05Lで、
+        # 寸法との食い違い（a017_1は2割）に比べれば小さい。
+        # 自分の寸法は、レポートにまだ載っていない新商品のときだけ使う。
         rep_l = st["vol_m3"] * 1000.0 if st else 0.0     # ㎥ → L
         own_l = (p.pkg_l_cm * p.pkg_w_cm * p.pkg_h_cm / 1000.0
                  if p and p.pkg_l_cm and p.pkg_w_cm and p.pkg_h_cm else 0.0)
-        if own_l and rep_l and abs(own_l - rep_l) / rep_l > 0.15:
-            vol, rate_src = rep_l, "レポート（寸法と15%以上ちがう）"
+        if rep_l:
+            vol = rep_l
+            rate_src = "Amazonの実測"
+            if own_l and abs(own_l - rep_l) / rep_l > 0.15:
+                rate_src = "Amazonの実測（寸法と15%以上ちがう）"
         elif own_l:
             vol = own_l
-            rate_src = "寸法＋レポートの料率" if st and st.get("normal") else "寸法から推定"
-        elif rep_l:
-            vol, rate_src = rep_l, "レポート（寸法が未入力）"
+            rate_src = "寸法から推定（レポート待ち）"
         if vol > 0:
             n = pk = None
             if st and st.get("normal"):
