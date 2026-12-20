@@ -4457,3 +4457,19 @@ def family(asin: str, db: Session = Depends(get_db)):
     return {"親ASIN": a0, "親の名前": (s0.get("itemName") or "")[:60],
             "子の数": len(kids), "子": out,
             "FBA在庫に出ない子": [x["asin"] for x in out if not x["FBA在庫に出る"]]}
+
+
+@router.get("/raw-attrs/{sku}")
+def raw_attrs(sku: str, key: str = ""):
+    """1出品の属性を生のまま見る。数字が合わないときの確認用。読むだけ。"""
+    from app.services.amazon_api import fetch_listing
+    cur = fetch_listing(sku)
+    if not cur.get("found"):
+        return {"sku": sku, "error": cur.get("error")}
+    at = ((cur.get("raw") or {}).get("attributes") or {})
+    if key:
+        return {"sku": sku, key: at.get(key)}
+    hits = {k: v for k, v in at.items()
+            if any(w in k.lower() for w in ("point", "price", "offer"))}
+    return {"sku": sku, "属性の数": len(at), "キー一覧": sorted(at.keys()),
+            "価格・ポイントらしきもの": hits}
