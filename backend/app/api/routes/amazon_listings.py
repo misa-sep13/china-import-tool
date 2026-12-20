@@ -4225,3 +4225,67 @@ def set_bullets(body: BulletsIn):
         raise HTTPException(400, "SKUがありません")
     return patch_listing_bullets(sku, body.bullets,
                                  validate_only=body.validate_only)
+
+
+@router.get("/variation-check")
+def variation_check(db: Session = Depends(get_db)):
+    """出品の親子（バリエーション）が崩れていないか見る。
+
+    Amazonは単品でも親ASINと子ASINの形になる。親から外れた子は
+    検索にも出ず、画像も載らないのに、エラーは出ない（a035で起きた）。
+    カタログの relationships を読んで、親が無い出品を拾う。読むだけ。
+    """
+    import urllib.parse
+    from app.services.amazon_api import _call_sp_api, _RESEARCH_MP, fetch_inventory
+    from app.models.product import Product
+
+    try:
+        inv = fetch_inventory() or {}
+    except Exception as e:
+        raise HTTPException(502, f"FBA在庫が取れませんでした（{e}）")
+
+    # Amazonに並んでいる出品（FBA在庫に出てくるもの）＋マスタのASIN
+    asins = {}
+    for v in inv.values():
+        a = (v.get("asin") or "").strip()
+        if a:
+            asins.setdefault(a, []).append(v.get("sku") or "")
+    for p in db.query(Product).filter(Product.is_active == True).all():  # noqa: E712
+        a = (p.asin or "").strip()
+        if a:
+            asins.setdefault(a, []).append(p.sku or "")
+
+    rows, alone, broken = [], [], []
+    for asin, skus in asins.items():
+        params = urllib.parse.urlencode({
+            "marketplaceIds": _RESEARCH_MP,
+            "includedData": "summaries,relationships",
+        })
+        try:
+            d = _call_sp_api(f"/catalog/2022-04-01/items/{asin}?{params}")
+        except Exception as e:
+            rows.append({"asin": asin, "skus": sorted(set(skus)),
+                         "error": str(e)[:120]})
+            continue
+        s0 = next((x for x in (d.get("summaries") or [])
+                   if x.get("marketplaceId") == _RESEARCH_MP), {})
+        rel = next((x for x in (d.get("relationships") or [])
+                    if x.get("marketplaceId") == _RESEARCH_MP), {})
+        rs = rel.get("relationships") or []
+        parents = [r.get("parentAsins") for r in rs if r.get("parentAsins")]
+        children = [r.get("childAsins") for r in rs if r.get("childAsins")]
+        parent = (parents[0] or [""])[0] if parents else ""
+        kind = ("親" if children else ("子" if parent else "単独"))
+        row = {
+            "asin": asin, "skus": sorted(set(skus)),
+            "title": (s0.get("itemName") or "")[:40],
+            "種別": kind, "親ASIN": parent,
+            "子の数": len(children[0]) if children else 0,
+        }
+        rows.append(row)
+        # 親にも子にもなっていない＝バリエーションから外れている
+        if kind == "単独":
+            alone.append(row)
+    rows.sort(key=lambda x: (x.get("種別") or "", x["asin"]))
+    return {"件数": len(rows), "親から外れている": alone,
+            "親から外れた数": len(alone), "一覧": rows}
