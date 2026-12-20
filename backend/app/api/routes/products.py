@@ -93,6 +93,8 @@ class ProductUpdate(BaseModel):
     purchase_components: Optional[str] = None
     is_component: Optional[bool] = None
     is_material: Optional[bool] = None
+    taotaro_product_id: Optional[int] = None
+    taotaro_sku_id: Optional[str] = None
     taotaro_inspect: Optional[str] = None
     discontinued: Optional[bool] = None
     order_lot: Optional[int] = None
