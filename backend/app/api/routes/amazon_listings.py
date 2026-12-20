@@ -4362,7 +4362,10 @@ def set_points(body: PointsIn, db: Session = Depends(get_db)):
             if v.get("points_number") is not None:
                 now = v.get("points_number")
                 break
-        if now in (None, body.points):
+        # ポイントの属性が無い出品は、アカウント側の既定値（1%）が効く。
+        # 0を明示して入れれば、その既定値を打ち消せる。
+        # 「無い＝0」と見て飛ばすと、いつまでも1%のままだった
+        if now == body.points:
             out.append({"sku": sku, "ok": True, "skipped": True, "points": now})
             continue
         ptype = cur.get("product_type") or (cur.get("raw") or {}).get("productType")
