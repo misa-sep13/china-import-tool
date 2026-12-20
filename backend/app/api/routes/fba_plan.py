@@ -149,6 +149,7 @@ def _run_plan_job(job_id: str, only_skus: Optional[list] = None):
             available = inv.get("available", 0)
             inbound = inv.get("inbound", 0)
             processing = inv.get("processing", 0)
+            transship = inv.get("transshipment", 0)
             ordered = ordered_qty_by_sku.get(p.sku, 0)
             extra = p.extra_stock or 0
 
@@ -212,6 +213,7 @@ def _run_plan_job(job_id: str, only_skus: Optional[list] = None):
                 "fba_available": available,
                 "fba_inbound": inbound,
                 "fba_processing": processing,
+                "fba_transshipment": transship,
                 "ordered": ordered,
                 "extra_stock": extra,
                 "pipeline_stock": pipeline_stock,

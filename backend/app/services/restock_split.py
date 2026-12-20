@@ -647,7 +647,13 @@ def split(stock: dict, plan_items: list, lt_sea: int, lt_air: int,
         it = by_sku.get(sku) or {}
         daily = float(it.get("daily") or 0) * float(it.get("growth") or 1)
         fba = int(it.get("fba_available") or 0)
-        inbound = int(it.get("fba_inbound") or 0) + int(it.get("fba_processing") or 0)
+        # 「もうFBA側にある分」は3つに分かれる。あと何個送るかの計算では
+        # まとめて数えるが、画面には分けて出す（作業中を輸送中と書いていて、
+        # 日本へ向かっている途中だと読み違えた）
+        coming = int(it.get("fba_inbound") or 0)          # 納品中（日本へ輸送中）
+        proc = int(it.get("fba_processing") or 0)         # FC内で作業中
+        trans = int(it.get("fba_transshipment") or 0)     # FC間を移動中
+        inbound = coming + proc
         have = fba + inbound
         china_all = int(s["pieces"])
 
@@ -684,7 +690,9 @@ def split(stock: dict, plan_items: list, lt_sea: int, lt_air: int,
             "amazon_pool": china,
             "daily": round(daily, 2),
             "fba_available": fba,
-            "fba_inbound": inbound,
+            "fba_inbound": coming,
+            "fba_processing": proc,
+            "fba_transshipment": trans,
             "fba_days": int(have / daily) if daily > 0 else None,
             "air_pieces": air,
             "sea_pieces": sea,

@@ -766,6 +766,7 @@ export default function CreateSendOrder({ onCreated, channel = 'amazon' } = {}) 
             <th style={th}>商品</th>
             <th style={{ ...th, textAlign: 'right' }}>数</th>
             <th style={th}>倉庫に来て</th>
+            {chan === 'amazon' && <th style={th}>Amazon在庫</th>}
             <th style={th}>
               {chan === 'amazon' ? 'おすすめ（いまの売れ行きで計算）' : ''}
               {chan === 'amazon' && splitMsg && <span style={{ fontWeight: 400, marginLeft: 6 }}>{splitMsg}</span>}
@@ -872,6 +873,30 @@ export default function CreateSendOrder({ onCreated, channel = 'amazon' } = {}) 
                   {d === null ? '—' : `${d}日`}
                   {d !== null && d >= 70 && <div style={{ fontSize: 10 }}>無料保管あと{Math.max(0, 90 - d)}日</div>}
                 </td>
+                {/* 「あと何個送るか」はFBAにいま何個あるかで変わる。
+                    おすすめの数が妥当かを、ここを見て判断する。
+                    納品中（日本へ輸送中）とFC内の作業中は意味が違うので分ける */}
+                {chan === 'amazon' && (
+                  <td style={{ ...td, whiteSpace: 'nowrap' }}>
+                    {rec ? (
+                      <>
+                        <div style={{ fontWeight: 700,
+                          color: rec.fba_available > 0 ? C.text : C.bad }}>
+                          受領済 {rec.fba_available ?? 0}個
+                        </div>
+                        {rec.fba_inbound > 0 && (
+                          <div style={{ color: '#7c3aed' }}>納品中 {rec.fba_inbound}個</div>
+                        )}
+                        {rec.fba_processing > 0 && (
+                          <div style={{ color: C.sub }}>作業中 {rec.fba_processing}個</div>
+                        )}
+                        {rec.fba_transshipment > 0 && (
+                          <div style={{ color: C.sub }}>FC移動中 {rec.fba_transshipment}個</div>
+                        )}
+                      </>
+                    ) : <span style={{ color: '#cbd5e1' }}>—</span>}
+                  </td>
+                )}
                 <td style={{ ...td, whiteSpace: 'nowrap' }}>
                   {rec ? (
                     <>
@@ -881,14 +906,6 @@ export default function CreateSendOrder({ onCreated, channel = 'amazon' } = {}) 
                       <div style={{ fontSize: 10, color: C.sub }}>
                         日販 {rec.daily}　FBA在庫 {rec.fba_days === null ? '—' : `${rec.fba_days}日分`}
                         {rec.rakuten_reserve > 0 && `　楽天ぶん取り置き ${rec.rakuten_reserve}個`}
-                        {/* 「あと何個送るか」はFBAに今ある数と、もう送った数で変わる。
-                            この2つが見えないと、おすすめの数が妥当か判断できなかった */}
-                        <div>
-                          Amazon受領済 {rec.fba_available ?? 0}個
-                          <span style={{ color: rec.fba_inbound > 0 ? '#7c3aed' : C.sub }}>
-                            　輸送中 {rec.fba_inbound ?? 0}個
-                          </span>
-                        </div>
                       </div>
                     </>
                   ) : isComp ? <span style={{ fontSize: 11, color: C.sub }}>本体と一緒に送る</span>
@@ -898,7 +915,7 @@ export default function CreateSendOrder({ onCreated, channel = 'amazon' } = {}) 
             )
           })}
           {!shown.length && (
-            <tr><td colSpan={5} style={{ ...td, color: C.sub, textAlign: 'center',
+            <tr><td colSpan={chan === 'amazon' ? 6 : 5} style={{ ...td, color: C.sub, textAlign: 'center',
               padding: 24 }}>
               {rows.length && !kindsReady ? 'Amazon・楽天を見分けています…'
                 : rows.length ? (chan === 'amazon' ? 'Amazonの商品で倉庫に着いているものはありません'
