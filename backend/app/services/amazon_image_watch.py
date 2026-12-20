@@ -133,11 +133,12 @@ def check(db: Session, skus: list = None, deep: bool = True) -> dict:
     except Exception as e:
         log.warning("FBA在庫が取れません（在庫0の判定をしません）: %s", e)
         inv = {}
+    # 数えるのは「いま買える数」だけ。納品中やFC作業中を足すと、
+    # 棚に無くてページは別の色を出しているのに、在庫ありと見てしまう
+    # （a022_gradation_black は在庫あり0・入出荷作業中3で知らせが飛んだ）
     in_stock = set()
     for v in inv.values():
-        have = ((v.get("available") or 0) + (v.get("inbound") or 0)
-                + (v.get("transshipment") or 0) + (v.get("processing") or 0))
-        if have > 0 and v.get("fnsku"):
+        if (v.get("available") or 0) > 0 and v.get("fnsku"):
             in_stock.add(v["fnsku"])
 
     gaps = []
