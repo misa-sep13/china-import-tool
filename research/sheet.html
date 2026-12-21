@@ -3175,6 +3175,16 @@ if(FIREBASE_CONFIG.databaseURL){
       return '　- ' + c.name.trim() + '｜タイトル末尾：' + (suf || c.name.trim());
     });
     const factLines = [facts, vkids.length ? 'バリエーション（子ASIN）：\n' + vlines.join('\n') : ''].filter(Boolean);
+    // 採用時にクロコが1688の選択肢から組んだ商品構成（入数・未確定の点）
+    const pl = (typeof PLANS !== 'undefined' && PLANS[research.id] && PLANS[research.id].plan) || null;
+    if(pl){
+      const ks = research.kidSetSize || {};
+      const sets = Object.keys(ks).filter(k => ks[k] > 1).map(k => k + '：' + ks[k] + '個入り');
+      factLines.push(['商品構成（1688の実際の選択肢から組んだもの）：' + (pl.summary || ''),
+        sets.length ? '入数：' + sets.join('／') : '',
+        (pl.questions || []).length ? 'まだ決まっていない点（決め打ちせず、仮置きと質問で扱う）：\n'
+          + pl.questions.map(q => '　- ' + q).join('\n') : ''].filter(Boolean).join('\n'));
+    }
     return [SEP, '◆自社で売る商品の事実（これから売る商品。競合や1688と食い違う点はこちらが正）', SEP].concat(
       factLines.length
         ? [factLines.join('\n'),
@@ -7812,6 +7822,8 @@ if(FIREBASE_CONFIG.databaseURL){
         rvChips.appendChild(el('span', 'rv-chip ' + c, 'STEP' + (i + 1) + ' ' + STEP_LABEL[k] + '：' + t));
       });
       if(busy) msgs.unshift('🐊 クロコが毎時45分ごろ（9時台〜22時台）に書きます。シートを閉じていても進みます');
+      if(research.planStage === 'waiting')
+        msgs.unshift('🐊 先に商品構成（色・サイズ・セット）を組んでいます（毎時45分ごろ）。組み終わったら、シートを開いたときに原稿を頼みます');
       if(!has1688(research)) msgs.unshift('⛔ ' + NO_URL_MSG);
       rvMsg.textContent = msgs.join('\n');
       rvMsg.style.display = msgs.length ? '' : 'none';
@@ -11857,11 +11869,55 @@ if(FIREBASE_CONFIG.databaseURL){
       try{ redrawResearch(String(research.id)); }catch(e){}
       return;
     }
+    delete research.waitUrl;
+    // 先に商品構成（色・サイズ・セット）を組ませ、それを自社商品の事実にして原稿を書かせる
+    if(!planSettled(research)){ requestAutoPlan(research); return; }
     await fillMissingKeywords(research);
     const p = buildAnalysisPrompt(research);
     if(!p) return;
-    delete research.waitUrl;
     requestDraft(research, 'step1', p).catch(() => {});
+  }
+
+  // 採用時の商品構成。planStage: 'waiting'＝クロコが組むのを待っている／'done'＝済んだ（組めなかったときも）
+  function planSettled(research){
+    if(research.planStage === 'done') return true;
+    // 子（色・サイズ）を人がもう入れている枠は、それを正として組ませない
+    if(research.planStage !== 'waiting'
+       && (research.titleChildren || []).some(c => c && (c.name || '').trim())){
+      research.planStage = 'done'; scheduleSave(); return true;
+    }
+    return false;
+  }
+  async function requestAutoPlan(research){
+    const cur = PLANS[research.id];
+    if(cur && cur.status === 'waiting'){ research.planStage = 'waiting'; pollPlan(research.id); return; }
+    if(cur && cur.status === 'ready' && research.planStage === 'waiting'){ onPlanSettled(research.id); return; }
+    try{
+      await flushSave();   // URLを入れた直後だと、サーバーにまだ届いていないことがある
+      const r = await fetch(API_BASE + '/product-plans/' + encodeURIComponent(research.id) + '/build',
+                            {method: 'POST', headers: apiHeaders()});
+      const j = await r.json().catch(() => ({}));
+      if(!r.ok){
+        // 組めない（URLが読めない等）ときは、構成なしで原稿へ進む
+        research.planStage = 'done'; scheduleSave();
+        autoStartDraft(research).catch(() => {});
+        return;
+      }
+      PLANS[research.id] = j;
+      research.planStage = 'waiting'; scheduleSave();
+      pollPlan(research.id);
+    }catch(e){ /* 通信できなかった。次に開いたとき catchUpAdopted が頼み直す */ }
+    try{ redrawResearch(String(research.id)); }catch(e){}
+  }
+  // クロコが組み終わった（または組めなかった）→ 欄に入れて、原稿を頼む
+  function onPlanSettled(rid){
+    const research = (state.researches || []).find(x => x && String(x.id) === String(rid));
+    if(!research || research.planStage !== 'waiting') return;
+    const p = PLANS[rid];
+    if(!p || p.status === 'waiting') return;
+    if(p.status === 'ready' && p.plan) applyPlan(research, p);
+    research.planStage = 'done'; scheduleSave();
+    autoStartDraft(research).catch(() => {});
   }
 
   // STEPごとの「🐊 クロコに書かせる」の行。
@@ -12011,6 +12067,7 @@ if(FIREBASE_CONFIG.databaseURL){
         if(p) PLANS[rid] = p;
         if(p && p.status === 'waiting'){ pollPlan(rid); return; }
         if(p && p.status !== before) render();
+        if(p) onPlanSettled(rid);
       }catch(e){ pollPlan(rid); }
     }, 60000);   // クロコは1時間おきなので、1分ごとに見れば十分
   }
@@ -12022,6 +12079,11 @@ if(FIREBASE_CONFIG.databaseURL){
       PLANS = await r.json() || {};
       Object.keys(PLANS).forEach(k => { if(PLANS[k].status === 'waiting') pollPlan(k); });
       render();
+      Object.keys(PLANS).forEach(k => onPlanSettled(k));
+      // 構成を待っていたのに頼みがサーバーに無い（頼む途中で通信が切れた）→ 頼み直す
+      (state.researches || []).forEach(r => {
+        if(r && r.status === 'adopted' && r.planStage === 'waiting' && !PLANS[r.id]) requestAutoPlan(r);
+      });
     }catch(e){ /* 案が読めなくてもシートは使える */ }
   }
 
