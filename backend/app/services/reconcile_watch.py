@@ -143,7 +143,19 @@ def check_taotaro_orders(db: Session, now=None) -> list:
     if not mine:
         return []
 
+    # 同じ商品を楽天とAmazonで別の番号で持っていて、タオタロウへは片方の番号で
+    # まとめて頼むことがある（a028_1 の発注が、タオタロウでは楽天の y143 で入っている）
+    from app.models.rakuten_product import RakutenProduct
+    pair: dict = {}
+    for rp in (db.query(RakutenProduct)
+               .filter(RakutenProduct.amazon_sku.isnot(None)).all()):
+        a = (rp.amazon_sku or "").strip()
+        if a and a != rp.sku:
+            pair.setdefault(a, set()).add(rp.sku)
+            pair.setdefault(rp.sku, set()).add(a)
+
     seen = set()          # タオタロウにある {SKU|日付}
+    oids = set()          # タオタロウの注文番号（メモに書いてあれば、その注文がある）
     for page in range(1, 6):
         res = taotaro.list_orders(page=page, limit=100)
         items = res.get("items") or []
@@ -156,6 +168,8 @@ def check_taotaro_orders(db: Session, now=None) -> list:
             except Exception:
                 continue
             oldest = d if oldest is None else min(oldest, d)
+            if o.get("oid"):
+                oids.add(str(o.get("oid")))
             sku = str(o.get("out_id") or "").strip()
             if sku:
                 seen.add(f"{sku}|{d.isoformat()}")
@@ -168,7 +182,13 @@ def check_taotaro_orders(db: Session, now=None) -> list:
     for r, day in mine:
         # ツールとタオタロウで日付が1日ずれることがある（夜遅くの発注）
         near = [(day + timedelta(days=k)).isoformat() for k in (-1, 0, 1)]
-        if any(f"{r.sku}|{d}" in seen for d in near):
+        names = {r.sku} | pair.get(r.sku, set())
+        if any(f"{n}|{d}" in seen for n in names for d in near):
+            continue
+        # 「12/11発注のy143のうち100個（oid 6002366）」のように、既にある注文を
+        # 割り当て直した記録。メモの注文番号がタオタロウにあれば、ずれではない
+        import re
+        if any(x in oids for x in re.findall(r"\d{6,}", r.note or "")):
             continue
         out.append({"key": f"tao|{r.id}", "kind": "taotaro_missing",
                     "text": f"{(r.name or '')[:24]}（{r.sku}）{day.isoformat()}・{r.qty}個"})
