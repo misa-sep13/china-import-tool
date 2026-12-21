@@ -75,6 +75,20 @@ class RakutenProduct(Base):
     order_lot          = Column(Integer, nullable=True)
     order_lot_group    = Column(String,  nullable=True)
     discontinued       = Column(Boolean, default=False)
+    # 季節商品。売れる時期が決まっていて、時期外は日販が0になる。
+    # 直近30日だけを見ていると、冬のあいだ脇汗パッドは「売れていない」
+    # 扱いのまま発注推奨に出てこず、春に売れ始めてから気づいても
+    # リードタイムに間に合わない。そこで、季節が近づいたら去年の
+    # 同じ時期の実績を日販の代わりに使う。
+    #   seasonal           … 季節商品として扱う
+    #   season_start_month … 売れ始める月（1〜12）
+    #   season_end_month   … 売れ終わる月（1〜12）。start より小さければ年をまたぐ
+    #   season_qty         … 1シーズンの見込み販売数（手入力）。去年の実績が
+    #                        無い商品のための上書き。入っていればこちらを使う
+    seasonal           = Column(Boolean, default=False)
+    season_start_month = Column(Integer, nullable=True)
+    season_end_month   = Column(Integer, nullable=True)
+    season_qty         = Column(Integer, nullable=True)
     # 「どの商品の中身にもなっていない単品」の警告を、この商品については出さない。
     # y91_caseのように、組み立てで使うだけで売り物に紐づけない単品がある
     orphan_ok    = Column(Boolean, default=False)

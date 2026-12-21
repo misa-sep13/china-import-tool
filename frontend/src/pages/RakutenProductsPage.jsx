@@ -13,6 +13,7 @@ const EMPTY = {
   set_components: '', purchase_components: '', is_component: false, is_material: false, is_promo: false, is_active: true,
   // この商品だけの発注条件。空なら設定画面の値のまま
   lead_days_override: null, order_lot: null, order_lot_group: '', discontinued: false,
+  seasonal: false, season_start_month: null, season_end_month: null, season_qty: null,
 }
 
 const BASE_URL = api.defaults.baseURL || ''
@@ -667,6 +668,65 @@ export default function RakutenProductsPage() {
                 <div style={{ fontSize: 11, color: '#64748b', marginLeft: 26, marginTop: 2 }}>
                   楽天には出したまま、在庫が切れるまで売ります。仕入れが再開できるようになったら外してください。
                 </div>
+              </div>
+
+              {/* 季節商品。時期外は日販が0になるので、直近30日だけを見ていると
+                  いつまでも発注推奨に出てこない。季節が近づいたら去年の同じ
+                  時期の実績を日販の代わりに使う */}
+              <div style={{ marginTop: 12 }}>
+                <label style={{ display: 'flex', alignItems: 'center', gap: 8, cursor: 'pointer', fontSize: 13 }}>
+                  <input
+                    type="checkbox"
+                    checked={!!form.seasonal}
+                    onChange={e => setForm(p => ({ ...p, seasonal: e.target.checked }))}
+                    style={{ width: 'auto', accentColor: '#0ea5e9' }}
+                  />
+                  <span>🌸 季節商品（売れる時期が決まっている）</span>
+                </label>
+                <div style={{ fontSize: 11, color: '#64748b', marginLeft: 26, marginTop: 2 }}>
+                  時期外は日販が0になるため、ふだんの計算では発注推奨に出てきません。
+                  季節が近づくと<b>去年の同じ時期の実績</b>を日販の代わりに使い、
+                  納期＋在庫を持つ日数ぶん手前から発注推奨に出します。時期外は今までどおり何も出ません。
+                </div>
+                {form.seasonal && (
+                  <div className="form-grid" style={{ gridTemplateColumns: '1fr 1fr 1fr', marginTop: 10, marginLeft: 26 }}>
+                    <div className="form-group">
+                      <label>売れ始める月</label>
+                      <select value={form.season_start_month ?? ''}
+                        onChange={e => setForm(p => ({ ...p,
+                          season_start_month: e.target.value === '' ? null : Number(e.target.value) }))}>
+                        <option value="">—</option>
+                        {Array.from({ length: 12 }, (_, i) => i + 1).map(m => (
+                          <option key={m} value={m}>{m}月</option>
+                        ))}
+                      </select>
+                    </div>
+                    <div className="form-group">
+                      <label>売れ終わる月</label>
+                      <select value={form.season_end_month ?? ''}
+                        onChange={e => setForm(p => ({ ...p,
+                          season_end_month: e.target.value === '' ? null : Number(e.target.value) }))}>
+                        <option value="">—</option>
+                        {Array.from({ length: 12 }, (_, i) => i + 1).map(m => (
+                          <option key={m} value={m}>{m}月</option>
+                        ))}
+                      </select>
+                      <div style={{ fontSize: 11, color: '#64748b', marginTop: 2 }}>
+                        始まりより小さい月なら年をまたぎます（11月〜2月など）
+                      </div>
+                    </div>
+                    <div className="form-group">
+                      <label>1シーズンの見込み数</label>
+                      <input type="number" min={0} placeholder="空＝去年の実績から"
+                        value={form.season_qty ?? ''}
+                        onChange={e => setForm(p => ({ ...p,
+                          season_qty: e.target.value === '' ? null : Number(e.target.value) }))} />
+                      <div style={{ fontSize: 11, color: '#64748b', marginTop: 2 }}>
+                        去年の記録が無いときだけ入れます。入れるとこちらが優先されます
+                      </div>
+                    </div>
+                  </div>
+                )}
               </div>
             </div>
 

@@ -20,6 +20,7 @@ class RakutenCalcResult:
     total_stock:   int    # 全在庫（手持ち+輸送中+発注済み）
     days_left:     float  # 在庫日数（7日日販ベース）
     needs_order:   bool   # 発注タイミング到来フラグ
+    season_applied: bool = False  # 季節商品の日販を使ったか
 
 def calc_rakuten_order(
     stock:            int,   # 実在庫（手持ちのみ）
@@ -33,6 +34,7 @@ def calc_rakuten_order(
     daily_avg_7:      float = 0, # 7日日販（rakuten_daily_salesから算出・在庫切れ除外済）
     daily_avg_30:     float = 0, # 30日日販（同上）
     daily_avg_prev_30: float = 0, # 前30日日販（31〜60日前・在庫切れ除外済）
+    season_daily_avg: float = 0, # 季節商品の日販（去年の同じ時期・時期外は0）
     s: RakutenCalcSettings = None,
 ) -> RakutenCalcResult:
     if s is None:
@@ -61,6 +63,15 @@ def calc_rakuten_order(
         daily_avg_30 = daily_avg
     else:
         daily_avg = 0.0
+
+    # --- 季節商品 ---
+    # 時期外は売れていないので日販が0になり、いつまでも発注推奨に出てこない。
+    # 季節が近づいたら去年の同じ時期の日販を使う（呼ぶ側が時期を見て渡す）。
+    # 多いほうを採るのは、季節に入って実際に売れ始めたら実績を使いたいため。
+    season_applied = False
+    if (season_daily_avg or 0) > daily_avg:
+        daily_avg = season_daily_avg
+        season_applied = True
 
     # --- 成長率（在庫切れ除外済みの日販ベースで比較）---
     if (daily_avg_prev_30 or 0) > 0 and (daily_avg_30 or 0) > 0:
@@ -108,4 +119,5 @@ def calc_rakuten_order(
         total_stock=total_stock,
         days_left=round(days_left, 1),
         needs_order=needs_order,
+        season_applied=season_applied,
     )

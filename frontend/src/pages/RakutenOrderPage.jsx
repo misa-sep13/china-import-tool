@@ -1398,6 +1398,20 @@ export default function RakutenOrderPage() {
                         {item.buy_url && (
                           <a href={item.buy_url} target="_blank" rel="noreferrer" style={{ fontSize: 11, color: '#e94560' }}>仕入れURL</a>
                         )}
+                        {/* 季節商品。なぜ今これが出ているのか（去年の実績を使っている）が
+                            分からないと、売れていない商品の発注に見えてしまう */}
+                        {item.season_applied && item.season && (
+                          <div style={{ marginTop: 4, fontSize: 11, fontWeight: 700, color: '#0369a1' }}>
+                            🌸 {item.season.phase === 'pre' ? '季節前の先回り' : '季節中'}
+                            （{item.season.season_start.slice(5).replace('-', '/')}〜{item.season.season_end.slice(5).replace('-', '/')}）
+                            <span style={{ fontWeight: 400, color: '#64748b' }}>
+                              {' '}日販 {item.season.daily_avg}
+                              {item.season.source === 'manual'
+                                ? '（見込み数から）'
+                                : `（去年の同時期 ${item.season.last_year_qty}個から）`}
+                            </span>
+                          </div>
+                        )}
                         {comps.length > 0 && (
                           /* この商品は中身のSKUで届く。親で発注すると発注済が
                              消えずに残るので、発注する前に目に入るようにしておく */
@@ -1464,10 +1478,13 @@ export default function RakutenOrderPage() {
                           計算どおりの数にならないので出さない */}
                       <td style={{ padding: '10px 12px', textAlign: 'center', fontSize: 11,
                         color: '#64748b', whiteSpace: 'nowrap', lineHeight: 1.5 }}>
-                        {(item.order_lot > 0 || (!(item.add_ss > 0) && !(item.add_cny > 0)))
+                        {(item.order_lot > 0 || (!(item.add_ss > 0) && !(item.add_cny > 0) && !(item.add_season > 0)))
                           ? '—'
                           : (<>
                               <div>通常 {item.qty_normal}</div>
+                              {item.add_season > 0 && (
+                                <div style={{ color: '#0369a1', fontWeight: 600 }}>季節 +{item.add_season}</div>
+                              )}
                               {item.add_ss > 0 && (
                                 <div style={{ color: '#be185d', fontWeight: 600 }}>SS +{item.add_ss}</div>
                               )}

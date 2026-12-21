@@ -116,9 +116,9 @@ export default function WholesalePage() {
   const tax = subtotal * 0.1
   const total = Math.floor(subtotal + tax)
 
-  // 歯科のCiシリーズ（Ci700 などの歯ブラシ）は、Ciだけで税抜2万円以上に
+  // 歯科のCiシリーズ（Ci700 などの歯ブラシ）は、Ciだけで税抜2万5千円以上に
   // しないと頼めない。下回っていたら、作る前に気づけるようにする
-  const CI_MIN = 20000
+  const CI_MIN = 25000
   const isCi = i => /^\s*ci\s*\d/i.test(i.name || '')
   const ciChosen = chosen.filter(isCi)
   const ciSubtotal = ciChosen.reduce((a, i) => a + (i.unit_price || 0) * (qty[i.id] || 0), 0)
@@ -146,9 +146,9 @@ export default function WholesalePage() {
   const createOrder = async () => {
     if (!chosen.length) return
     if (ciShort && !window.confirm(
-      `Ciシリーズの合計が税抜 ${yen(ciSubtotal)} 円で、2万円に届いていません（あと ${yen(CI_MIN - ciSubtotal)} 円）。
+      `Ciシリーズの合計が税抜 ${yen(ciSubtotal)} 円で、2万5千円に届いていません（あと ${yen(CI_MIN - ciSubtotal)} 円）。
 `
-      + 'Ciシリーズは税抜2万円以上でないと頼めません。このまま作りますか？')) return
+      + 'Ciシリーズは税抜2万5千円以上でないと頼めません。このまま作りますか？')) return
     setBusy(true); setErr('')
     try {
       const first = chosen[0]
@@ -522,9 +522,9 @@ export default function WholesalePage() {
           {ciShort && (
             <div style={{ background: '#fef2f2', border: '1px solid #fecaca', color: '#b91c1c',
               padding: 12, borderRadius: 6, marginTop: 12, lineHeight: 1.7 }}>
-              ⚠️ <b>Ciシリーズが税抜2万円に届いていません。</b>
+              ⚠️ <b>Ciシリーズが税抜2万5千円に届いていません。</b>
               いまCiシリーズは {ciChosen.length} 品目で税抜 <b>{yen(ciSubtotal)}</b> 円、あと <b>{yen(CI_MIN - ciSubtotal)}</b> 円足りません。
-              Ciシリーズは合計税抜2万円以上でないと頼めないので、数を増やすか、今回はCiを外してください。
+              Ciシリーズは合計税抜2万5千円以上でないと頼めないので、数を増やすか、今回はCiを外してください。
             </div>
           )}
 

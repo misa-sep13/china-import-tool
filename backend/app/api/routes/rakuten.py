@@ -26,6 +26,7 @@ from app.models.inventory_reflection_log import InventoryReflectionLog
 from app.models.rakuten_sales import RakutenSalesImport, RakutenSalesSummary
 from app.services import accessories, invoice_calc
 from app.services.rakuten_calc import calc_rakuten_order, RakutenCalcSettings
+from app.services.rakuten_season import season_out
 from app.services.rakuten_sales_import import (
     build_sales_summary,
     find_table_rows,
@@ -810,6 +811,11 @@ class RakutenProductIn(BaseModel):
     order_lot:          Optional[int] = None  # 1回の発注数（固定ロット）
     order_lot_group:    Optional[str] = None  # ロットを合算する相手
     discontinued:       bool = False          # 終売（発注推奨に出さない）
+    # 季節商品。時期外は日販0になるので、季節が近づいたら去年の実績を使う
+    seasonal:           bool = False
+    season_start_month: Optional[int] = None  # 売れ始める月（1〜12）
+    season_end_month:   Optional[int] = None  # 売れ終わる月（1〜12）
+    season_qty:         Optional[int] = None  # 1シーズンの見込み数（手入力・去年の実績が無いとき）
 
 class RakutenProductOut(RakutenProductIn):
     id:               int
@@ -1633,6 +1639,81 @@ def _daily_avg_from_table(db, exclude_start=None, exclude_end=None) -> dict[str,
     return result
 
 
+def _season_by_sku(db, all_products, s_base, holiday, today=None) -> dict:
+    """季節商品ごとに、今が仕入れ時かと、そのときの日販を出す。
+
+    日販はセットページのぶんも集める。脇汗パッドのように単品が
+    プールになっていると、単品SKUには受注が立たず、去年の実績を
+    そのSKUで探しても0件になるため。
+    """
+    from app.models.rakuten_daily_sales import RakutenDailySales
+    from app.services.rakuten_season import season_info
+
+    targets = [p for p in all_products if getattr(p, "seasonal", False)]
+    if not targets:
+        return {}
+
+    # どのページの売上を、どの単品に足すか（set_components の逆引き）
+    sources: dict[str, list] = {}
+    for p in all_products:
+        if not p.set_components:
+            continue
+        try:
+            comps = json.loads(p.set_components) if isinstance(p.set_components, str) else (p.set_components or [])
+        except Exception:
+            comps = []
+        for c in comps:
+            unit_sku = c.get("sku", "")
+            if not unit_sku:
+                continue
+            sources.setdefault(unit_sku, []).append((p.sku, c.get("qty", 1) or 1))
+
+    # 去年の同じ時期まで遡る。季節が1年先の商品でも届くよう500日分見る
+    today = today or date.today()
+    cutoff = today - timedelta(days=500)
+    rows = db.query(
+        RakutenDailySales.sku,
+        RakutenDailySales.sale_date,
+        RakutenDailySales.qty,
+        RakutenDailySales.is_stockout,
+    ).filter(RakutenDailySales.sale_date >= cutoff).all()
+
+    by_sku: dict[str, dict] = {}
+    stockout: dict[str, set] = {}
+    for sku, sale_date, qty, is_stockout in rows:
+        if is_stockout:
+            stockout.setdefault(sku, set()).add(sale_date)
+        else:
+            d = by_sku.setdefault(sku, {})
+            d[sale_date] = d.get(sale_date, 0) + (qty or 0)
+
+    out = {}
+    for p in targets:
+        # 自分の売上＋自分を中身に持つページの売上×個数
+        sums: dict = {}
+        for src_sku, mult in [(p.sku, 1)] + sources.get(p.sku, []):
+            for d, q in (by_sku.get(src_sku) or {}).items():
+                sums[d] = sums.get(d, 0) + q * mult
+        s_item = _calc_settings_for(p, s_base, holiday)
+        info = season_info(
+            p, sums, stockout.get(p.sku, set()),
+            lead_days=s_item.lead_days,
+            target_days=s_item.target_days,
+            today=today,
+        )
+        if info:
+            out[p.sku] = info
+    return out
+
+
+def _season_avg(season_by_sku: dict, product) -> float:
+    """発注計算へ渡す季節日販。時期外は0（今までどおりの動き）。"""
+    info = season_by_sku.get(product.sku)
+    if not info or info.phase == "off":
+        return 0.0
+    return info.daily_avg
+
+
 # スーパーセールの何日前から、前回SSの販売数を自動で上乗せするか。
 # 設定を入れ忘れてSSのぶんを仕入れないまま本番を迎えたことがあるので、
 # 春節と同じく、何もしなくても近づいたら勝手に増えるようにする
@@ -1838,19 +1919,23 @@ def _order_extras(kw: dict, s_item: RakutenCalcSettings, holiday) -> dict:
     画面の帯には「合計で何個増やしている」としか出ておらず、1商品ごとに
     いくつ増えているかが分からなかった。式をもう一度書くとズレるので、
     条件だけ外して同じ計算をやり直し、その差を見る。
-      通常 … セールの上乗せも休暇の延長もしない数
+      通常 … セールの上乗せも休暇の延長も季節もしない数
+      季節 … 去年の同じ時期の日販を使ったぶんで増えた数
       休暇 … 納期を伸ばしたぶんで増えた数
       SS   … 前回スーパーセールの実績を足して増えた数
-    3つを足すと提案発注数になる。
+    4つを足すと提案発注数になる。
     """
     plain_s = replace(s_item,
                       lead_days=max(1, s_item.lead_days - (holiday.extra_days or 0)))
+    bare = {**kw, "super_sale_qty": 0, "season_daily_avg": 0}
     no_ss = {**kw, "super_sale_qty": 0}
-    normal = calc_rakuten_order(**no_ss, s=plain_s).order_qty
+    normal = calc_rakuten_order(**bare, s=plain_s).order_qty
+    with_season = calc_rakuten_order(**no_ss, s=plain_s).order_qty
     with_cny = calc_rakuten_order(**no_ss, s=s_item).order_qty
     full = calc_rakuten_order(**kw, s=s_item).order_qty
     return {"qty_normal": normal,
-            "add_cny": max(0, with_cny - normal),
+            "add_season": max(0, with_season - normal),
+            "add_cny": max(0, with_cny - with_season),
             "add_ss": max(0, full - with_cny)}
 
 
@@ -1936,6 +2021,8 @@ def get_recommendations(db: Session = Depends(get_db)):
     # 全商品を取得
     all_products = db.query(RakutenProduct).filter(RakutenProduct.is_active == True).all()
     sku_to_product = {p.sku: p for p in all_products}
+    # 季節商品。時期が近い商品だけ、去年の同じ時期の日販を持ってくる
+    season_by_sku = _season_by_sku(db, all_products, s, holiday)
 
     # 「親発注品」= is_component=False かつ buy_url あり かつ set_components あり
     # （例: y34=3本セット、y15=天使の羽+風船セット）→ セットごと仕入れる商品
@@ -2041,6 +2128,7 @@ def get_recommendations(db: Session = Depends(get_db)):
             daily_avg_7=da.get("avg_7", 0),
             daily_avg_30=da.get("avg_30", 0),
             daily_avg_prev_30=da.get("avg_prev_30", 0),
+            season_daily_avg=_season_avg(season_by_sku, p),
         )
         # 納期をこの商品だけ変えている場合はそちらで計算する
         s_item = _calc_settings_for(p, s, holiday)
@@ -2081,8 +2169,11 @@ def get_recommendations(db: Session = Depends(get_db)):
             "needs_order":     calc.needs_order,
             # 提案発注数の内訳。何でいくつ増えているかを行ごとに出す
             "qty_normal":      extras["qty_normal"],
+            "add_season":      extras["add_season"],
             "add_cny":         extras["add_cny"],
             "add_ss":          extras["add_ss"],
+            "season":          season_out(season_by_sku.get(p.sku)),
+            "season_applied":  calc.season_applied,
             "sales_30_recent": sales_recent,
             "sales_30_prev":   sales_prev,
             # 固定ロットの商品だけ、下で数と印が入る
@@ -2126,6 +2217,7 @@ def get_all_products_order(db: Session = Depends(get_db)):
     all_products = db.query(RakutenProduct).filter(
         RakutenProduct.is_active == True,
     ).all()
+    season_by_sku = _season_by_sku(db, all_products, s, holiday)
 
     internalSkus = set(p.sku for p in all_products if p.is_component)
 
@@ -2186,12 +2278,13 @@ def get_all_products_order(db: Session = Depends(get_db)):
             daily_avg_7=da.get("avg_7", 0),
             daily_avg_30=da.get("avg_30", 0),
             daily_avg_prev_30=da.get("avg_prev_30", 0),
+            season_daily_avg=_season_avg(season_by_sku, p),
         )
         # 納期をこの商品だけ変えている場合はそちらで計算する
         s_item = _calc_settings_for(p, s, holiday)
         calc = calc_rakuten_order(**kw, s=s_item)
         # 終売は発注数を出さないので、内訳も出さない
-        extras = ({"qty_normal": 0, "add_cny": 0, "add_ss": 0}
+        extras = ({"qty_normal": 0, "add_season": 0, "add_cny": 0, "add_ss": 0}
                   if getattr(p, "discontinued", False)
                   else _order_extras(kw, s_item, holiday))
         sc_parsed = []
@@ -2226,8 +2319,11 @@ def get_all_products_order(db: Session = Depends(get_db)):
             "discontinued":    bool(getattr(p, "discontinued", False)),
             # 提案発注数の内訳。何でいくつ増えているかを行ごとに出す
             "qty_normal":      extras["qty_normal"],
+            "add_season":      extras["add_season"],
             "add_cny":         extras["add_cny"],
             "add_ss":          extras["add_ss"],
+            "season":          season_out(season_by_sku.get(p.sku)),
+            "season_applied":  calc.season_applied,
             "sales_30_recent": sales_recent,
             "sales_30_prev":   sales_prev,
             "order_lot":       None,

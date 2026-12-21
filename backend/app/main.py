@@ -547,6 +547,16 @@ def _migrate():
          "ALTER TABLE rakuten_products ADD COLUMN order_lot_group VARCHAR"),
         ("rakuten_products","discontinued",
          "ALTER TABLE rakuten_products ADD COLUMN discontinued BOOLEAN DEFAULT FALSE"),
+        # 季節商品。時期外は日販が0になるので、季節が近づいたら去年の
+        # 同じ時期の実績を日販の代わりに使う
+        ("rakuten_products","seasonal",
+         "ALTER TABLE rakuten_products ADD COLUMN seasonal BOOLEAN DEFAULT FALSE"),
+        ("rakuten_products","season_start_month",
+         "ALTER TABLE rakuten_products ADD COLUMN season_start_month INTEGER"),
+        ("rakuten_products","season_end_month",
+         "ALTER TABLE rakuten_products ADD COLUMN season_end_month INTEGER"),
+        ("rakuten_products","season_qty",
+         "ALTER TABLE rakuten_products ADD COLUMN season_qty INTEGER"),
 
         # 秘書。メールから拾った請求を二度立てないための鍵と、原本への紐付け
         ("secretary_runs","source_key",
