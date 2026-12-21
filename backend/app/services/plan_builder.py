@@ -81,8 +81,17 @@ def fetch_pages(urls: list) -> list:
         for s in (d.get("skus") or [])[:MAX_OPTS]:
             opts.append({"option": option_of(s), "ja": s.get("label_ja") or "",
                          "price": s.get("price"), "stock": s.get("stock")})
+        prices = [x.get("price") for x in (d.get("skus") or []) if isinstance(x.get("price"), (int, float))]
+        stocks = [x.get("stock") for x in (d.get("skus") or []) if isinstance(x.get("stock"), (int, float))]
         pages.append({"url": u, "title": d.get("title_trans") or d.get("title") or "",
                       "min_order": d.get("min_order_quantity"),
+                      # 店を比べるための数字（URLが複数あるとき、規則10で使う）
+                      "compare": {"options": len(d.get("skus") or []),
+                                  "price_min": min(prices) if prices else None,
+                                  "price_max": max(prices) if prices else None,
+                                  "stock_total": sum(stocks) if stocks else None,
+                                  "price_range": d.get("price_range") or [],
+                                  "location": d.get("location") or ""},
                       "options": opts, "_skus": d.get("skus") or []})
     return pages
 
@@ -149,7 +158,14 @@ RULES = """あなたは中国輸入のAmazon物販で、商品構成を組む担
    ・競合（competitors）が売っている色・サイズ・セットと、1688で在庫のある選択肢の重なりから選ぶ
    ・色は多くても4つまで。競合の売れ筋に近いものを優先し、選んだ理由を reason に書く
    ・サイズやセットを競合が1種類しか出していなければ、こちらも1種類にする
-   ・決めきれないもの（どのサイズにするか等）は推測で決め切らず、案を入れたうえで questions に書く"""
+   ・決めきれないもの（どのサイズにするか等）は推測で決め切らず、案を入れたうえで questions に書く
+10. pages_1688 に同じ商品を売る別の店（別のURL）が2つ以上あるときは、比べて1つを main_url に選ぶ。
+   ・比べる順：選びたい色・サイズがそろっているか → 在庫（compare.stock_total）→ 単価（compare.price_min〜max、
+     数量帯は price_range）→ 最低ロット（min_order）→ 出荷地（location）
+   ・同じ物かどうかは title と options で見る。付属品など別の物のページは比べない
+   ・summary の最後に「おすすめの店：◯◯（理由を1文）」を書き、notes に各店の比較を1行ずつ書く
+     （例「店B：単価¥4.2〜5.0・在庫320・最低2個・色が3色しかない」）
+   ・ページが1つだけなら、この比較は書かない"""
 
 SCHEMA = {
     "type": "object",
