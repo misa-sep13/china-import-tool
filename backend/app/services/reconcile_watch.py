@@ -34,6 +34,7 @@ ORDER_MIN_DAYS = 1        # 今日の発注はまだ動くので見ない
 ORDER_MAX_DAYS = 10       # これより古い発注は配送依頼まで進んでいて直せない
 NEW_PRODUCT_DAYS = 90     # 商品マスタは、これより新しい商品だけ見る（古い商品の抜けは前から）
 ASIN_WAIT_DAYS = 3
+ASIN_MAX_DAYS = 30        # これより前の出品は、もう知っているはずなので見ない
 
 LABELS = {
     "image_request": "画像の依頼が出ていない",
@@ -86,7 +87,8 @@ def check_image_requests(db: Session, now=None) -> list:
                      ImageRequest.research_id.isnot(None)).all()}
     out = []
     for r in sheet.get("researches") or []:
-        if not isinstance(r, dict) or r.get("status") not in ADOPTED:
+        # 画像済・出品済は画像ができている（画像依頼の一覧ができる前の商品もここ）
+        if not isinstance(r, dict) or r.get("status") not in ("adopted", "ordered"):
             continue
         rid = str(r.get("id") or "")
         if not rid or rid in asked:
@@ -102,7 +104,7 @@ def check_image_requests(db: Session, now=None) -> list:
                 continue
             why = f"採用から{days}日"
         else:
-            why = {"ordered": "発注済", "imaged": "画像済", "listed": "出品済"}[status]
+            why = "発注済"
         name = (r.get("parentSku") or "").strip()
         title = (r.get("title") or r.get("titleParent") or "")[:30]
         out.append({"key": f"img|{rid}", "kind": "image_request",
@@ -220,7 +222,7 @@ def check_asin(db: Session, now=None) -> list:
         if (k.asin or "").strip():
             continue
         t = _aware(k.submitted_at)
-        if not t or (now - t).days < ASIN_WAIT_DAYS:
+        if not t or not (ASIN_WAIT_DAYS <= (now - t).days <= ASIN_MAX_DAYS):
             continue
         out.append({"key": f"asin|{k.sku}", "kind": "asin_missing",
                     "text": f"{k.sku}（出品から{(now - t).days}日）"})
