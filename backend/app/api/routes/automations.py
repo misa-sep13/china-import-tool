@@ -84,6 +84,15 @@ _JOBS = [
                 "（こちらの打ち間違いのこともあるため）。",
     },
     {
+        "id": "reconcile_watch", "link": "/research", "area": "amazon", "every": "1日1回",
+        "name": "記録と実物を突き合わせる",
+        "what": "外注さんが目で見て気づいていたずれを拾います。採用・発注済なのに"
+                "画像の依頼が出ていない／ツールでは発注済なのにタオタロウに注文が無い"
+                "（APIに断られていた）／付属品の1688のURLが空・セット商品の納品時の"
+                "指示が空／出品して3日たってもASINが付かない。新しく見つかったものだけ"
+                "LINEで知らせます。直すのは人です。",
+    },
+    {
         "id": "order_shipped_watch", "link": "/orders", "area": "amazon", "every": "1日1回",
         "name": "納品済みの発注を発注済から外す",
         "what": "Amazonへ発送した荷物はその時点でFBA在庫の「納品中」に入ります。"
@@ -297,3 +306,17 @@ def set_switch(data: SwitchIn, db: Session = Depends(get_db)):
     setattr(st, data.key, bool(data.enabled))
     db.commit()
     return {"ok": True, "key": data.key, "enabled": bool(data.enabled)}
+
+
+@router.get("/reconcile")
+def reconcile_now(db: Session = Depends(get_db)):
+    """記録と実物の突き合わせを今すぐ見る（知らせない）。"""
+    from app.services import reconcile_watch
+    return {"labels": reconcile_watch.LABELS, "items": reconcile_watch.find(db)}
+
+
+@router.post("/reconcile/notify")
+def reconcile_notify(force: bool = False, db: Session = Depends(get_db)):
+    """突き合わせて、新しいものをLINEで知らせる（force=trueで全部）。"""
+    from app.services import reconcile_watch
+    return reconcile_watch.notify(db, force=force)

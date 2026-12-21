@@ -22,6 +22,9 @@ MP = "A1VC38T7YXB528"
 STATE_KEY = "amazon_image_gaps_last"
 RUN_KEY = "amazon_image_watch_last_run"
 MIN_HOURS = 20
+# 長い辺がこれより小さい画像は、Amazonで拡大できず粗く見える
+# （a015・a017：小さいサイズのまま登録され、外注さんが目で見て気づいた）
+SMALL_PX = 1000
 
 
 def _get(db: Session, key: str, default=None):
@@ -92,8 +95,11 @@ def _live_main_url(asin: str):
     return (best or {}).get("link")
 
 
-def _live_images(asin: str) -> list:
-    """実際にページに出ている画像（MAIN＋サブ）。"""
+def _live_images(asin: str, sizes: dict = None) -> list:
+    """実際にページに出ている画像（MAIN＋サブ）。
+
+    sizes を渡すと、画像ごとのいちばん大きい版の長い辺（px）をそこへ入れる。
+    """
     params = urllib.parse.urlencode({"marketplaceIds": MP, "includedData": "images"})
     try:
         data = amazon_api._call_sp_api(f"/catalog/2022-04-01/items/{asin}?{params}")
@@ -109,6 +115,9 @@ def _live_images(asin: str) -> list:
             # 同じ画像の大小が何枚も返るので、いちばん大きいものだけ数える
             if v and (v, img.get("height")) not in out:
                 out.append((v, img.get("height")))
+            if v and sizes is not None:
+                side = max(int(img.get("height") or 0), int(img.get("width") or 0))
+                sizes[v] = max(sizes.get(v, 0), side)
     return sorted({v for v, _ in out})
 
 
@@ -142,6 +151,7 @@ def check(db: Session, skus: list = None, deep: bool = True) -> dict:
             in_stock.add(v["fnsku"])
 
     gaps = []
+    small = []
     swapped = []
     skipped = []
     for p in rows:
@@ -150,9 +160,14 @@ def check(db: Session, skus: list = None, deep: bool = True) -> dict:
         if inv and (p.fnsku or "").strip() not in in_stock:
             skipped.append(p.sku)
             continue
-        live = _live_images(p.asin)
+        sizes = {}
+        live = _live_images(p.asin, sizes)
         if live is None:
             continue
+        tiny = sorted(v for v, px in sizes.items() if 0 < px < SMALL_PX)
+        if tiny:
+            small.append({"sku": p.sku, "name": (p.name or "")[:40], "asin": p.asin,
+                          "variants": tiny, "px": min(sizes[v] for v in tiny)})
         try:
             listed = amazon_api.fetch_listing(p.sku) or {}
         except Exception as e:
@@ -190,7 +205,7 @@ def check(db: Session, skus: list = None, deep: bool = True) -> dict:
                 "slots": slots,
                 "live_variants": live,
             })
-    return {"checked": len(rows), "gaps": gaps, "swapped": swapped,
+    return {"checked": len(rows), "gaps": gaps, "swapped": swapped, "small": small,
             "在庫0で見なかった": skipped}
 
 
@@ -201,14 +216,16 @@ def notify(db: Session, force: bool = False) -> dict:
     out = check(db)
     gaps = out["gaps"]
     swapped = out.get("swapped") or []
+    small = out.get("small") or []
     sign = json.dumps([[g["sku"], g["listed"], g["live"]] for g in gaps]
-                      + [[s["sku"], "main"] for s in swapped],
+                      + [[s["sku"], "main"] for s in swapped]
+                      + [[s["sku"], "small"] + s["variants"] for s in small],
                       ensure_ascii=False)
     if not force and _get(db, STATE_KEY) == sign:
         return {"sent": False, "reason": "前と同じ", **out}
 
-    if gaps or swapped:
-        lines = ["⚠️ 登録した画像が商品ページに出ていません", ""]
+    if gaps or swapped or small:
+        lines = ["⚠️ 登録した画像が商品ページで正しく出ていません", ""]
         for g in gaps:
             lines.append(f"{g['name']}（{g['sku']}）")
             lines.append(f"　登録 {g['listed']}枚 / 表示 {g['live']}枚"
@@ -217,13 +234,19 @@ def notify(db: Session, force: bool = False) -> dict:
         for s2 in swapped:
             lines.append(f"{s2['name']}（{s2['sku']}）")
             lines.append("　メイン画像が、登録したものと違う絵のままです")
+        for s3 in small:
+            lines.append(f"{s3['name']}（{s3['sku']}）")
+            lines.append(f"　画像が小さく粗く出ています（{len(s3['variants'])}枚・"
+                         f"いちばん小さいもので{s3['px']}px。{SMALL_PX}px以上が必要）")
         lines.append("")
         lines.append("エラーは出ないまま落とされることがあります。"
                      "出品の画像URLを入れ直すと戻ることが多いです。")
+        if small:
+            lines.append("小さい画像は、デザイナーから元の大きさの画像をもらい直して入れ直してください。")
         secretary_line.push("\n".join(lines))
 
     _set(db, STATE_KEY, sign)
-    return {"sent": bool(gaps or swapped), **out}
+    return {"sent": bool(gaps or swapped or small), **out}
 
 
 def tick(db: Session, min_hours: int = MIN_HOURS) -> dict:

@@ -2247,6 +2247,30 @@ async def _taotaro_qty_watch():
         logger.warning(f"[scheduler] タオタロウの数の見張りでエラー: {e}")
 
 
+async def _reconcile_watch():
+    """記録と実物の突き合わせ（画像依頼・タオタロウの注文・商品マスタ・ASIN）。
+
+    外注さんが目で見て気づいていたずれを、外注さんがリサーチ専任になっても拾う。
+    """
+    def _run():
+        from app.core.database import SessionLocal
+        from app.services.reconcile_watch import tick
+        db = SessionLocal()
+        try:
+            return tick(db)
+        finally:
+            db.close()
+    try:
+        out = await asyncio.to_thread(_run)
+        if out and out.get("new"):
+            logger.info(f"[scheduler] 突き合わせ: 新しく{out['new']}件")
+            _log_auto("reconcile_watch", "amazon",
+                      f"記録と実物のずれが新しく{out['new']}件見つかりました（LINEで知らせました）",
+                      "stopped")
+    except Exception as e:
+        logger.warning(f"[scheduler] 突き合わせでエラー: {e}")
+
+
 async def _vine_watch():
     """新商品がFBAに届いたら「Vineに出す」をやることへ立てる。"""
     def _run():
@@ -2630,6 +2654,10 @@ async def _scheduler_loop():
         # 検索対象外は画面を開かないと気づけず、売れているのに止まる
         if tick % 60 == 53:
             await _job("出品の見張り", _listing_health_watch())
+        # 1時間ごとに見に行き、前回から20時間経っていたら走る。
+        # 記録と実物のずれ（画像依頼の出し忘れ・タオタロウに無い発注など）
+        if tick % 60 == 57:
+            await _job("記録と実物の突き合わせ", _reconcile_watch())
         # 1時間ごとに見に行き、前回から7日経っていたら走る。休みの予定は
         # めったに変わらないので、週1回で足りる。
         # タオタロウの営業日カレンダーを取り込む。春節に工場が何日止まるかを
