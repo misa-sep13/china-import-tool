@@ -28,14 +28,17 @@ def _today() -> date:
 def _sales_by_sku(db, a: date, b: date) -> dict:
     """SKUごとの売上（a〜b、両端を含む）。Vineは売上ではないので外す。"""
     from app.models.daily_sales import DailySales as D
+    from app.services.ads_ops import _paid_rev
     out = {}
-    rows = (db.query(D.sku, F.sum(D.units), F.sum(D.vine_units), F.sum(D.revenue),
-                     F.count(D.id))
-            .filter(D.day >= a, D.day <= b).group_by(D.sku).all())
-    for sku, units, vine, rev, _n in rows:
-        paid = int(units or 0) - int(vine or 0)
-        out[sku] = {"units": paid, "vine": int(vine or 0),
-                    "sales": round(float(rev or 0))}
+    # revenue にはVine（無料配布）の分も価格が入っているので、日ごとに
+    # 有償の割合だけを取る。ads_ops の TACOS と同じ数え方にそろえる
+    for r in db.query(D).filter(D.day >= a, D.day <= b).all():
+        v = out.setdefault(r.sku, {"units": 0, "vine": 0, "sales": 0.0})
+        v["units"] += max((r.units or 0) - (r.vine_units or 0), 0)
+        v["vine"] += r.vine_units or 0
+        v["sales"] += _paid_rev(r)
+    for v in out.values():
+        v["sales"] = round(v["sales"])
     return out
 
 
@@ -124,7 +127,7 @@ def daily_brief(db: Session = Depends(get_db)):
     ads_err = None
     try:
         from app.services.ads_ops import Ctx
-        ctx = Ctx(db, live_lists=False)
+        ctx = Ctx(db)   # cproduct は生のキャンペーン一覧から作られる
         ads7, ads60 = _ads_by_product(ctx, 7), _ads_by_product(ctx, 60)
         prof = ctx.profit()
         skus_of = {k: sorted(v) for k, v in ctx.skus.items()}
@@ -176,13 +179,14 @@ def daily_brief(db: Session = Depends(get_db)):
         })
     items.sort(key=lambda x: -((x["last7"] or {}).get("sales", 0)))
 
-    daily = []
-    for d, un, vn, sa in (db.query(D.day, F.sum(D.units), F.sum(D.vine_units), F.sum(D.revenue))
-                          .filter(D.day >= y - timedelta(days=13))
-                          .group_by(D.day).order_by(D.day).all()):
-        daily.append({"day": d.isoformat(),
-                      "units": int(un or 0) - int(vn or 0),
-                      "sales": round(float(sa or 0))})
+    from app.services.ads_ops import _paid_rev
+    by_day = {}
+    for r in db.query(D).filter(D.day >= y - timedelta(days=13)).all():
+        v = by_day.setdefault(r.day, {"units": 0, "sales": 0.0})
+        v["units"] += max((r.units or 0) - (r.vine_units or 0), 0)
+        v["sales"] += _paid_rev(r)
+    daily = [{"day": d.isoformat(), "units": v["units"], "sales": round(v["sales"])}
+             for d, v in sorted(by_day.items())]
 
     acts = (db.query(AmazonAction)
             .filter(AmazonAction.start_date >= today - timedelta(days=45))
