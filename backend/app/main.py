@@ -65,6 +65,7 @@ from app.models import ads as ads_models
 from app.models import ads_auto as ads_auto_models
 from app.models import ads_ops as ads_ops_models
 from app.models import rakuten_item_analysis as rakuten_item_analysis_models
+from app.models import amazon_action as amazon_action_models
 from app.models import review as review_models
 from app.models import keyword_analysis as keyword_analysis_models
 from app.models import seo as seo_models
@@ -2959,6 +2960,9 @@ app.include_router(amazon_serp_routes.router, prefix="/api")
 app.include_router(rakuten_ads.router, prefix="/api")
 from app.api.routes import rakuten_growth
 app.include_router(rakuten_growth.router, prefix="/api")
+
+from app.api.routes import amazon_growth
+app.include_router(amazon_growth.router, prefix="/api")
 app.include_router(import_permit_routes.router, prefix="/api")
 app.include_router(chatwork_routes.router, prefix="/api")
 app.include_router(qty_ask_routes.router, prefix="/api")

@@ -20,6 +20,7 @@ import AmazonSalesPage from './pages/AmazonSalesPage'
 import AmazonLivePage from './pages/AmazonLivePage'
 import RakutenAdsPage from './pages/RakutenAdsPage'
 import RakutenGrowthPage from './pages/RakutenGrowthPage'
+import AmazonGrowthPage from './pages/AmazonGrowthPage'
 import MercariConvertPage from './pages/MercariConvertPage'
 import ImportPermitPage from './pages/ImportPermitPage'
 import WholesalePage from './pages/WholesalePage'
@@ -233,6 +234,9 @@ function App() {
         <NavLink to="/work-status" className={({ isActive }) => isActive ? 'nav-item active' : 'nav-item'}>
           📋 状況確認シート
         </NavLink>
+        <NavLink to="/growth" className={({ isActive }) => isActive ? 'nav-item active' : 'nav-item'}>
+          🚀 売上を伸ばす
+        </NavLink>
         <NavLink to="/ads" className={({ isActive }) => isActive ? 'nav-item active' : 'nav-item'}>
           📢 広告管理
         </NavLink>
@@ -376,6 +380,7 @@ function App() {
           <Route path="/accounting-design" element={<Navigate to="/accounting?tab=design" replace />} />
           <Route path="/rakuten/inventory-reflections" element={<InventoryReflectionLogsPage />} />
           <Route path="/rakuten/ads" element={<RakutenAdsPage />} />
+          <Route path="/growth" element={<AmazonGrowthPage />} />
           <Route path="/rakuten/growth" element={<RakutenGrowthPage />} />
           <Route path="/rakuten/review" element={<RakutenReviewPage />} />
           <Route path="/rakuten/keyword-analysis" element={<KeywordAnalysisPage />} />
