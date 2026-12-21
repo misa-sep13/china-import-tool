@@ -7843,6 +7843,13 @@ if(FIREBASE_CONFIG.databaseURL){
       if(filled && !ask('クロコにSTEP1から書き直させますか？\n\n'
           + '書き直した答えが届くと、今の原稿（タイトル・キーワード・説明・画像指示書）は置き換わります。'
           + '\n届くまでは今の原稿がそのまま残ります。')) return;
+      // 構成がまだ無い枠は、先に構成を組ませてから書き直させる（採用時と同じ順）
+      if(has1688(research) && !research.planStage && !(PLANS[research.id] && PLANS[research.id].plan)
+         && !(research.titleChildren || []).some(c => c && (c.name || '').trim())){
+        research.redoAfterPlan = !!filled;
+        requestAutoPlan(research);
+        return;
+      }
       row.request(false, filled ? {replace: true} : null);
     });
 
@@ -11900,7 +11907,7 @@ if(FIREBASE_CONFIG.databaseURL){
       if(!r.ok){
         // 組めない（URLが読めない等）ときは、構成なしで原稿へ進む
         research.planStage = 'done'; scheduleSave();
-        autoStartDraft(research).catch(() => {});
+        continueAfterPlan(research);
         return;
       }
       PLANS[research.id] = j;
@@ -11917,6 +11924,17 @@ if(FIREBASE_CONFIG.databaseURL){
     if(!p || p.status === 'waiting') return;
     if(p.status === 'ready' && p.plan) applyPlan(research, p);
     research.planStage = 'done'; scheduleSave();
+    continueAfterPlan(research);
+  }
+  // 構成のあと：「全部書き直させる」から来たなら書き直し、採用から来たなら最初の原稿を頼む
+  function continueAfterPlan(research){
+    if('redoAfterPlan' in research){
+      const replace = !!research.redoAfterPlan;
+      delete research.redoAfterPlan; scheduleSave();
+      const pr = buildAnalysisPrompt(research);
+      if(pr) requestDraft(research, 'step1', pr, replace ? {replace: true} : null).catch(() => {});
+      return;
+    }
     autoStartDraft(research).catch(() => {});
   }
 
