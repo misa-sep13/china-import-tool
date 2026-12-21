@@ -144,7 +144,7 @@ def daily_brief(db: Session = Depends(get_db)):
     except Exception:
         pass
 
-    # 在庫（FBAの販売可能・入荷中）
+    # 在庫（FBAの販売可能・入荷中）と、まだFBAに入っていない発注済
     stock = {}
     try:
         from app.services.amazon_api import fetch_inventory
@@ -152,7 +152,22 @@ def daily_brief(db: Session = Depends(get_db)):
             s = (v.get("sku") or "").strip()
             if s:
                 stock[s] = {"available": v.get("available") or 0,
-                            "inbound": v.get("inbound") or 0}
+                            "inbound": v.get("inbound") or 0, "ordered": 0}
+    except Exception:
+        pass
+    # 発注済はFBAのinboundに入らない（中国の工場・タオタロウ倉庫にいる間は
+    # Amazonが何も知らない）。これが見えないと「在庫0・入荷予定なし」に
+    # 見えて、すでに頼んだ商品にもう一度「すぐ発注」と出てしまう
+    try:
+        from app.models.order_history import OrderHistory
+        for sku, q in (db.query(OrderHistory.sku, F.sum(OrderHistory.qty))
+                       .filter(OrderHistory.is_deleted != True,
+                               OrderHistory.status == "ordered")
+                       .group_by(OrderHistory.sku).all()):
+            if not sku:
+                continue
+            stock.setdefault(sku, {"available": 0, "inbound": 0, "ordered": 0})
+            stock[sku]["ordered"] = int(q or 0)
     except Exception:
         pass
 
@@ -188,6 +203,17 @@ def daily_brief(db: Session = Depends(get_db)):
     daily = [{"day": d.isoformat(), "units": v["units"], "sales": round(v["sales"])}
              for d, v in sorted(by_day.items())]
 
+    # 昨日の数字が途中までしか入っていないことがある。売上APIは当日ぶんを
+    # しばらく確定させないので、朝の取り込みが早いと0のまま書かれ、
+    # 次の取り込みまで20時間そのままになる（12/20 が 25個→1個 に見えた）。
+    # 本当に落ちた日と見分けがつかないので、疑わしければ印を付けて渡す
+    daily_suspect = False
+    if len(daily) >= 4:
+        past = sorted(x["units"] for x in daily[-8:-1])
+        med = past[len(past) // 2] if past else 0
+        if med >= 5 and daily[-1]["units"] < med * 0.4:
+            daily_suspect = True
+
     acts = (db.query(AmazonAction)
             .filter(AmazonAction.start_date >= today - timedelta(days=45))
             .order_by(AmazonAction.start_date.desc()).all())
@@ -207,7 +233,7 @@ def daily_brief(db: Session = Depends(get_db)):
     latest = db.query(F.max(D.day)).scalar()
     return {"today": today.isoformat(), "data_to": y.isoformat(),
             "daily_sales_latest": latest.isoformat() if latest else None,
-            "shop_daily": daily, "items": items,
+            "shop_daily": daily, "daily_suspect": daily_suspect, "items": items,
             "actions": open_, "reviews": reviews,
             "ads_error": ads_err}
 
