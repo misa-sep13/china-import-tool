@@ -62,6 +62,7 @@ PARAMS = {
     "default_cvr": 7.5,         # 数字が少ない商品のCVR（%）
     "neg_min_age": 14,          # 除外の判定に使うのは、この日数より古いデータだけ
     "neg_expire": 180,          # 除外をこの日数で外す
+    "neg_max_clicks": 80,       # 除外の判定に待つクリック数の上限（CVRが低い商品で待ちすぎないように）
     "archive_days": 60,         # 作ってこの日数・注文0でアーカイブ
     "budget_up": 30.0,          # 黒字で予算切れ → 予算を上げる幅（%）
     "budget_cap": 20000,        # 1キャンペーンの予算の上限（円）
@@ -646,13 +647,20 @@ def job_negative(ctx) -> list:
         if ctx.ctype.get(cid) != "A" or (cid, term) in sold or (gid, term) in have:
             continue
         prod = ctx.cproduct[cid]
-        need = math.ceil(3 / ctx.cvr(prod))
+        # 「3件売れていいはずのクリック数」で見るが、CVRが低い商品ほど
+        # この数が伸びて見切りが遅れる（a018_1 は CVR 0.9% で344回待つ）。
+        # 1個の利益 ÷ CPC で損益ゼロのクリック数を出すと a018_1 で28回なので、
+        # その3回ぶん＝80回を上限にする
+        need = min(int(p["neg_max_clicks"]), math.ceil(3 / ctx.cvr(prod)))
         if v["clicks"] < need:
             continue
         acts.append(_act(rule="除外（3件分のクリックで注文0）", entity="negative_create", entity_id="",
                          campaign_id=cid, ad_group_id=gid, product=prod, text=term, before="",
                          after="NEGATIVE_EXACT" if not ASIN_RE.match(term) else "ASIN",
-                         why=f"{old_end.month}/{old_end.day}までにクリック{v['clicks']}回・注文0（3件分は約{need}回）"))
+                         why=f"{old_end.month}/{old_end.day}までにクリック{v['clicks']}回・注文0"
+                             f"（見切りは{need}回"
+                             + ("・上限" if need >= int(p["neg_max_clicks"]) else "・3件分")
+                             + "）"))
     # 180日たった除外を外す
     limit = datetime.now(timezone.utc) - timedelta(days=int(p["neg_expire"]))
     for r in ctx.db.query(AdsChange).filter(AdsChange.entity == "negative_create", AdsChange.mode == "live",
