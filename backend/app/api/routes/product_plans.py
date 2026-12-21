@@ -74,8 +74,12 @@ def queue(limit: int = 5, db: Session = Depends(get_db)):
     out = []
     for p in rows:
         research = plan_builder.research_of(sheet, p.research_id)
-        if not research or not (research.get("comment") or "").strip():
-            p.status, p.error = "failed", "枠が無いか、コメントが空になっていました"
+        if not research:
+            p.status, p.error = "failed", "枠がシートに見つかりませんでした"
+            db.commit()
+            continue
+        if not plan_builder.urls_of(research):
+            p.status, p.error = "failed", "1688のURLが入っていません"
             db.commit()
             continue
         ctx, _pages = plan_builder.material(research)
@@ -97,9 +101,9 @@ def build(research_id: str, db: Session = Depends(get_db)):
     research = plan_builder.research_of(_sheet(db), research_id)
     if not research:
         raise HTTPException(404, "その枠がシートに見つかりません。保存されてから押してください")
-    comment = (research.get("comment") or "").strip()
-    if not comment:
-        raise HTTPException(400, "管理者からのコメントが空です")
+    # コメントが空でもよい（採用時の自動の頼み）。そのときは競合と1688から初回の構成を提案させる
+    if not plan_builder.urls_of(research):
+        raise HTTPException(400, "1688のURLが入っていません")
     cur = _latest(db, research_id)
     if cur and cur.status == "waiting":
         cur.comment = research.get("comment") or ""   # 待ちのあいだに直したコメントで組む
