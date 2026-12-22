@@ -64,7 +64,17 @@ export default function RakutenReviewPage() {
     mutationFn: async (inq) => {
       const addr = await api.get(`/review/order-address/${inq.order_number}`).then(r => r.data)
       const ship = addr.shipping || {}
-      return api.post('/review/entries/import-single', {
+      // 欲しいプレゼントは1種類とは限らない。2個ご希望で中身が
+      // ポーチとヘアゴムなら、応募は2件に分かれる。同じものを2個なら
+      // 1件を個数2で出す。どちらも画面で選んだとおりに作る。
+      const picks = (inq.selected_campaigns && inq.selected_campaigns.length)
+        ? inq.selected_campaigns
+        : [inq.selected_campaign || inq.detected_campaign || '']
+      const counts = {}
+      for (const code of picks) {
+        if (code) counts[code] = (counts[code] || 0) + 1
+      }
+      const base = {
         order_number: inq.order_number,
         zip1: ship.zip1,
         zip2: ship.zip2,
@@ -76,14 +86,19 @@ export default function RakutenReviewPage() {
         phone1: ship.phone1,
         phone2: ship.phone2,
         phone3: ship.phone3,
-        campaign_code: inq.selected_campaign || inq.detected_campaign || '',
         campaign_name: '',
-        quantity: Math.max(1, Number(inq.quantity) || 1),
         inquiry_message: inq.message,
         buyer_name: addr.buyer?.name || '',
         buyer_differs: addr.buyer_differs || false,
         item_name: inq.item_name,
-      }).then(r => r.data)
+      }
+      const out = []
+      for (const [code, n] of Object.entries(counts)) {
+        out.push(await api.post('/review/entries/import-single', {
+          ...base, campaign_code: code, quantity: n,
+        }).then(r => r.data))
+      }
+      return out
     },
     onSuccess: () => {
       qc.invalidateQueries(['review-entries'])
@@ -196,6 +211,7 @@ const looksMultiple = (msg) => MULTI_RE.test(msg || '')
 function InquiriesTab({ days, setDays, reviewOnly, setReviewOnly, inquiriesMut, registerMut, campaigns, completeMut, templates }) {
   const [localCampaigns, setLocalCampaigns] = useState({})
   const [localQty, setLocalQty] = useState({})
+  const [localPicks, setLocalPicks] = useState({})
   const [expandedMsg, setExpandedMsg] = useState(null)
   const [detailInq, setDetailInq] = useState(null)
   const [detailAutoTemplate, setDetailAutoTemplate] = useState(false)
@@ -356,6 +372,18 @@ function InquiriesTab({ days, setDays, reviewOnly, setReviewOnly, inquiriesMut, 
                 {inquiries.map(inq => {
                   const campaign = localCampaigns[inq.inquiry_number] || inq.detected_campaign || inq.reply_campaign || ''
                   const qty = localQty[inq.inquiry_number] ?? 1
+                  // 2個ご希望でも中身は別々のことがある（ポーチとヘアゴム）。
+                  // 同じものを2個のときも、1個ずつ選んでもらう。
+                  // ポーチ・ポーチと並べたほうが、選び忘れに気づける。
+                  const saved = localPicks[inq.inquiry_number]
+                  const picks = Array.from({ length: qty }, (_, i) =>
+                    saved?.[i] ?? (i === 0 ? campaign : ''))
+                  const allPicked = picks.every(c => c)
+                  const setPick = (i, v) => setLocalPicks(prev => {
+                    const next = [...picks]
+                    next[i] = v
+                    return { ...prev, [inq.inquiry_number]: next }
+                  })
                   // 「2つ」と書いてあるのに1個のままなら、登録前に気づけるようにする
                   const multiWarn = !inq.already_registered && looksMultiple(inq.message) && qty === 1
                   return (
@@ -405,19 +433,36 @@ function InquiriesTab({ days, setDays, reviewOnly, setReviewOnly, inquiriesMut, 
                           <span style={{ color: '#16a34a', fontWeight: 600, fontSize: 11 }}>登録済み</span>
                         ) : (
                           <>
-                            <select
-                              value={campaign}
-                              onChange={e => setLocalCampaigns(prev => ({ ...prev, [inq.inquiry_number]: e.target.value }))}
-                              style={{
-                                width: '100%', fontSize: 11,
-                                border: inq.campaign_conflict && !localCampaigns[inq.inquiry_number] ? '2px solid #dc2626' : undefined,
-                              }}
-                            >
-                              <option value="">-- 未選択 --</option>
-                              {campaigns.map(c => (
-                                <option key={c.code} value={c.code}>{c.code} ({c.name})</option>
-                              ))}
-                            </select>
+                            {picks.map((code, i) => (
+                              <div key={i} style={{ display: 'flex', alignItems: 'center', gap: 4,
+                                marginTop: i === 0 ? 0 : 3 }}>
+                                {qty > 1 && (
+                                  <span style={{ fontSize: 10, color: '#64748b', width: 30, flexShrink: 0 }}>
+                                    {i + 1}個目
+                                  </span>
+                                )}
+                                <select
+                                  value={code}
+                                  onChange={e => {
+                                    setPick(i, e.target.value)
+                                    if (i === 0) setLocalCampaigns(prev => ({ ...prev, [inq.inquiry_number]: e.target.value }))
+                                  }}
+                                  style={{
+                                    width: '100%', fontSize: 11,
+                                    // 1個のときは今までどおり。複数のときだけ
+                                    // 未選択を目立たせる（選び忘れが起きるのはこちら）
+                                    border: (qty > 1 && !code) ? '2px solid #d97706'
+                                      : (i === 0 && inq.campaign_conflict && !localCampaigns[inq.inquiry_number])
+                                        ? '2px solid #dc2626' : undefined,
+                                  }}
+                                >
+                                  <option value="">-- 未選択 --</option>
+                                  {campaigns.map(c => (
+                                    <option key={c.code} value={c.code}>{c.code} ({c.name})</option>
+                                  ))}
+                                </select>
+                              </div>
+                            ))}
                             {!localCampaigns[inq.inquiry_number] && inq.campaign_confirmed && (
                               <div style={{ fontSize: 10, color: '#16a34a', fontWeight: 700, marginTop: 2 }}>
                                 ✓ 返信で確定
@@ -437,10 +482,17 @@ function InquiriesTab({ days, setDays, reviewOnly, setReviewOnly, inquiriesMut, 
                               <span style={{ fontSize: 10, color: '#64748b' }}>個数</span>
                               <input
                                 type="number" min={1} max={20} value={qty}
-                                onChange={e => setLocalQty(prev => ({
-                                  ...prev,
-                                  [inq.inquiry_number]: Math.max(1, Math.min(20, Number(e.target.value) || 1)),
-                                }))}
+                                onChange={e => {
+                                  const n = Math.max(1, Math.min(20, Number(e.target.value) || 1))
+                                  setLocalQty(prev => ({ ...prev, [inq.inquiry_number]: n }))
+                                  // 減らしたときは余った選択を捨てる。残すと
+                                  // 画面に出ていない商品で登録してしまう
+                                  setLocalPicks(prev => ({
+                                    ...prev,
+                                    [inq.inquiry_number]: Array.from({ length: n }, (_, i) =>
+                                      picks[i] ?? ''),
+                                  }))
+                                }}
                                 style={{
                                   width: 48, fontSize: 11, padding: '1px 4px',
                                   border: multiWarn ? '2px solid #d97706' : undefined,
@@ -452,12 +504,28 @@ function InquiriesTab({ days, setDays, reviewOnly, setReviewOnly, inquiriesMut, 
                                 ⚠ 本文に複数個の指定。個数を確認
                               </div>
                             )}
+                            {qty > 1 && !allPicked && (
+                              <div style={{ fontSize: 10, color: '#b45309', fontWeight: 700, marginTop: 2 }}>
+                                ⚠ 選んでいない個があります
+                              </div>
+                            )}
+                            {qty > 1 && allPicked && (
+                              <div style={{ fontSize: 10, color: '#334155', marginTop: 2 }}>
+                                送るもの：{Object.entries(picks.reduce((a, c) => {
+                                  a[c] = (a[c] || 0) + 1
+                                  return a
+                                }, {})).map(([code, n]) => {
+                                  const c = campaigns.find(x => x.code === code)
+                                  return `${c ? c.name : code}${n > 1 ? ` ×${n}` : ''}`
+                                }).join('、')}
+                              </div>
+                            )}
                           </>
                         )}
                       </td>
                       <td>
                         <div style={{ display: 'flex', flexDirection: 'column', gap: 4 }}>
-                          {!inq.already_registered && campaign && inq.order_number && (
+                          {!inq.already_registered && allPicked && inq.order_number && (
                             <button
                               className="btn btn-primary"
                               style={{ fontSize: 11, padding: '2px 8px' }}
@@ -465,7 +533,7 @@ function InquiriesTab({ days, setDays, reviewOnly, setReviewOnly, inquiriesMut, 
                                 if (multiWarn && !window.confirm(
                                   '本文に「2つ」などの指定があります。個数1で登録しますか？'))
                                   return
-                                registerMut.mutate({ ...inq, selected_campaign: campaign, quantity: qty })
+                                registerMut.mutate({ ...inq, selected_campaigns: picks })
                               }}
                               disabled={registerMut.isPending}
                             >
