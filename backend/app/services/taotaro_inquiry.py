@@ -12,7 +12,7 @@ import html
 import logging
 import re
 
-from app.services import permit_mail, taotaro_video
+from app.services import permit_mail
 
 log = logging.getLogger("taotaro_inquiry")
 
@@ -44,10 +44,12 @@ def _plain(msg) -> str:
     return "\n".join(x for x in lines if x)[:MAX_TEXT]
 
 
-def read_mails(days: int = 7, known=None, cap: int = 40) -> list:
-    """問い合わせの知らせを新しい順に返す。known にある Message-ID は飛ばす。"""
+def read_mails(days: int = 7, known=None, cap: int = 300) -> list:
+    """問い合わせの知らせを新しい順に返す。known にある Message-ID は飛ばす。
+
+    動画のメールとは差出人が違うので、差出人ではなく件名で見分ける。
+    """
     known = set(known or ())
-    sender = taotaro_video.sender_address()
     out = []
     im = permit_mail._connect()
     try:
@@ -56,14 +58,14 @@ def read_mails(days: int = 7, known=None, cap: int = 40) -> list:
                 permit_mail._open(im, box)
             except permit_mail.PermitMailError:
                 continue
-            for num in permit_mail._search_from(im, days, [sender], cap):
+            for num in permit_mail._recent_nums(im, days, cap):
                 typ, d = im.fetch(num, "(BODY.PEEK[HEADER.FIELDS "
                                        "(FROM SUBJECT DATE MESSAGE-ID)])")
                 head = next((x[1] for x in (d or []) if isinstance(x, tuple)), b"")
                 hm = permit_mail.email.message_from_bytes(head)
                 h = permit_mail._headers(hm)
                 m = SUBJECT.search(h["subject"] or "")
-                if not m or sender not in (h["from"] or "").lower():
+                if not m:
                     continue
                 mid = h["message_id"] or f"{h['subject']}|{hm.get('Date')}"
                 if mid in known:
@@ -72,6 +74,7 @@ def read_mails(days: int = 7, known=None, cap: int = 40) -> list:
                 msg = permit_mail._fetch_message(im, num, prefilter=False)
                 out.append({"message_id": mid, "oid": m.group(1),
                             "subject": h["subject"], "date": hm.get("Date") or "",
+                            "from": h["from"],
                             "text": _plain(msg) if msg is not None else ""})
     finally:
         try:
