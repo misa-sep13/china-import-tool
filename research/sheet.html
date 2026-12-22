@@ -7592,6 +7592,7 @@ if(FIREBASE_CONFIG.databaseURL){
 
     goBtn.addEventListener('click', async () => {
       const room = cwSel.value;
+      if(research.waitStock){ goStatus.textContent = NO_STOCK_MSG; goStatus.classList.add('warn'); return; }
       if(!room){ goStatus.textContent = '指示書の送り先（画像外注のルーム）を選んでください';
                  goStatus.classList.add('warn'); return; }
       const roomName = cwSel.options[cwSel.selectedIndex].textContent;
@@ -7831,6 +7832,7 @@ if(FIREBASE_CONFIG.databaseURL){
       if(research.planStage === 'waiting')
         msgs.unshift('🐊 先に商品構成（色・サイズ・セット）を組んでいます（毎時45分ごろ）。組み終わったら、シートを開いたときに原稿を頼みます');
       if(!has1688(research)) msgs.unshift('⛔ ' + NO_URL_MSG);
+      else if(research.waitStock) msgs.unshift('⛔ ' + NO_STOCK_MSG);
       rvMsg.textContent = msgs.join('\n');
       rvMsg.style.display = msgs.length ? '' : 'none';
       const any = ['step1', 'step2', 'step3'].some(k => DRAFT_JOBS[draftKey(research.id, k)]) || stepFilled.step1();
@@ -11651,6 +11653,36 @@ if(FIREBASE_CONFIG.databaseURL){
   function has1688(research){
     return !!((research.mainUrl || '').trim() || allUrls1688(research).length);
   }
+  // 在庫を持たない店だけの枠は、サーバーが409で断る。そのときのURLを覚えておき、
+  // 入れ替わったら続きから進める（catchUpStock）
+  const NO_STOCK_MSG = '在庫を持たない（受注生産の）店なので、原稿は書かせていません。表の「1688 URL」を、在庫のある別の店に入れ替えると、自動で続きを進めます';
+  function stockKey(research){
+    return [(research.mainUrl || '').trim()].concat(allUrls1688(research)).filter(Boolean).sort().join('|');
+  }
+  function stopNoStock(research){
+    research.waitStock = stockKey(research);
+    delete research.planStage;
+    scheduleSave();
+    try{ redrawResearch(String(research.id)); }catch(e){}
+  }
+  function catchUpStock(){
+    if(!API_BASE) return;
+    (state.researches || []).forEach(r => {
+      if(!r || r.status !== 'adopted' || r.draftLocked) return;
+      const pl = PLANS[r.id] && PLANS[r.id].plan;
+      // 止める仕組みより前に組んだ構成が、在庫を持たない店を選んでいた枠
+      if(!r.waitStock && pl && (pl.no_stock_urls || []).indexOf(pl.main_url) >= 0
+         && stockKey(r).split('|').every(u => pl.no_stock_urls.indexOf(u) >= 0)){
+        stopNoStock(r); return;
+      }
+      if(!r.waitStock || r.waitStock === stockKey(r) || !has1688(r)) return;
+      delete r.waitStock; delete r.planStage;
+      if((r.titleParent || '').trim() || (r.kwDraft || '').trim()) r.redoAfterPlan = true;
+      scheduleSave();
+      // 前の店で組んだ構成は使えないので組み直す。人が子を入れた枠だけは、それを正とする
+      if(!PLANS[r.id] && planSettled(r)) continueAfterPlan(r); else requestAutoPlan(r);
+    });
+  }
   async function requestDraft(research, kind, prompt, opts){
     if(kind === 'step1' && !has1688(research)){
       research.waitUrl = true; scheduleSave();
@@ -11663,6 +11695,7 @@ if(FIREBASE_CONFIG.databaseURL){
       body: JSON.stringify({research_id: String(research.id), kind: kind, prompt: prompt, chain: chain,
                             title: (research.title || research.titleParent || '').slice(0, 200)})});
     const res = await r.json().catch(() => ({}));
+    if(r.status === 409 && kind === 'step1') stopNoStock(research);
     if(!r.ok) throw new Error(res.detail || ('頼めませんでした（' + r.status + '）'));
     const key = draftKey(research.id, kind);
     DRAFT_JOBS[key] = res; pollDraft(research.id, kind); draftRedraw(key);
@@ -11822,7 +11855,7 @@ if(FIREBASE_CONFIG.databaseURL){
     try{ redrawResearch(String(research.id)); }catch(e){}
   }
   // URLが入るのを待っている採用枠を、1分おきに見直す
-  setInterval(() => { if(!document.hidden) try{ catchUpAdopted(); }catch(e){} }, 60000);
+  setInterval(() => { if(!document.hidden) { try{ catchUpAdopted(); }catch(e){} try{ catchUpStock(); }catch(e){} } }, 60000);
   // 開いているあいだ、届いていないレビューを10分おきに見に行く
   setInterval(() => {
     if(document.hidden || !API_BASE) return;
@@ -11910,6 +11943,7 @@ if(FIREBASE_CONFIG.databaseURL){
       const r = await fetch(API_BASE + '/product-plans/' + encodeURIComponent(research.id) + '/build',
                             {method: 'POST', headers: apiHeaders()});
       const j = await r.json().catch(() => ({}));
+      if(r.status === 409){ stopNoStock(research); return; }   // 在庫を持たない店
       if(!r.ok){
         // 組めない（URLが読めない等）ときは、構成なしで原稿へ進む
         research.planStage = 'done'; scheduleSave();
@@ -12108,6 +12142,7 @@ if(FIREBASE_CONFIG.databaseURL){
       (state.researches || []).forEach(r => {
         if(r && r.status === 'adopted' && r.planStage === 'waiting' && !PLANS[r.id]) requestAutoPlan(r);
       });
+      catchUpStock();
     }catch(e){ /* 案が読めなくてもシートは使える */ }
   }
 
@@ -12115,7 +12150,8 @@ if(FIREBASE_CONFIG.databaseURL){
   function applyPlan(research, p){
     const plan = p.plan || {};
     const vs = plan.variants || [];
-    if(plan.main_url && !(research.mainUrl || '').trim()) research.mainUrl = plan.main_url;
+    if(plan.main_url && (!(research.mainUrl || '').trim()
+       || (plan.no_stock_urls || []).indexOf((research.mainUrl || '').trim()) >= 0)) research.mainUrl = plan.main_url;
     if(vs.length){
       const base = titleWithoutColor(research.titleParent);
       const old = (research.titleChildren || []).filter(c => c && typeof c === 'object');
