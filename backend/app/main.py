@@ -2449,6 +2449,23 @@ async def _taotaro_videos():
         logger.warning(f"[scheduler] 動画の転送でエラー: {e}")
 
 
+async def _taotaro_inquiries():
+    """タオタロウの問い合わせ（未読2時間で届くメール）をLINEで知らせる。"""
+    def _run():
+        from app.core.database import SessionLocal
+        from app.services.taotaro_inquiry import tick
+        db = SessionLocal()
+        try:
+            return tick(db)
+        finally:
+            db.close()
+    out = await asyncio.to_thread(_run)
+    if out and out.get("new"):
+        _log_auto("taotaro_inquiry", "both",
+                  f"タオタロウの問い合わせを{out['new']}件LINEで知らせました"
+                  f"（返事が要るもの{out.get('need', 0)}件）")
+
+
 async def _secretary_notify():
     """秘書の毎朝の知らせ。送る時刻になっていれば1通だけ送る。
 
@@ -2608,6 +2625,10 @@ async def _scheduler_loop():
         # 動画は1通数MBあるので、見出しだけ見て新しいものだけ落とす
         if tick % 20 == 0:
             await _job("タオタロウの動画", _taotaro_videos())
+        # 10分ごと: タオタロウの問い合わせをLINEへ（検品の色違いなど）。
+        # 動画と重ならないよう、ずらして呼ぶ
+        if tick % 10 == 7:
+            await _job("タオタロウの問い合わせ", _taotaro_inquiries())
         # 1時間ごとに見に行き、前回から20時間経っていたら走る。
         # 卸への出金をMFから取り込む（月初のCSV入れを無くすため）。
         # ほかの1日1回の巡回と重ならないよう、ずらして呼ぶ
