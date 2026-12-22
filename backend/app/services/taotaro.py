@@ -614,6 +614,7 @@ def goods_detail(url: str) -> dict:
         あるため、リトライせずスキップする実装が推奨されている
       ・価格と在庫はキャッシュされるので、発注の直前に取り直す
     """
+    from app.services import page_facts
     d = _request("/api/v1/goods/detail", {"url": (url or "").strip()})
     skus = []
     # 画面に出すのは訳（読みやすい）。ただし訳語は商品マスタの書き方と
@@ -674,6 +675,8 @@ def goods_detail(url: str) -> dict:
         "price_range": d.get("price_range") or [],
         "location": d.get("location"),
         "images": d.get("item_pics") or [],
+        "all_images": page_facts.image_urls(d),
+        "raw_keys": sorted(d.keys()),
         "skus": skus,
     }
 

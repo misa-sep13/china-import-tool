@@ -147,12 +147,35 @@ def put_result(plan_id: int, body: ResultIn, db: Session = Depends(get_db)):
         raise HTTPException(404, "その枠がシートに見つかりません")
     _ctx, pages = plan_builder.material(research)
     plan = plan_builder.check(dict(body.plan), pages)
+    # 出品原稿に渡す、自社で売る商品の事実。送り直しのときは同じ商品なら読み直さない
+    try:
+        old = json.loads(p.plan or "{}") or {}
+    except ValueError:
+        old = {}
+    if (old.get("facts") or {}).get("text") and old.get("main_url") == plan.get("main_url"):
+        plan["facts"] = old["facts"]
+    else:
+        plan["facts"] = plan_builder.facts_of(plan, pages)
     # クロコが読んだのは今のコメント。古い案かどうかの目印もそれに合わせる
     p.comment = research.get("comment") or ""
     p.status, p.error = "ready", ""
     p.plan = json.dumps(plan, ensure_ascii=False)
     db.commit()
     return {**_out(p), "warnings": plan.get("warnings") or []}
+
+
+@router.post("/{plan_id}/facts")
+def refresh_facts(plan_id: int, db: Session = Depends(get_db)):
+    """1688の画像から、素材・寸法などを読み直して案に入れる（構成は変えない）。"""
+    p = db.query(ProductPlan).filter(ProductPlan.id == plan_id).first()
+    if not p or not p.plan:
+        raise HTTPException(404, "案が見つかりません")
+    plan = json.loads(p.plan)
+    pages = plan_builder.fetch_pages([plan.get("main_url") or ""])
+    plan["facts"] = plan_builder.facts_of(plan, pages)
+    p.plan = json.dumps(plan, ensure_ascii=False)
+    db.commit()
+    return plan["facts"]
 
 
 @router.post("/{plan_id}/applied")

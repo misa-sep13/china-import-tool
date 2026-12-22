@@ -3180,6 +3180,11 @@ if(FIREBASE_CONFIG.databaseURL){
     if(pl){
       const ks = research.kidSetSize || {};
       const sets = Object.keys(ks).filter(k => ks[k] > 1).map(k => k + '：' + ks[k] + '個入り');
+      const pf = pl.facts || {};
+      const pt = pf.title || (((pl.pages || []).find(x => x.url === pl.main_url) || {}).title) || '';
+      if(pt || pf.text) factLines.push(['仕入れる1688の商品：' + pt, pf.text || '',
+        '※ここに無い素材・寸法・重さ・ポケット数は「未確認」です。競合の数値や素材を、自社商品の仕様としてタイトル・5行・指示書に書かないでください。'
+        + '必要なら数値を入れずに書き、確認が要る点として質問に挙げてください。'].filter(Boolean).join('\n'));
       factLines.push(['商品構成（1688の実際の選択肢から組んだもの）：' + (pl.summary || ''),
         sets.length ? '入数：' + sets.join('／') : '',
         (pl.questions || []).length ? 'まだ決まっていない点（決め打ちせず、仮置きと質問で扱う）：\n'

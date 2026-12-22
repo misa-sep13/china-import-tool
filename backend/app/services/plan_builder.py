@@ -92,7 +92,8 @@ def fetch_pages(urls: list) -> list:
                                   "stock_total": sum(stocks) if stocks else None,
                                   "price_range": d.get("price_range") or [],
                                   "location": d.get("location") or ""},
-                      "options": opts, "_skus": d.get("skus") or []})
+                      "options": opts, "_skus": d.get("skus") or [],
+                      "_images": d.get("all_images") or d.get("images") or []})
     return pages
 
 
@@ -254,6 +255,16 @@ def material(research: dict) -> tuple:
     """クロコに渡す材料と、確かめに使う1688のページ（内部用）を返す。"""
     pages = fetch_pages(urls_of(research))
     return context_of(research, pages), pages
+
+
+def facts_of(plan: dict, pages: list) -> dict:
+    """本体に選んだ1688のページから、自社商品の素材・寸法などを読む。"""
+    from app.services import page_facts
+    page = next((p for p in pages if p["url"] == plan.get("main_url") and not p.get("error")), None)
+    if not page:
+        return {"title": "", "text": "", "images": 0, "error": "1688のページが読めません"}
+    return {"title": page.get("title") or "",
+            **page_facts.read(page.get("title") or "", page.get("_images") or [])}
 
 
 def missing_keys(plan) -> list:
