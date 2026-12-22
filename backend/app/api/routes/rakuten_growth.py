@@ -1252,10 +1252,16 @@ def add_action_note(aid: int, body: NoteIn, db: Session = Depends(get_db)):
 
 
 @router.post("/line")
-def growth_line(body: NoteIn):
-    """見回りの結果を社長のLINEへ送る。"""
-    from app.services import secretary_line
+def growth_line(body: NoteIn, db: Session = Depends(get_db)):
+    """見回りの結果を社長のLINEへ送る。
+
+    クロコの「出品原稿：◯件」「商品構成：◯件」は、商品名とSKUの行に置き換える。
+    """
+    from app.services import croco_notice, secretary_line
     if not secretary_line.is_configured():
         raise HTTPException(400, "LINEが未設定です")
-    secretary_line.push(body.text[:4900])
+    text = croco_notice.enrich(db, body.text)
+    if not text:
+        return {"ok": True, "sent": False}   # 別のLINEでもう知らせた内容だけだった
+    secretary_line.push(text[:4900])
     return {"ok": True}
