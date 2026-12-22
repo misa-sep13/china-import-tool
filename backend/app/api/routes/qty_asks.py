@@ -149,6 +149,14 @@ def _ask_notify(ask_id: int, room_id: Optional[str]) -> None:
             bits.append(f"1688単価 {b['unit']}元")
         kids = "\n".join("・" + _kid_label(k) for k in b.get("kids") or [])
         where = f"{_site()}/#/work-status"
+        # 何個から頼めるか・何個から安いか。読めなくても質問は送る
+        try:
+            from app.services import qty_shop
+            shop = qty_shop.lines(qty_shop.shop_of(
+                db, r.research_id or "", b.get("kids") or []))
+        except Exception as e:
+            logger.warning(f"[qty-ask] 1688の条件を読めません: {e}")
+            shop = []
 
         try:
             from app.services import secretary_line
@@ -156,6 +164,7 @@ def _ask_notify(ask_id: int, room_id: Optional[str]) -> None:
                 secretary_line.push(
                     "❓ 初回発注数とVINEの確認\n" + _head(r) + "\n"
                     + kids + ("\n" + "　".join(bits) if bits else "")
+                    + ("\n" + "\n".join(shop) if shop else "")
                     + "\n\n▼ここで答える\n" + where)
         except Exception as e:
             logger.warning(f"[qty-ask] LINEに送れません: {e}")
@@ -167,6 +176,7 @@ def _ask_notify(ask_id: int, room_id: Optional[str]) -> None:
                          _head(r), kids]
                 if bits:
                     lines.append("　／　".join(bits))
+                lines.extend(shop)
                 if b.get("asin"):
                     lines.append(f"競合 https://www.amazon.co.jp/dp/{b['asin']}")
                 lines.append("答えは状況確認シートで入れます。"
@@ -200,6 +210,17 @@ def list_asks(workspace: str = "default", research_id: Optional[str] = None,
                      QtyAsk.order_state.in_(["waiting_master", "stopped"]))
     rows = q.order_by(QtyAsk.id.desc()).limit(100).all()
     return {"items": [_out(r) for r in rows]}
+
+
+@router.get("/{ask_id:int}/shop")
+def shop(ask_id: int, db: Session = Depends(get_db)):
+    """答える前に見る、1688の今の最低ロット・段階価格・在庫。"""
+    from app.services import qty_shop
+    r = db.query(QtyAsk).filter(QtyAsk.id == ask_id).first()
+    if r is None:
+        raise HTTPException(404, "見つかりません")
+    return qty_shop.shop_of(db, r.research_id or "",
+                            _load(r.body).get("kids") or [])
 
 
 # ---------------------------------------------------------------- 答える

@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
 import api from '../api/client'
 import { matchesQuery } from '../searchUtil'
 
@@ -168,6 +168,62 @@ function LoginCodePanel({ cfg, me }) {
 
 
 /**
+ * 入れた数を1688の条件と照らす。合計・今の数で効く単価・注意を返す。
+ * 段階価格と最低ロットは、同じ店で頼む合計（入数込み）で見る。
+ */
+export function qtyCheck(a, v, shop) {
+  const out = { total: 0, price: null, next: null, warns: [] }
+  if (!shop || !shop.kids) return out
+  a.kids.forEach(k => {
+    const sk = shop.kids[k.key || ''] || {}
+    const n = Number((v[k.key || ''] || {}).qty) || 0
+    const pcs = n * (sk.set_size || 1)
+    if (!sk.other_shop) out.total += pcs
+    if (n && sk.stock != null && pcs > sk.stock) {
+      out.warns.push(`${k.label || '本体'}：在庫 ${Number(sk.stock).toLocaleString()}個に対して ${pcs.toLocaleString()}個です`)
+    }
+  })
+  if (!out.total) return out
+  if (shop.min_order > out.total) {
+    out.warns.push(`最低 ${shop.min_order.toLocaleString()}個からの店です（今の合計 ${out.total.toLocaleString()}個）`)
+  }
+  ;(shop.tiers || []).forEach(([q, p]) => {
+    if (out.total >= q) out.price = p
+    else if (!out.next) out.next = [q, p]
+  })
+  return out
+}
+
+function ShopLine({ shop }) {
+  if (!shop || !shop.url) return null
+  return (
+    <div style={{ fontSize: 12, color: C.text, marginBottom: 6 }}>
+      {shop.error ? <span style={{ color: C.warn }}>{shop.error}</span> : (
+        <>
+          最低 {Number(shop.min_order).toLocaleString()}個から
+          {!!(shop.tiers || []).length && '　' + shop.tiers
+            .map(([q, p]) => `${q.toLocaleString()}個〜 ${p}元`).join('　')}
+        </>
+      )}
+      　<a href={shop.url} target="_blank" rel="noreferrer">1688</a>
+    </div>
+  )
+}
+
+function QtyResult({ r }) {
+  if (!r.total) return null
+  return (
+    <div style={{ fontSize: 12, margin: '4px 0' }}>
+      合計 {r.total.toLocaleString()}個
+      {r.price != null && `　単価 ${r.price}元　商品代 ${Math.round(r.total * r.price).toLocaleString()}元`}
+      {r.next && <span style={{ color: C.sub }}>　（あと{(r.next[0] - r.total).toLocaleString()}個で{r.next[1]}元）</span>}
+      {r.warns.map(w => <div key={w} style={{ color: C.bad }}>⚠ {w}</div>)}
+    </div>
+  )
+}
+
+
+/**
  * 「初回発注数とVINEの確認」に答える欄。ゆなさんの画面だけに出す。
  *
  * これまでは外注さんがチャットワークで聞き、ゆなさんが引用返信で数を
@@ -183,6 +239,19 @@ function QtyAskPanel({ cfg }) {
   const [note, setNote] = useState({})
   const [busy, setBusy] = useState(0)
   const [err, setErr] = useState('')
+  const [shops, setShops] = useState({})  // {askId: 1688の今の条件}
+  const asked = useRef({})                // 条件を読みに行った質問（1回だけ）
+
+  // 最低ロット・段階価格・在庫。1688を読むので、質問ごとに1回だけ取る
+  useEffect(() => {
+    items.forEach(a => {
+      if (asked.current[a.id]) return
+      asked.current[a.id] = true
+      api.get(`/qty-asks/${a.id}/shop`, cfg())
+        .then(r => setShops(s => ({ ...s, [a.id]: r.data || {} })))
+        .catch(() => {})
+    })
+  }, [items, cfg])
 
   const load = useCallback(async () => {
     try {
@@ -210,11 +279,13 @@ function QtyAskPanel({ cfg }) {
   const send = async (a) => {
     // 答えるとそのまま発注される。お金が動くので、数を並べて確かめる
     const v = val[a.id] || {}
+    const check = qtyCheck(a, v, shops[a.id]).warns
     const lines = a.kids.map(k => {
       const c = v[k.key || ''] || {}
       return `・${k.label || '本体'}　${c.qty ? c.qty + '個' : '0個（頼まない）'}${c.vine ? '・VINE' : ''}`
     })
     if (!window.confirm(`${a.sku || ''} ${a.name}\n${lines.join('\n')}\n\n`
+      + (check.length ? '⚠ ' + check.join('\n⚠ ') + '\n\n' : '')
       + 'この数でタオタロウへ初回発注します。よろしいですか？\n'
       + '（商品マスタ登録がまだなら、済んだ時点で発注されます）')) return
     setBusy(a.id); setErr('')
@@ -283,7 +354,9 @@ function QtyAskPanel({ cfg }) {
             {a.asin && (<>　<a href={`https://www.amazon.co.jp/dp/${a.asin}`}
               target="_blank" rel="noreferrer">競合</a></>)}
           </div>
+          <ShopLine shop={shops[a.id]} />
           {a.kids.map(k => {
+            const sk = ((shops[a.id] || {}).kids || {})[k.key || '']
             const cur = ((val[a.id] || {})[k.key || '']) || {}
             return (
               <div key={k.key || '_'} style={{ display: 'flex', gap: 8,
@@ -303,9 +376,17 @@ function QtyAskPanel({ cfg }) {
                     onChange={e => setKid(a.id, k.key || '', { vine: e.target.checked })} />
                   VINE
                 </label>
+                {sk && (
+                  <span style={{ fontSize: 11, color: sk.found ? C.sub : C.warn }}>
+                    {!sk.found ? '在庫は確認できません（中国語名が選択肢に当たりません）'
+                      : `在庫 ${sk.stock == null ? '不明' : Number(sk.stock).toLocaleString()}`}
+                    {sk.set_size > 1 ? `・1商品に${sk.set_size}個入り` : ''}
+                  </span>
+                )}
               </div>
             )
           })}
+          <QtyResult r={qtyCheck(a, val[a.id] || {}, shops[a.id])} />
           <input value={note[a.id] || ''} placeholder="タオタロウへの備考（任意）例：圧縮して3.3cm以下に"
             onChange={e => setNote(n => ({ ...n, [a.id]: e.target.value }))}
             style={{ width: '100%', boxSizing: 'border-box', padding: '4px 8px',
