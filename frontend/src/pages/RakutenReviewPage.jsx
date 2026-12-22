@@ -78,7 +78,7 @@ export default function RakutenReviewPage() {
         phone3: ship.phone3,
         campaign_code: inq.selected_campaign || inq.detected_campaign || '',
         campaign_name: '',
-        quantity: 1,
+        quantity: Math.max(1, Number(inq.quantity) || 1),
         inquiry_message: inq.message,
         buyer_name: addr.buyer?.name || '',
         buyer_differs: addr.buyer_differs || false,
@@ -180,9 +180,22 @@ export default function RakutenReviewPage() {
 }
 
 
+// お客様の本文に「2つ」のような複数個の言い回しがあるか。
+//
+// プレゼントを2つ頼む方がまれにいる。別々の商品ならキャンペーン判定が
+// 2つ当たって未選択になるので気づけるが、同じ商品を2つだと候補が1つしか
+// 当たらず、そのまま1個で登録されてしまう。
+//
+// 数は自動で決めない。「2つ購入したので、ポーチを2つお願いします」の
+// ように買った数と欲しい数が同じ文に出るので、機械的に拾うと今度は黙って
+// 2個送ることになる。見落とさないための印だけ出して、数は人が決める。
+const MULTI_RE = /(?:[2-9２-９]|[二三四五六七八九])\s*(?:つ|個|点|コ|ヶ|枚|本|セット)|[×xX✕]\s*[2-9２-９]/
+const looksMultiple = (msg) => MULTI_RE.test(msg || '')
+
 // ── 問い合わせ取得タブ ──
 function InquiriesTab({ days, setDays, reviewOnly, setReviewOnly, inquiriesMut, registerMut, campaigns, completeMut, templates }) {
   const [localCampaigns, setLocalCampaigns] = useState({})
+  const [localQty, setLocalQty] = useState({})
   const [expandedMsg, setExpandedMsg] = useState(null)
   const [detailInq, setDetailInq] = useState(null)
   const [detailAutoTemplate, setDetailAutoTemplate] = useState(false)
@@ -342,6 +355,9 @@ function InquiriesTab({ days, setDays, reviewOnly, setReviewOnly, inquiriesMut, 
               <tbody>
                 {inquiries.map(inq => {
                   const campaign = localCampaigns[inq.inquiry_number] || inq.detected_campaign || inq.reply_campaign || ''
+                  const qty = localQty[inq.inquiry_number] ?? 1
+                  // 「2つ」と書いてあるのに1個のままなら、登録前に気づけるようにする
+                  const multiWarn = !inq.already_registered && looksMultiple(inq.message) && qty === 1
                   return (
                     <tr key={inq.inquiry_number} style={{ background: rowBg(inq) }}>
                       <td style={{ fontSize: 11, whiteSpace: 'nowrap' }}>
@@ -417,6 +433,25 @@ function InquiriesTab({ days, setDays, reviewOnly, setReviewOnly, inquiriesMut, 
                                 ⚠ 本文からの判定と違います。要確認
                               </div>
                             )}
+                            <div style={{ display: 'flex', alignItems: 'center', gap: 4, marginTop: 4 }}>
+                              <span style={{ fontSize: 10, color: '#64748b' }}>個数</span>
+                              <input
+                                type="number" min={1} max={20} value={qty}
+                                onChange={e => setLocalQty(prev => ({
+                                  ...prev,
+                                  [inq.inquiry_number]: Math.max(1, Math.min(20, Number(e.target.value) || 1)),
+                                }))}
+                                style={{
+                                  width: 48, fontSize: 11, padding: '1px 4px',
+                                  border: multiWarn ? '2px solid #d97706' : undefined,
+                                }}
+                              />
+                            </div>
+                            {multiWarn && (
+                              <div style={{ fontSize: 10, color: '#b45309', fontWeight: 700, marginTop: 2 }}>
+                                ⚠ 本文に複数個の指定。個数を確認
+                              </div>
+                            )}
                           </>
                         )}
                       </td>
@@ -426,7 +461,12 @@ function InquiriesTab({ days, setDays, reviewOnly, setReviewOnly, inquiriesMut, 
                             <button
                               className="btn btn-primary"
                               style={{ fontSize: 11, padding: '2px 8px' }}
-                              onClick={() => registerMut.mutate({ ...inq, selected_campaign: campaign })}
+                              onClick={() => {
+                                if (multiWarn && !window.confirm(
+                                  '本文に「2つ」などの指定があります。個数1で登録しますか？'))
+                                  return
+                                registerMut.mutate({ ...inq, selected_campaign: campaign, quantity: qty })
+                              }}
                               disabled={registerMut.isPending}
                             >
                               登録
