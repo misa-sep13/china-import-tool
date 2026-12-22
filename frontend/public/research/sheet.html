@@ -11665,6 +11665,7 @@ if(FIREBASE_CONFIG.databaseURL){
     scheduleSave();
     try{ redrawResearch(String(research.id)); }catch(e){}
   }
+  const STOCK_TRIED = new Set();
   function catchUpStock(){
     if(!API_BASE) return;
     (state.researches || []).forEach(r => {
@@ -11675,7 +11676,14 @@ if(FIREBASE_CONFIG.databaseURL){
          && stockKey(r).split('|').every(u => pl.no_stock_urls.indexOf(u) >= 0)){
         stopNoStock(r); return;
       }
-      if(!r.waitStock || r.waitStock === stockKey(r) || !has1688(r)) return;
+      // 止めた印が保存されないまま、別の端末でURLが入れ替わることもある。前の構成が在庫なしの店の
+      // ままで、在庫なしと分かっていないURLが入っていれば、入れ替わったとみなす
+      const swapped = pl && (pl.no_stock_urls || []).indexOf(pl.main_url) >= 0
+        && stockKey(r).split('|').some(u => u && pl.no_stock_urls.indexOf(u) < 0);
+      if((r.waitStock ? r.waitStock === stockKey(r) : !swapped) || !has1688(r)) return;
+      const tried = r.id + '|' + stockKey(r);   // 頼めなかったとき、1分ごとに繰り返さない
+      if(STOCK_TRIED.has(tried)) return;
+      STOCK_TRIED.add(tried);
       delete r.waitStock; delete r.planStage;
       if((r.titleParent || '').trim() || (r.kwDraft || '').trim()) r.redoAfterPlan = true;
       scheduleSave();
@@ -12150,8 +12158,11 @@ if(FIREBASE_CONFIG.databaseURL){
   function applyPlan(research, p){
     const plan = p.plan || {};
     const vs = plan.variants || [];
-    if(plan.main_url && (!(research.mainUrl || '').trim()
-       || (plan.no_stock_urls || []).indexOf((research.mainUrl || '').trim()) >= 0)) research.mainUrl = plan.main_url;
+    const oldUrl = (research.mainUrl || '').trim();
+    if(plan.main_url && (!oldUrl || (plan.no_stock_urls || []).indexOf(oldUrl) >= 0)){
+      if(oldUrl && oldUrl !== plan.main_url) research.cnName = '';   // 前の店の選択肢の名前は使えない
+      research.mainUrl = plan.main_url;
+    }
     if(vs.length){
       const base = titleWithoutColor(research.titleParent);
       const old = (research.titleChildren || []).filter(c => c && typeof c === 'object');

@@ -118,6 +118,8 @@ def context_of(research: dict, pages: list) -> dict:
         })
     return {
         "comment": research.get("comment") or "",
+        # シートの「商品補足」。売る色をここに書くことがある
+        "product_note": research.get("imgNote") or "",
         "research_title": research.get("title") or "",
         "title_parent": research.get("titleParent") or "",
         "diff_points": research.get("diffPoints") or "",
@@ -178,7 +180,9 @@ RULES = """あなたは中国輸入のAmazon物販で、商品構成を組む担
    ・選択肢名が変だという理由で cn を空にしない。questions に「店に聞くか」「別の店を探すか」は書かない
    ・気になる点（在庫が少ない・選択肢名が変など）は notes に1行で書くだけにする
 12. pages_1688 の no_stock が true のページは在庫を持たない店。no_stock が false の店がほかにあれば、
-   必ずそちらを main_url に選ぶ（規則10の比べ方より先）"""
+   必ずそちらを main_url に選ぶ（規則10の比べ方より先）
+13. product_note（商品補足）に色・サイズ・種類の指定があれば、コメントと同じ社長の指示として扱う。
+   書いてある色だけを子にし、ほかの色は足さない。中国語で書かれていたら、その選択肢を cn にする"""
 
 SCHEMA = {
     "type": "object",
