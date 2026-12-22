@@ -8,6 +8,7 @@
 1商品あたり1〜数円のAPI利用料がかかる（ゆなさん了承済み）。
 """
 import base64
+import json
 import logging
 import os
 import re
@@ -17,7 +18,8 @@ import httpx
 log = logging.getLogger("page_facts")
 
 MODEL = "claude-haiku-5-5"
-MAX_IMAGES = 8
+MAX_IMAGES = 14
+MAX_TOTAL = 12_000_000      # Renderは512MB。画像をためすぎない
 MAX_BYTES = 3_500_000
 TYPES = ("image/jpeg", "image/png", "image/webp", "image/gif")
 
@@ -48,17 +50,44 @@ def image_urls(raw: dict) -> list:
     return out
 
 
-def _load(urls: list) -> list:
+def attributes(raw) -> str:
+    """1688の商品属性の表を「材质：绒布」の形の行にする。届く形が決まっていないので広めに受ける。"""
+    if isinstance(raw, str):
+        try:
+            raw = json.loads(raw)
+        except ValueError:
+            return raw.strip()[:1500]
+    if isinstance(raw, dict):
+        raw = [{"name": k, "value": v} for k, v in raw.items()]
     out = []
+    for x in raw or []:
+        if isinstance(x, dict):
+            k = next((x[n] for n in ("name_trans", "name", "attributeName", "key", "attr_name") if x.get(n)), "")
+            v = next((x[n] for n in ("value_trans", "value", "attributeValue", "val", "attr_value") if x.get(n)), "")
+            if k == "" and v == "" and len(x) == 1:
+                k, v = next(iter(x.items()))
+            if isinstance(v, (list, tuple)):
+                v = "、".join(str(i) for i in v)
+            line = f"{k}：{v}" if k and v else ""
+        else:
+            line = str(x)
+        if line and line not in out:
+            out.append(line)
+    return "\n".join(out)[:1500]
+
+
+def _load(urls: list) -> list:
+    out, total = [], 0
     with httpx.Client(timeout=15, follow_redirects=True) as c:
         for u in urls:
-            if len(out) >= MAX_IMAGES:
+            if len(out) >= MAX_IMAGES or total >= MAX_TOTAL:
                 break
             try:
                 r = c.get(u)
                 kind = r.headers.get("content-type", "").split(";")[0].strip().lower()
                 if r.status_code != 200 or kind not in TYPES or len(r.content) > MAX_BYTES:
                     continue
+                total += len(r.content)
                 out.append({"type": "image", "source": {
                     "type": "base64", "media_type": kind,
                     "data": base64.b64encode(r.content).decode()}})

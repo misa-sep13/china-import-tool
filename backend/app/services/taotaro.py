@@ -677,6 +677,8 @@ def goods_detail(url: str) -> dict:
         "images": d.get("item_pics") or [],
         "all_images": page_facts.image_urls(d),
         "raw_keys": sorted(d.keys()),
+        "attributes": page_facts.attributes(d.get("product_attribute")),
+        "attributes_raw": d.get("product_attribute"),
         "skus": skus,
     }
 

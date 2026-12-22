@@ -93,6 +93,7 @@ def fetch_pages(urls: list) -> list:
                                   "price_range": d.get("price_range") or [],
                                   "location": d.get("location") or ""},
                       "options": opts, "_skus": d.get("skus") or [],
+                      "_attrs": d.get("attributes") or "",
                       "_images": d.get("all_images") or d.get("images") or []})
     return pages
 
@@ -263,7 +264,7 @@ def facts_of(plan: dict, pages: list) -> dict:
     page = next((p for p in pages if p["url"] == plan.get("main_url") and not p.get("error")), None)
     if not page:
         return {"title": "", "text": "", "images": 0, "error": "1688のページが読めません"}
-    return {"title": page.get("title") or "",
+    return {"title": page.get("title") or "", "attrs": page.get("_attrs") or "",
             **page_facts.read(page.get("title") or "", page.get("_images") or [])}
 
 
