@@ -6,7 +6,7 @@
 並びはサーバー側で持つ。画面に書くと、巡回に足したのに一覧へ
 書き忘れる（逆も起きる）。
 """
-from fastapi import APIRouter, Depends
+from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel
 from sqlalchemy.orm import Session
 
@@ -313,6 +313,16 @@ def reconcile_now(db: Session = Depends(get_db)):
     """記録と実物の突き合わせを今すぐ見る（知らせない）。"""
     from app.services import reconcile_watch
     return {"labels": reconcile_watch.LABELS, "items": reconcile_watch.find(db)}
+
+
+@router.get("/taotaro-inquiries")
+def taotaro_inquiries(days: int = 7):
+    """タオタロウの問い合わせメールを見る（知らせない・既読にしない）。"""
+    from app.services import permit_mail, taotaro_inquiry
+    try:
+        return {"items": taotaro_inquiry.read_mails(days=min(max(days, 1), 60))}
+    except permit_mail.PermitMailError as e:
+        raise HTTPException(502, str(e))
 
 
 @router.post("/reconcile/notify")

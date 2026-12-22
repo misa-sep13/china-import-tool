@@ -825,6 +825,16 @@ def match_sku(skus: list, color: str, size: str, spec: str = "") -> dict:
     if not tries or not skus:
         return None
 
+    # 仕様が、ある選択肢の原文と丸ごと同じなら、それに決める。
+    # 色と規格が同じ言葉（「无现货 / 无现货」と「无现货 / 样品专拍」）だと、
+    # 断片ごとに見る下の探し方では、どれにも当たって1つに決まらない
+    if spec:
+        whole = [s for s in skus if s.get("label_raw") and _norm("".join(
+            p.split(":", 1)[-1].split("：", 1)[-1]
+            for p in str(s["label_raw"]).split(" / "))) == _norm(spec)]
+        if len(whole) == 1:
+            return whole[0]
+
     # 訳と原文の両方を候補にする。どちらかで当たればよい
     labels = []
     for s in skus:
