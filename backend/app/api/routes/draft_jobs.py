@@ -124,6 +124,13 @@ def request(body: RequestIn, db: Session = Depends(get_db)):
         raise HTTPException(400, "プロンプトが空です")
     if len(prompt) > MAX_PROMPT:
         raise HTTPException(400, f"プロンプトが長すぎます（{len(prompt):,}文字）")
+    if kind == "step1":
+        from app.api.routes.product_plans import _sheet
+        from app.services import plan_builder, stock_gate
+        research = plan_builder.research_of(_sheet(db), body.research_id)
+        stop = stock_gate.check(db, research) if research else ""
+        if stop:
+            raise HTTPException(409, stop)
     chain = None
     if body.chain:
         c = {k: v for k, v in body.chain.items() if k in ("step2", "step3") and isinstance(v, str) and v.strip()}

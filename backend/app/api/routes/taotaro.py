@@ -797,7 +797,7 @@ def debug_goods(url: str):
     return {
         "title": d.get("title"), "title_trans": d.get("title_trans"),
         "product_id": d.get("product_id"),
-        "raw_keys": d.get("raw_keys"),
+        "raw_keys": d.get("raw_keys"), "synced_at": d.get("synced_at"),
         "attributes": d.get("attributes"),
         "attributes_raw": str(d.get("attributes_raw"))[:1500], "image_count": len(d.get("all_images") or []),
         "min_order_quantity": d.get("min_order_quantity"),

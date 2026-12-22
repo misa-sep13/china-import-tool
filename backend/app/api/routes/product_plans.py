@@ -17,7 +17,7 @@ from sqlalchemy.orm import Session
 from app.core.database import get_db
 from app.models.amazon_research import AmazonResearchSheet
 from app.models.product_plan import ProductPlan
-from app.services import amazon_listing_sync as sync
+from app.services import amazon_listing_sync as sync, stock_gate
 from app.services import plan_builder
 
 logger = logging.getLogger(__name__)
@@ -104,6 +104,9 @@ def build(research_id: str, db: Session = Depends(get_db)):
     # コメントが空でもよい（採用時の自動の頼み）。そのときは競合と1688から初回の構成を提案させる
     if not plan_builder.urls_of(research):
         raise HTTPException(400, "1688のURLが入っていません")
+    stop = stock_gate.check(db, research)
+    if stop:
+        raise HTTPException(409, stop)
     cur = _latest(db, research_id)
     if cur and cur.status == "waiting":
         cur.comment = research.get("comment") or ""   # 待ちのあいだに直したコメントで組む
@@ -173,6 +176,7 @@ def refresh_facts(plan_id: int, db: Session = Depends(get_db)):
     plan = json.loads(p.plan)
     pages = plan_builder.fetch_pages([plan.get("main_url") or ""])
     plan["facts"] = plan_builder.facts_of(plan, pages)
+    plan["no_stock_urls"] = [x["url"] for x in pages if x.get("no_stock")]
     p.plan = json.dumps(plan, ensure_ascii=False)
     db.commit()
     return plan["facts"]

@@ -70,6 +70,7 @@ def option_of(sku: dict) -> str:
 
 
 def fetch_pages(urls: list) -> list:
+    from app.services import stock_gate
     pages = []
     for u in urls:
         try:
@@ -93,6 +94,9 @@ def fetch_pages(urls: list) -> list:
                                   "price_range": d.get("price_range") or [],
                                   "location": d.get("location") or ""},
                       "options": opts, "_skus": d.get("skus") or [],
+                      # 在庫を持たない（受注生産の）店。ほかに在庫のある店があればそちらを選ばせる
+                      "no_stock": stock_gate.no_stock(d.get("attributes") or "",
+                                                      [o["option"] for o in opts]),
                       "_attrs": d.get("attributes") or "",
                       "_images": d.get("all_images") or d.get("images") or []})
     return pages
@@ -172,7 +176,9 @@ RULES = """あなたは中国輸入のAmazon物販で、商品構成を組む担
    ・1688の選択肢名は「无现货（定制可咨询客服）」「现货」「默认」のように変な名前でも、普通に注文できる選択肢として扱う
    ・「样品」「拿样」「サンプル」など見本だけの選択肢は、本体として選ばない。ほかに選択肢が無いときだけ選び、notes に書く
    ・選択肢名が変だという理由で cn を空にしない。questions に「店に聞くか」「別の店を探すか」は書かない
-   ・気になる点（在庫が少ない・選択肢名が変など）は notes に1行で書くだけにする"""
+   ・気になる点（在庫が少ない・選択肢名が変など）は notes に1行で書くだけにする
+12. pages_1688 の no_stock が true のページは在庫を持たない店。no_stock が false の店がほかにあれば、
+   必ずそちらを main_url に選ぶ（規則10の比べ方より先）"""
 
 SCHEMA = {
     "type": "object",
@@ -245,6 +251,7 @@ def check(plan: dict, pages: list) -> dict:
         a["qty"] = max(1, int(a.get("qty") or 1))
         a["pack_size"] = max(1, int(a.get("pack_size") or 1))
     plan["warnings"] = warns
+    plan["no_stock_urls"] = [p["url"] for p in pages if p.get("no_stock")]
     plan["pages"] = [{"url": p["url"], "title": p.get("title") or "",
                       "error": p.get("error") or "",
                       "options": len(p.get("options") or [])} for p in pages]
