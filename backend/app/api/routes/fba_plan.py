@@ -1807,7 +1807,8 @@ class SendPackingIn(BaseModel):
 # 配送（SPD・自社手配の配送業者）→ 納品予定の期間 → 輸送箱ラベル までを
 # この順に一度で行う。途中で止まったら、どこまで済んだかを返す。
 
-def _ship_all_items(sid: int, db: Session, qty_override: Optional[dict] = None) -> dict:
+def _ship_all_items(sid: int, db: Session, qty_override: Optional[dict] = None,
+                    box_override: Optional[dict] = None) -> dict:
     """便の箱から、納品プランに入れるSKUと数（セット数）を組み立てる。
 
     qty_override は {SKU: 実際に入っている数}。タオタロウでは見かけの数量を
@@ -1815,11 +1816,47 @@ def _ship_all_items(sid: int, db: Session, qty_override: Optional[dict] = None) 
     送る等）は、箱の情報が注文の数のまま出てくる。画面で直した数を箱に当てる。
     その商品が1つの箱にしか無いときだけ当てられる（複数の箱だと、どの箱を
     減らすか決められないため）。
+
+    box_override は {SKU: 箱番号}。タオタロウが箱番号を入れ忘れると、
+    2箱あるのに全部が箱1に入った形で出てくる（便729102）。そのまま送ると
+    1箱ぶんのラベルしか出ず、もう1箱が受領されない。どの箱に入っているかを
+    こちらで指定して直す。
     """
     import copy
     packed = packing(sid, "auto", db)
     boxes = copy.deepcopy(packed.get("boxes") or [])
     override_problems = []
+
+    # 箱の入れ替えを先にする（数を直すのは、どの箱に何があるかが
+    # 決まってからのほうが素直）
+    for sku, bno in (box_override or {}).items():
+        try:
+            bno = int(bno)
+        except (TypeError, ValueError):
+            continue
+        dest = next((b for b in boxes
+                     if str(b.get("box_no")) == str(bno)), None)
+        if dest is None:
+            override_problems.append(f"{sku}：箱{bno} がありません")
+            continue
+        moved = []
+        for b in boxes:
+            if b is dest:
+                continue
+            keep = []
+            for it in (b.get("items") or []):
+                if (it.get("sku") or "") == sku:
+                    moved.append(it)
+                else:
+                    keep.append(it)
+            b["items"] = keep
+        if not moved:
+            # もともと行き先の箱にある（直す必要がなかった）なら、それでよい
+            if not any((it.get("sku") or "") == sku
+                       for it in (dest.get("items") or [])):
+                override_problems.append(f"{sku} は箱に見当たりません")
+            continue
+        dest.setdefault("items", []).extend(moved)
     for sku, want in (qty_override or {}).items():
         try:
             want = int(want)
@@ -1894,6 +1931,8 @@ class ShipAllIn(BaseModel):
     ready_date: str   # 出荷できる日（YYYY-MM-DD）
     # 画面で直した数 {SKU: 実際に入っている数}。インボイスで減らしてもらった便用
     qty: Optional[dict] = None
+    # 画面で直した箱 {SKU: 箱番号}。タオタロウが箱番号を入れ忘れた便用
+    box_of: Optional[dict] = None
     # 二重に作ってしまったとき用。本当にもう1つ作ると決めたときだけ true
     again: bool = False
 
@@ -1930,7 +1969,7 @@ def _running_job_for(sid: int) -> Optional[str]:
 @router.post("/ship-all/preview")
 def ship_all_preview(req: ShipAllIn, db: Session = Depends(get_db)):
     """まとめて送る前の確認。何をいくつ・何箱で送るか。Amazonには何もしない。"""
-    d = _ship_all_items(req.sid, db, req.qty)
+    d = _ship_all_items(req.sid, db, req.qty, req.box_of)
     problems = list(d.get("override_problems") or [])
     if not d["boxes"]:
         problems.append("インボイスから箱が読めませんでした（まだインボイスができていないかもしれません）")
@@ -2037,7 +2076,8 @@ def ship_all_cancel_plan(req: ShipAllIn):
     return {"ok": True, "plan_id": pid}
 
 
-def _run_ship_all(job_id: str, sid: int, ready_date: str, qty_override: Optional[dict] = None):
+def _run_ship_all(job_id: str, sid: int, ready_date: str, qty_override: Optional[dict] = None,
+                  box_override: Optional[dict] = None):
     from app.services import amazon_api as amz
     db = SessionLocal()
     steps = []
@@ -2053,7 +2093,7 @@ def _run_ship_all(job_id: str, sid: int, ready_date: str, qty_override: Optional
 
     plan_id = ""
     try:
-        d = _ship_all_items(sid, db, qty_override)
+        d = _ship_all_items(sid, db, qty_override, box_override)
         if not d["boxes"] or not d["items"]:
             return fail("送る箱・商品がありません（インボイスを確認してください）")
         if d["unknown"] or d["no_fnsku"] or d["missing_size"] or d.get("override_problems"):
@@ -2328,7 +2368,8 @@ def ship_all_start(req: ShipAllIn, background_tasks: BackgroundTasks):
     with _jobs_lock:
         _jobs[job_id] = {"status": "running", "result": None, "error": None,
                          "steps": [], "started_at": time.time(), "sid": req.sid}
-    background_tasks.add_task(_run_ship_all, job_id, req.sid, req.ready_date, req.qty)
+    background_tasks.add_task(_run_ship_all, job_id, req.sid, req.ready_date,
+                              req.qty, req.box_of)
     return {"job_id": job_id}
 
 
