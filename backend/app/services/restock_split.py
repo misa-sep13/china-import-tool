@@ -632,15 +632,67 @@ def rakuten_need(db, skus: set, lt_sea: int) -> dict:
     return out
 
 
+def siblings_of(db, skus: set) -> dict:
+    """同じ仕入れ品から作る、別の売り方のSKUを探す。{倉庫のSKU: [兄弟SKU, ...]}
+
+    歯ブラシスタンドは「スタンドのみ（a021_stand）」と「チューブ絞り
+    セット（a021_stand_tube_squeezer）」の2通りで売っている。本体は
+    同じ物なので、倉庫の在庫はどちらにも回せる。ところが画面には
+    倉庫在庫を持っている側しか出ず、もう一方のFBA在庫が見えないので、
+    どちらに回すか決められなかった。
+
+    同じ仕入れページ・同じ仕様で、付属品ではなく、出品しているもの
+    （ASINがある）を兄弟とする。仕様が違うチューブ絞り本体
+    （a021_squeezer）は兄弟に入らない。
+    """
+    from app.services.accessories import _offer
+
+    rows = [p for p in db.query(Product).filter(Product.is_active == True).all()
+            if not p.is_component and (p.buy_url or "").strip()
+            and (p.asin or "").strip()]
+    by_key: dict = {}
+    for p in rows:
+        by_key.setdefault((_offer(p.buy_url), _norm(p.spec)), []).append(p.sku)
+    out = {}
+    for sku in skus:
+        me = next((p for p in rows if p.sku == sku), None)
+        if me is None:
+            continue
+        mates = [x for x in by_key.get((_offer(me.buy_url), _norm(me.spec)), [])
+                 if x != sku]
+        if mates:
+            out[sku] = sorted(mates)
+    return out
+
+
 def split(stock: dict, plan_items: list, lt_sea: int, lt_air: int,
-          target_days: int, rakuten: Optional[dict] = None) -> list:
+          target_days: int, rakuten: Optional[dict] = None,
+          siblings: Optional[dict] = None) -> list:
     """倉庫の在庫を航空便・船便・倉庫に振り分ける。
 
     stock: warehouse_stock() の戻り値
     plan_items: 納品プランの計算結果（日販・FBA在庫を持っている）
     rakuten: 楽天でも売っている商品の取り置き数
+    siblings: 同じ本体を使う別の売り方のSKU（siblings_of の戻り値）
     """
     by_sku = {it["sku"]: it for it in plan_items}
+    siblings = siblings or {}
+
+    def _mate(msku: str) -> dict:
+        """兄弟1件を、本体の行と同じ形で返す。倉庫の在庫は本体の行で
+        振り分けるので、こちらには便の数を入れない（同じ山を2回数えない）。"""
+        m = by_sku.get(msku) or {}
+        md = float(m.get("daily") or 0) * float(m.get("growth") or 1)
+        mf = int(m.get("fba_available") or 0)
+        mi = int(m.get("fba_inbound") or 0) + int(m.get("fba_processing") or 0)
+        return {
+            "sku": msku,
+            "name": m.get("name") or "",
+            "daily": round(md, 2),
+            "fba_available": mf,
+            "fba_inbound": int(m.get("fba_inbound") or 0),
+            "fba_days": int((mf + mi) / md) if md > 0 else None,
+        }
     rakuten = rakuten or {}
     out = []
     for sku, s in stock.items():
@@ -707,6 +759,8 @@ def split(stock: dict, plan_items: list, lt_sea: int, lt_air: int,
             "free_days_left": left,
             # 無料保管が切れそうなのに倉庫へ残す。放っておくと保管料になる
             "warn_storage": bool(keep > 0 and left is not None and left <= WARN_DAYS),
+            # 同じ本体を使う別の売り方。この倉庫在庫はどちらにも回せる
+            "siblings": [_mate(x) for x in siblings.get(sku, [])],
         })
     out.sort(key=lambda x: (x["free_days_left"] is None,
                             x["free_days_left"] if x["free_days_left"] is not None else 0))

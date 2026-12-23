@@ -2993,8 +2993,19 @@ def restock_split(db: Session = Depends(get_db)):
 
     # 日販とFBA在庫は、納品プランと同じ計算をそのまま使う（二重に持たない）
     skus = set(stock.keys())
+    # 同じ本体を別の売り方で出しているSKU（歯ブラシスタンドの「のみ」と
+    # 「チューブ絞りセット」）も一緒に計算する。倉庫の在庫はどちらにも
+    # 回せるのに、倉庫在庫を持っている側しか画面に出ていなかった
+    try:
+        mates = rs.siblings_of(db, skus)
+    except Exception as e:
+        logger.warning(f"[restock-split] 別の売り方を調べられません: {e}")
+        mates = {}
+    want = set(skus)
+    for xs in mates.values():
+        want.update(xs)
     prods = [p for p in db.query(Product)
-             .filter(Product.is_active == True).all() if p.sku in skus]
+             .filter(Product.is_active == True).all() if p.sku in want]
     items = _plan_rows(db, prods, ps, cs)
 
     # 同じSKUで楽天にも出している商品は、中国の在庫が1つの山になる。
@@ -3009,7 +3020,7 @@ def restock_split(db: Session = Depends(get_db)):
         set_short = [{"error": f"セット組みの確認ができませんでした（{e}）"}]
 
     return {
-        "items": rs.split(stock, items, lt_sea, lt_air, target, rk),
+        "items": rs.split(stock, items, lt_sea, lt_air, target, rk, mates),
         "lt_sea": lt_sea, "lt_air": lt_air, "target_days": target,
         "rakuten_count": len(rk),
         "set_short": set_short,

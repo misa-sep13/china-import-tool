@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from 'react'
+import { Fragment, useCallback, useEffect, useState } from 'react'
 import api from '../api/client'
 import { matchesQuery } from '../searchUtil'
 
@@ -808,7 +808,8 @@ export default function CreateSendOrder({ onCreated, channel = 'amazon' } = {}) 
             const d = daysAgo(r.arrived_at)
             const spec = (r.sku_props || []).map(p => p.value).join(' / ')
             return (
-              <tr key={r.oid} style={{ background: picked.has(r.oid) ? '#eff6ff' : '#fff' }}>
+              <Fragment key={r.oid}>
+              <tr style={{ background: picked.has(r.oid) ? '#eff6ff' : '#fff' }}>
                 <td style={td}>
                   <input type="checkbox" checked={picked.has(r.oid)}
                     onChange={() => toggle(r.oid)} />
@@ -949,6 +950,50 @@ export default function CreateSendOrder({ onCreated, channel = 'amazon' } = {}) 
                     : <span style={{ fontSize: 11, color: '#cbd5e1' }}>—</span>}
                 </td>
               </tr>
+              {/* 同じ本体を別の売り方でも出している商品（歯ブラシスタンドの
+                  「のみ」と「チューブ絞りセット」）。倉庫の在庫はどちらにも
+                  回せるので、もう一方のFBA在庫と日販も同じ形で並べる。
+                  便の数は本体の行で決めるので、こちらには入れない */}
+              {(rec?.siblings || []).map(m => (
+                <tr key={r.oid + ':' + m.sku} style={{ background: '#fafafa' }}>
+                  <td style={td}></td>
+                  <td style={td}>
+                    <div style={{ display: 'flex', gap: 8, alignItems: 'center' }}>
+                      <span style={{ width: 40, flex: '0 0 40px', textAlign: 'right',
+                        color: '#cbd5e1' }}>└</span>
+                      <div style={{ minWidth: 0 }}>
+                        <div style={{ fontSize: 13, fontWeight: 600, color: C.text }}
+                          title={m.name}>{shortName(m.name)}</div>
+                        <div style={{ fontSize: 11, color: C.sub, marginTop: 2 }}>
+                          <span style={{ fontSize: 10, padding: '1px 5px', borderRadius: 4,
+                            background: '#ede9fe', color: '#5b21b6', marginRight: 5 }}>別の売り方</span>
+                          <b style={{ color: C.text }}>{m.sku}</b>
+                          <span>　同じ本体。倉庫の在庫はこちらにも回せます</span>
+                        </div>
+                      </div>
+                    </div>
+                  </td>
+                  <td style={{ ...td, textAlign: 'right', color: '#cbd5e1' }}>—</td>
+                  <td style={{ ...td, color: '#cbd5e1' }}>—</td>
+                  {chan === 'amazon' && (
+                    <td style={{ ...td, whiteSpace: 'nowrap' }}>
+                      <div style={{ fontWeight: 700,
+                        color: m.fba_available > 0 ? C.text : C.bad }}>
+                        受領済 {m.fba_available ?? 0}個
+                      </div>
+                      {m.fba_inbound > 0 && (
+                        <div style={{ color: '#7c3aed' }}>納品中 {m.fba_inbound}個</div>
+                      )}
+                    </td>
+                  )}
+                  <td style={{ ...td, whiteSpace: 'nowrap' }}>
+                    <div style={{ fontSize: 10, color: C.sub }}>
+                      日販 {m.daily}　FBA在庫 {m.fba_days === null ? '—' : `${m.fba_days}日分`}
+                    </div>
+                  </td>
+                </tr>
+              ))}
+              </Fragment>
             )
           })}
           {!shown.length && (
