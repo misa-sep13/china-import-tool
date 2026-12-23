@@ -1,4 +1,4 @@
-import { Fragment, useCallback, useEffect, useState } from 'react'
+import { Fragment, useCallback, useEffect, useRef, useState } from 'react'
 import api from '../api/client'
 import { matchesQuery } from '../searchUtil'
 
@@ -715,6 +715,12 @@ export default function CreateSendOrder({ onCreated, channel = 'amazon' } = {}) 
   const remarkPreview = [opts?.always_remark, wayDef?.note, fullNote]
     .filter(Boolean).join('　')
 
+  // 送るボタンは画面の下に貼り付いているので、一覧の途中で押すと
+  // 結果が画面の外になる。結果のところまで動かす
+  const resultRef = useRef(null)
+  const showResult = () => setTimeout(() =>
+    resultRef.current?.scrollIntoView({ block: 'center' }), 50)
+
   const submit = async () => {
     if (!picked.size || !way || !addrId || blocked || checking || badUse.length) return
     // 長い備考は途中で切れて送られる。数の指示が欠けるので止める
@@ -739,10 +745,10 @@ export default function CreateSendOrder({ onCreated, channel = 'amazon' } = {}) 
       if (r.data?.sid && onCreated) onCreated(r.data.sid)
       setPicked(new Set())
       setUseQty({})
-      load()
+      load().then(showResult)     // 送った注文が消えて位置がずれるので、もう一度
     } catch (e) {
       setErr(e?.response?.data?.detail || '出せませんでした')
-    } finally { setBusy(false) }
+    } finally { setBusy(false); showResult() }
   }
 
   if (!opts) {
@@ -755,38 +761,6 @@ export default function CreateSendOrder({ onCreated, channel = 'amazon' } = {}) 
 
   return (
     <div>
-      {result && (
-        <div style={{ marginBottom: 12, padding: 10, borderRadius: 6,
-          background: '#f0fdf4', border: `1px solid ${C.good}`, fontSize: 13 }}>
-          <b style={{ color: C.good }}>
-            配送依頼ができました（No. {result.sid}）
-          </b>
-          {result.duplicate && (
-            <span style={{ color: C.warn, marginLeft: 8 }}>
-              ※ 同じ内容がすでに出ていたので、新しくは作られていません
-            </span>
-          )}
-          <div style={{ color: C.sub, marginTop: 4 }}>
-            {result.use_error && <b style={{ color: C.bad }}>⚠ {result.use_error}<br /></b>}
-            {result.delivery_name}　／　{result.oids?.length}件　／　{result.remark}
-          </div>
-          {/* 配送依頼を出しただけでは倉庫は動けない。ラベルと指示書を
-              WeChatで送るまでが1セットなのに、画面が「できました」で
-              終わっていて送り忘れが起きた。楽天の便には要らないので出さない */}
-          {channel !== 'rakuten' && <div style={{ marginTop: 8, padding: '8px 10px', borderRadius: 5,
-            background: '#fffbeb', border: '1px solid #fcd34d', color: '#92400e' }}>
-            <b>⚠ このあと、タオタロウへ2つ送ってください</b>
-            <ol style={{ margin: '4px 0 0', paddingLeft: 18 }}>
-              <li><b>商品ラベル</b>（FBA納品プランの「① 商品ラベル」で刷る）</li>
-              <li><b>FBA指示書</b>（同じ画面の「② 便から指示書を取ってくる」で作る）</li>
-            </ol>
-            <div style={{ marginTop: 4, fontSize: 12 }}>
-              2つを<b>一緒にWeChatへ送る</b>まで、倉庫は作業できません。
-            </div>
-          </div>}
-        </div>
-      )}
-
       {err && <div style={{ color: C.bad, fontSize: 12, marginBottom: 8 }}>{err}</div>}
 
       {/* 先に管理番号を入れておく。空のままだとAmazon・楽天の見分けや
@@ -1259,6 +1233,42 @@ export default function CreateSendOrder({ onCreated, channel = 'amazon' } = {}) 
         )
       })()}
 
+      {/* 結果は送るボタンのすぐ下に出す。画面の一番上に出していたら、
+          押した場所から見えず、ラベルと指示書の案内を見落とした */}
+      <div ref={resultRef}>
+      {err && <div style={{ color: C.bad, fontSize: 13, fontWeight: 700, marginTop: 10 }}>⛔ {err}</div>}
+      {result && (
+        <div style={{ marginTop: 12, padding: 10, borderRadius: 6,
+          background: '#f0fdf4', border: `1px solid ${C.good}`, fontSize: 13 }}>
+          <b style={{ color: C.good }}>
+            配送依頼ができました（No. {result.sid}）
+          </b>
+          {result.duplicate && (
+            <span style={{ color: C.warn, marginLeft: 8 }}>
+              ※ 同じ内容がすでに出ていたので、新しくは作られていません
+            </span>
+          )}
+          <div style={{ color: C.sub, marginTop: 4 }}>
+            {result.use_error && <b style={{ color: C.bad }}>⚠ {result.use_error}<br /></b>}
+            {result.delivery_name}　／　{result.oids?.length}件　／　{result.remark}
+          </div>
+          {/* 配送依頼を出しただけでは倉庫は動けない。ラベルと指示書を
+              WeChatで送るまでが1セットなのに、画面が「できました」で
+              終わっていて送り忘れが起きた。楽天の便には要らないので出さない */}
+          {channel !== 'rakuten' && <div style={{ marginTop: 8, padding: '8px 10px', borderRadius: 5,
+            background: '#fffbeb', border: '1px solid #fcd34d', color: '#92400e' }}>
+            <b>⚠ このあと、タオタロウへ2つ送ってください</b>
+            <ol style={{ margin: '4px 0 0', paddingLeft: 18 }}>
+              <li><b>商品ラベル</b>（FBA納品プランの「① 商品ラベル」で刷る）</li>
+              <li><b>FBA指示書</b>（同じ画面の「② 便から指示書を取ってくる」で作る）</li>
+            </ol>
+            <div style={{ marginTop: 4, fontSize: 12 }}>
+              2つを<b>一緒にWeChatへ送る</b>まで、倉庫は作業できません。
+            </div>
+          </div>}
+        </div>
+      )}
+      </div>
     </div>
   )
 }
