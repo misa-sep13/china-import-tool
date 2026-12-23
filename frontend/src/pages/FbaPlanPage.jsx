@@ -441,13 +441,18 @@ export default function FbaPlanPage() {
   // 画面で直した数 {SKU: 数}。タオタロウは見かけの数量を変えられないので、
   // インボイスで減らしてもらった便はここで実際の数に直してから送る
   const [shipQty, setShipQty] = useState({})
-  const previewShipAll = async (qty = null) => {
+  // 画面で選び直した箱 {SKU: 箱番号}。OCSで出した便は、タオタロウの
+  // システムに箱分けが入らず、全部が箱1に入った形で出てくる
+  const [shipBox, setShipBox] = useState({})
+  const previewShipAll = async (qty = null, box = null) => {
     if (!planSid) return
     const q = qty || {}
-    if (!qty) setShipQty({})
+    const b = box || (qty ? shipBox : {})
+    if (!qty) { setShipQty({}); setShipBox({}) }
     setShipBusy(true); setShipPreview(null); setShipJob(null)
     try {
-      const { data } = await api.post('/fba-plan/ship-all/preview', { sid: planSid, ready_date: shipDate, qty: q })
+      const { data } = await api.post('/fba-plan/ship-all/preview',
+        { sid: planSid, ready_date: shipDate, qty: q, box_of: b })
       setShipPreview(data)
     } catch (e) {
       setShipPreview({ problems: [e.response?.data?.detail || e.message], items: [] })
@@ -460,7 +465,8 @@ export default function FbaPlanPage() {
       + '途中で確定したものは取り消しにくいので、内容を確かめてから押してください。')) return
     setShipBusy(true)
     try {
-      const { data } = await api.post('/fba-plan/ship-all/start', { sid: planSid, ready_date: shipDate, qty: shipQty })
+      const { data } = await api.post('/fba-plan/ship-all/start',
+        { sid: planSid, ready_date: shipDate, qty: shipQty, box_of: shipBox })
       pollShip(data.job_id)
     } catch (e) {
       setShipJob({ status: 'error', error: e.response?.data?.detail || e.message, steps: [] })
@@ -1099,6 +1105,11 @@ export default function FbaPlanPage() {
                     // 数を直すときはこちらのSKU（箱の中身と同じ）で持つ。
                     // x.sku はAmazon側の本当のSKU（親子のとき別名になる）
                     const key = x.our_sku || x.sku
+                    // いまどの箱に入っているか。OCSで出した便はタオタロウの
+                    // システムに箱分けが入らないので、全部が箱1で出てくる
+                    const boxNos = (shipPreview.boxes || []).map(b => b.box_no)
+                    const nowBox = (shipPreview.boxes || [])
+                      .find(b => (b.items || []).some(it => it.sku === key))?.box_no
                     return (
                     <label key={key} title={x.name || key}
                       style={{ display: 'inline-flex', alignItems: 'center', gap: 5 }}>
@@ -1121,13 +1132,59 @@ export default function FbaPlanPage() {
                           setShipQty(next)
                           previewShipAll(next)
                         }} />
+                      {/* 箱が2つ以上ある便だけ、どの箱に入っているかを選べる。
+                          OCSで出した便はシステム上は箱分けされないので、
+                          ここで直さないと1箱ぶんのラベルしか出ない */}
+                      {boxNos.length > 1 && (
+                        <select value={shipBox[key] ?? nowBox ?? ''}
+                          style={{ fontSize: 12, padding: '2px 2px',
+                            background: shipBox[key] != null ? '#fef9c3' : undefined }}
+                          onChange={e => {
+                            const v = Number(e.target.value)
+                            if (!Number.isFinite(v) || v === nowBox) return
+                            const next = { ...shipBox, [key]: v }
+                            setShipBox(next)
+                            previewShipAll(shipQty, next)
+                          }}>
+                          {boxNos.map(n => <option key={n} value={n}>箱{n}</option>)}
+                        </select>
+                      )}
                     </label>
                   )})}
                 </div>
                 <div style={{ fontSize: 11, color: '#94a3b8', marginTop: 4 }}>
                   インボイスで数を減らしてもらった便は、ここで実際に箱に入っている数に直してから送ってください
                   （タオタロウの画面の数は注文のまま変わらないため）。直した数は黄色になります。
+                  {(shipPreview.boxes || []).length > 1 && (
+                    <>
+                      <br />
+                      OCSで出した便は、タオタロウのシステム上は箱分けされず全部が箱1で出てきます。
+                      インボイスの写真を見て、箱2以降のものを選び直してください。直した箱も黄色になります。
+                    </>
+                  )}
                 </div>
+                {/* どの箱に何が入るか。押す前にここで確かめる */}
+                {(shipPreview.boxes || []).length > 1 && (
+                  <div style={{ fontSize: 11, color: '#475569', marginTop: 6,
+                    display: 'flex', flexWrap: 'wrap', gap: 10 }}>
+                    {shipPreview.boxes.map(b => (
+                      <div key={b.box_no} style={{ border: '1px solid #e2e8f0', borderRadius: 6,
+                        padding: '5px 9px', background: (b.items || []).length ? '#fff' : '#fef2f2' }}>
+                        <b>箱{b.box_no}</b>
+                        <span style={{ color: '#94a3b8' }}>　{b.weight_kg ?? '—'}kg</span>
+                        <div style={{ marginTop: 2 }}>
+                          {(b.items || []).length
+                            ? b.items.map((it, i) => (
+                              <span key={i} style={{ marginRight: 8 }}>{it.sku} {it.qty}</span>
+                            ))
+                            : <span style={{ color: '#b91c1c' }}>
+                                中身がありません。この箱のラベルは出ません
+                              </span>}
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+                )}
               </div>
             )}
           </div>
