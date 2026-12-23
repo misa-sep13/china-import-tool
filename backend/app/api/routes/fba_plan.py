@@ -2053,6 +2053,15 @@ def ship_all_preview(req: ShipAllIn, db: Session = Depends(get_db)):
 
     return {"items": sorted(d["items"], key=lambda x: x["sku"]),
             "units": sum(x["qty"] for x in d["items"]),
+            # 箱ごとの中身。どの箱に何が入るかを押す前に見るためのもの
+            # （タオタロウが箱番号を入れ忘れた便を box_of で直したとき、
+            #   狙った箱に移ったか確かめられなかった）
+            "boxes": [{"box_no": b.get("box_no"),
+                       "weight_kg": b.get("weight_kg"),
+                       "items": [{"sku": it.get("sku"),
+                                  "qty": it.get("units", it.get("qty"))}
+                                 for it in (b.get("items") or [])]}
+                      for b in d["boxes"]],
             "box_count": d["box_count"], "problems": problems,
             "existing_plan": existing, "sent_plan": sent, "running_job": running,
             "ready_date": req.ready_date}
