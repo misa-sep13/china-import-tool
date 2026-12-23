@@ -199,6 +199,8 @@ def set_left(data: LeftIn, db: Session = Depends(get_db)):
                 known[o["oid"]] = o
         if not d.get("has_more_pages"):
             break
+    # 残数は実物の個数。「10巻で1つ」の付属品は、注文数×入数までありうる
+    *_rest, classify = rs.make_classifier(db)
     # 1件でもおかしければ、何も入れずに止める
     for oid, qty in want.items():
         if qty is None:
@@ -206,7 +208,7 @@ def set_left(data: LeftIn, db: Session = Depends(get_db)):
         o = known.get(oid)
         if not o:
             raise HTTPException(400, f"注文{oid} がタオタロウに見つかりません")
-        total = int(o.get("quantity") or 0)
+        total = int(o.get("quantity") or 0) * int(classify(o)[2].get("pack_size") or 1)
         if qty < 0 or qty > total:
             raise HTTPException(400, f"注文{oid} の残数 {qty} が、注文した数 {total} の範囲にありません")
     for oid, qty in want.items():

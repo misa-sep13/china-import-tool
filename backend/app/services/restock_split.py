@@ -119,6 +119,17 @@ def _norm(s: str) -> str:
 _ON_THE_WAY = {1, 2, 3, 7, 9}
 
 
+def _pieces(o: dict, pack: int) -> int:
+    """注文の実物の個数。注文の数量は仕入先の単位なので入数を掛ける。
+
+    倉庫から聞いた残数は、もう実物の個数（替えロール「2点」＝2巻）
+    なので掛けない。
+    """
+    if o.get("left_quantity") is not None:
+        return int(o["left_quantity"])
+    return int(o.get("quantity") or 0) * pack
+
+
 def pack_sizes(db) -> dict:
     """付属品ごとの入数（仕入先の1つに何個入っているか）。{付属品SKU: 入数}
 
@@ -470,7 +481,7 @@ def send_check(db, oids: list, pages: int = 5) -> dict:
             elif st in _ON_THE_WAY and kind == "component":
                 coming.setdefault(key, []).append(
                     f"注文{o.get('oid')} "
-                    f"{int(o.get('quantity') or 0) * pack.get(key, 1)}個"
+                    f"{_pieces(o, pack.get(key, 1))}個"
                     f"（{o.get('state_label') or ''}）")
         if not d.get("has_more_pages"):
             break
@@ -502,7 +513,7 @@ def send_check(db, oids: list, pages: int = 5) -> dict:
                 continue
             body_pcs[s] = body_pcs.get(s, 0) + q
         elif k == "component":
-            have[s] = have.get(s, 0) + q * pack.get(s, 1)
+            have[s] = have.get(s, 0) + _pieces(o, pack.get(s, 1))
         elif k == "unknown":
             problems.append({"level": "warn", "add_oids": [], "text":
                 f"{_what(o)}：管理番号「{s}」が商品マスタにありません。"
@@ -538,7 +549,7 @@ def send_check(db, oids: list, pages: int = 5) -> dict:
         for o, k, s in arrived:
             if k == "component" and s == c and o.get("oid") not in picked and more < n:
                 add.append(o.get("oid"))
-                more += int(o.get("quantity") or 0) * pack.get(c, 1)
+                more += _pieces(o, pack.get(c, 1))
         # タオタロウは、配送依頼に入れていない注文からも倉庫の残りを出して
         # 補ってくれる（a030の替えロール・y48の不織布袋が実際にそうだった）。
         # そのため数が合わなくても組めていることが多く、毎回「承知のうえで
@@ -624,10 +635,10 @@ def set_check(db, pages: int = 5) -> list:
                     wrongs.setdefault(c, []).append(
                         {"oid": o.get("oid"), "out_id": oid_sku, "qty": qty})
                 if st == 4:
-                    have[c] = have.get(c, 0) + qty * pack.get(c, 1)
+                    have[c] = have.get(c, 0) + _pieces(o, pack.get(c, 1))
                 elif st in _ON_THE_WAY:
                     coming.setdefault(c, []).append({
-                        "oid": o.get("oid"), "qty": qty * pack.get(c, 1),
+                        "oid": o.get("oid"), "qty": _pieces(o, pack.get(c, 1)),
                         "state": o.get("state_label") or "",
                         "out_id": str(o.get("out_id") or "").strip(),
                     })

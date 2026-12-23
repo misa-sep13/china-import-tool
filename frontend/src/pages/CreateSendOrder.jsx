@@ -982,13 +982,13 @@ export default function CreateSendOrder({ onCreated, channel = 'amazon' } = {}) 
                 <td style={{ ...td, textAlign: 'right', fontSize: 13, fontWeight: 600 }}>
                   {stockOf(r)}
                   {r.left_quantity != null && (
-                    <div style={{ fontSize: 10, fontWeight: 700, color: C.warn }}>残数（注文 {r.quantity}）</div>
+                    <div style={{ fontSize: 10, fontWeight: 700, color: C.warn }}>残数（注文 {r.quantity * (k?.pack_size || 1)}）</div>
                   )}
                   {/* 付属品の注文の数量は仕入先の単位（10巻で1つ など）。
                       セット組みに使えるのは掛け算したあとの数なので、併記する */}
-                  {k?.pack_size > 1 && (
+                  {k?.pack_size > 1 && r.left_quantity == null && (
                     <div style={{ fontSize: 10, fontWeight: 400, color: C.sub }}>
-                      ×{k.pack_size}入＝{stockOf(r) * k.pack_size}個
+                      ×{k.pack_size}入＝{r.quantity * k.pack_size}個
                     </div>
                   )}
                 </td>
