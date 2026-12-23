@@ -49,6 +49,7 @@ from app.models import invoice as invoice_models
 from app.models import order_history as order_history_models
 from app.models import daily_sales as daily_sales_models
 from app.models import keep_claim as keep_claim_models
+from app.models import warehouse_left as warehouse_left_models
 from app.models import image_request as image_request_models
 from app.models import price_log as price_log_models
 from app.models import repack_instruction as repack_instruction_models

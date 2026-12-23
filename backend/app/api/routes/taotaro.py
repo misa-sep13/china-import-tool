@@ -161,14 +161,62 @@ def list_send_orders(
 
 @router.get("/orders")
 def list_orders(page: int = 1, limit: int = Query(100, ge=1, le=100),
-                start_time: Optional[int] = None):
+                start_time: Optional[int] = None, db: Session = Depends(get_db)):
     """タオタロウに入っている注文の一覧。読むだけ。
 
     発注したつもりのものが本当に向こうに入っているかを
     突き合わせるためのもの。out_id が自社のSKU。
     """
-    return _call(taotaro.list_orders, page=page, limit=limit,
-                 start_time=start_time)
+    d = _call(taotaro.list_orders, page=page, limit=limit,
+              start_time=start_time)
+    # 一部だけ使った注文には、控えてある倉庫の残数を添える
+    from app.services import warehouse_left
+    d["items"] = warehouse_left.apply(db, d.get("items") or [])
+    return d
+
+
+class LeftItem(BaseModel):
+    oid: int
+    qty: Optional[int] = None      # 空なら控えを消して注文数に戻す
+
+
+class LeftIn(BaseModel):
+    items: List[LeftItem]
+
+
+@router.post("/left")
+def set_left(data: LeftIn, db: Session = Depends(get_db)):
+    """倉庫の残数を控える。ツールの中だけで、タオタロウは変えない。"""
+    from app.services import restock_split as rs, warehouse_left
+    want = {i.oid: i.qty for i in data.items}
+    known = {}
+    for page in range(1, 11):
+        if not set(want) - set(known):
+            break
+        d = _call(rs._list_orders_cached, page)
+        for o in d.get("items") or []:
+            if o.get("oid") in want:
+                known[o["oid"]] = o
+        if not d.get("has_more_pages"):
+            break
+    # 1件でもおかしければ、何も入れずに止める
+    for oid, qty in want.items():
+        if qty is None:
+            continue
+        o = known.get(oid)
+        if not o:
+            raise HTTPException(400, f"注文{oid} がタオタロウに見つかりません")
+        total = int(o.get("quantity") or 0)
+        if qty < 0 or qty > total:
+            raise HTTPException(400, f"注文{oid} の残数 {qty} が、注文した数 {total} の範囲にありません")
+    for oid, qty in want.items():
+        warehouse_left.save(db, oid, qty)
+    db.commit()
+    return {"ok": True, "items": [
+        {"oid": oid, "left": qty, "out_id": (known.get(oid) or {}).get("out_id"),
+         "ordered": (known.get(oid) or {}).get("quantity"),
+         "sid": (known.get(oid) or {}).get("sid")}
+        for oid, qty in want.items()]}
 
 
 @router.get("/ship-options")

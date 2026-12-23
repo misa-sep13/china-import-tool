@@ -385,6 +385,89 @@ function IdFiller({ onApplied, channel } = {}) {
 
 
 // onCreated(sid)：配送依頼ができたら呼ぶ。納品プランの画面がその便を選ぶのに使う
+/** 倉庫に残っている数。控えが無ければ注文した数。 */
+const stockOf = (r) => r.left_quantity ?? r.quantity
+
+/**
+ * WeChatの「ID：5911174 50点残っています」から注文番号と残数を読む。
+ * 「30個のみ作業しました」は残数ではないので読まない。
+ * 1行に番号が2つある文（合計で書いてある）も、分けられないので読まない。
+ */
+function parseLeft(text) {
+  const half = text.replace(/[０-９]/g, c => String.fromCharCode(c.charCodeAt(0) - 0xFEE0))
+  const items = [], bad = []
+  half.split(/\r?\n/).map(s => s.trim()).filter(Boolean).forEach(line => {
+    const ids = line.match(/(?<!\d)\d{7}(?!\d)/g) || []
+    if (!ids.length) return
+    const nums = [...line.replace(ids[0], ' ').matchAll(/(?<!\d)(\d{1,5})\s*(?:点|個|个|件|枚)/g)]
+    if (ids.length === 1 && nums.length === 1 && /残|のこ|剩/.test(line)) {
+      items.push({ oid: Number(ids[0]), qty: Number(nums[0][1]) })
+    } else bad.push(line)
+  })
+  return { items, bad }
+}
+
+/** 倉庫の残数を、WeChatの文を貼って入れる。 */
+function LeftFiller({ rows, onSaved }) {
+  const [text, setText] = useState('')
+  const [busy, setBusy] = useState(false)
+  const [msg, setMsg] = useState(null)
+  const { items, bad } = parseLeft(text)
+  const save = async () => {
+    setBusy(true); setMsg(null)
+    try {
+      const r = await api.post('/taotaro/left', { items })
+      setMsg({ ok: true, items: r.data.items || [] })
+      setText('')
+      onSaved()
+    } catch (e) {
+      setMsg({ ok: false, text: e?.response?.data?.detail || '入れられませんでした' })
+    } finally { setBusy(false) }
+  }
+  return (
+    <details style={{ margin: '0 0 10px', padding: '8px 10px', borderRadius: 6,
+      border: `1px solid ${C.line}`, background: '#fff', fontSize: 12 }}>
+      <summary style={{ cursor: 'pointer', fontWeight: 700 }}>
+        📦 倉庫の残数を入れる（WeChatの文を貼る）
+      </summary>
+      <div style={{ color: C.sub, margin: '6px 0' }}>
+        タオタロウの画面の数は、一部を使っても注文した数のままです。ここに入れると、この画面の数とおすすめの計算が残数になります。
+      </div>
+      <textarea value={text} onChange={e => setText(e.target.value)} rows={4}
+        placeholder={'ID：5911174　50点残っています。\nID：5965007　2点残っています。'}
+        style={{ width: '100%', boxSizing: 'border-box', fontSize: 13, padding: 8,
+          border: `1px solid ${C.line}`, borderRadius: 4 }} />
+      {items.map(x => {
+        const r = rows.find(y => y.oid === x.oid)
+        return (
+          <div key={x.oid} style={{ padding: '2px 0' }}>
+            注文{x.oid}　{r ? `${r.out_id || '管理番号なし'}　注文 ${r.quantity}個 → ` : '（この一覧に無い注文）　'}
+            <b>残り {x.qty}個</b>
+          </div>
+        )
+      })}
+      {bad.map((b, i) => (
+        <div key={i} style={{ color: C.warn }}>⚠ 残数を読み取れませんでした（入れません）：{b}</div>
+      ))}
+      {items.length > 0 && (
+        <button onClick={save} disabled={busy}
+          style={{ marginTop: 6, padding: '6px 14px', border: 'none', borderRadius: 6,
+            background: busy ? '#cbd5e1' : C.key, color: '#fff', fontWeight: 700,
+            cursor: busy ? 'default' : 'pointer' }}>
+          {busy ? '入れています…' : `この${items.length}件の残数を入れる`}
+        </button>
+      )}
+      {msg && !msg.ok && <div style={{ color: C.bad, marginTop: 6 }}>{msg.text}</div>}
+      {msg?.ok && msg.items.map(x => (
+        <div key={x.oid} style={{ color: x.sid ? C.bad : C.good, marginTop: 4 }}>
+          注文{x.oid}（{x.out_id || '管理番号なし'}）：残り {x.left}個 で控えました
+          {x.sid ? `　⚠ この注文はもう便${x.sid}に入っています。便には注文数の${x.ordered}個で載っています` : ''}
+        </div>
+      ))}
+    </details>
+  )
+}
+
 // channel：'amazon'（配送依頼・納品プラン）か 'rakuten'（楽天の配送依頼）。その担当の注文だけを出す
 export default function CreateSendOrder({ onCreated, channel = 'amazon' } = {}) {
   const [opts, setOpts] = useState(null)
@@ -438,7 +521,7 @@ export default function CreateSendOrder({ onCreated, channel = 'amazon' } = {}) 
           orders: arrived.map(x => ({ oid: x.oid, out_id: x.out_id, url: x.url, sku_props: x.sku_props,
             fba: x.fba, asin: x.asin, fnsku: x.fnsku,
             // どちらで発注したかを、発注履歴の日付と数から見つけるのに使う
-            created_at: x.created_at, quantity: x.quantity })),
+            created_at: x.created_at, quantity: x.ordered_quantity ?? x.quantity })),
         })
         setCheck(prev => ({ ...prev, kinds: c.data.kinds || {} }))
         // 楽天の在庫から、船便で間に合うかを見る。
@@ -580,7 +663,11 @@ export default function CreateSendOrder({ onCreated, channel = 'amazon' } = {}) 
   // 押したあとに「違う便だった」では取り返しがつかない
   const wayDef = (opts?.ways || []).find(w => w.key === way)
   const addrDef = (opts?.addresses || []).find(a => String(a.address_id) === String(addrId))
-  const remarkPreview = [opts?.always_remark, wayDef?.note, note.trim()]
+  // 一部を使った注文は、便には注文数で載る。実際の数を備考で伝える
+  const leftNote = rows.filter(r => picked.has(r.oid) && r.left_quantity != null)
+    .map(r => `${r.oid}は倉庫の残り${r.left_quantity}個です`).join('、')
+  const fullNote = [note.trim(), leftNote].filter(Boolean).join('　')
+  const remarkPreview = [opts?.always_remark, wayDef?.note, fullNote]
     .filter(Boolean).join('　')
 
   const submit = async () => {
@@ -596,7 +683,7 @@ export default function CreateSendOrder({ onCreated, channel = 'amazon' } = {}) 
     try {
       const r = await api.post('/taotaro/send-orders', {
         oids: [...picked], way, address_id: Number(addrId),
-        made_in_china_flag: Number(flag), note,
+        made_in_china_flag: Number(flag), note: fullNote,
       })
       setResult(r.data)
       if (r.data?.sid && onCreated) onCreated(r.data.sid)
@@ -772,6 +859,8 @@ export default function CreateSendOrder({ onCreated, channel = 'amazon' } = {}) 
         )}
       </div>
 
+      <LeftFiller rows={rows} onSaved={load} />
+
       <table style={{ width: '100%', borderCollapse: 'collapse',
         background: '#fff', border: `1px solid ${C.line}` }}>
         <thead>
@@ -891,12 +980,15 @@ export default function CreateSendOrder({ onCreated, channel = 'amazon' } = {}) 
                   </div>
                 </td>
                 <td style={{ ...td, textAlign: 'right', fontSize: 13, fontWeight: 600 }}>
-                  {r.quantity}
+                  {stockOf(r)}
+                  {r.left_quantity != null && (
+                    <div style={{ fontSize: 10, fontWeight: 700, color: C.warn }}>残数（注文 {r.quantity}）</div>
+                  )}
                   {/* 付属品の注文の数量は仕入先の単位（10巻で1つ など）。
                       セット組みに使えるのは掛け算したあとの数なので、併記する */}
                   {k?.pack_size > 1 && (
                     <div style={{ fontSize: 10, fontWeight: 400, color: C.sub }}>
-                      ×{k.pack_size}入＝{r.quantity * k.pack_size}個
+                      ×{k.pack_size}入＝{stockOf(r) * k.pack_size}個
                     </div>
                   )}
                 </td>

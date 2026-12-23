@@ -41,6 +41,13 @@ def _list_orders_cached(page: int) -> dict:
     return d
 
 
+def _list_stock(db, page: int) -> dict:
+    """注文の一覧。一部を使った注文は、数量を倉庫の残数に直してある。"""
+    from app.services import warehouse_left
+    d = _list_orders_cached(page)
+    return {**d, "items": warehouse_left.apply(db, d.get("items") or [], replace=True)}
+
+
 def _days_since(iso: Optional[str]) -> Optional[int]:
     if not iso:
         return None
@@ -64,7 +71,7 @@ def warehouse_stock(db, pages: int = 5) -> dict:
 
     rows = {}
     for page in range(1, max(1, pages) + 1):
-        d = _list_orders_cached(page)
+        d = _list_stock(db, page)
         for o in d.get("items") or []:
             if o.get("state") != 4:
                 continue
@@ -297,7 +304,7 @@ def make_classifier(db):
                 for ch in ("amazon", "rakuten")}
         hit = [ch for ch, qs in near.items() if qs]
         if len(hit) == 2:
-            n = int((o or {}).get("quantity") or 0)
+            n = int(o.get("ordered_quantity") or o.get("quantity") or 0)
             hit = [ch for ch in hit if n in near[ch]]
         return hit[0] if len(hit) == 1 else ""
 
@@ -451,7 +458,7 @@ def send_check(db, oids: list, pages: int = 5) -> dict:
 
     kinds, arrived, coming = {}, [], {}
     for page in range(1, max(1, pages) + 1):
-        d = _list_orders_cached(page)
+        d = _list_stock(db, page)
         for o in d.get("items") or []:
             if o.get("sid"):
                 continue                       # もう便に入っている
@@ -602,7 +609,7 @@ def set_check(db, pages: int = 5) -> list:
 
     body_pcs, have, coming, wrongs = {}, {}, {}, {}
     for page in range(1, max(1, pages) + 1):
-        d = _list_orders_cached(page)
+        d = _list_stock(db, page)
         for o in d.get("items") or []:
             if o.get("sid"):
                 continue                       # もう便に入っている
