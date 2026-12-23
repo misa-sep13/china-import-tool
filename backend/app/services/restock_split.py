@@ -274,6 +274,33 @@ def make_classifier(db):
             return "amazon" if _amazon_mark(o) else "both"
         return "amazon" if amz else "rakuten" if rak else ""
 
+    hist_cache = {}
+
+    def ordered_by(sku, o):
+        """どちらの画面から発注した注文か（amazon / rakuten / 分からなければ ""）。
+
+        同じSKUを両方で売っている商品は、商品マスタだけでは決まらない。
+        両方の発注履歴と、注文日（日本時間で前後1日）で突き合わせる。
+        両方に同じ日の発注があるときは、数まで合う方が1つだけならそれにする。
+        """
+        if _amazon_mark(o):
+            return "amazon"
+        if "rows" not in hist_cache:
+            hist_cache["rows"] = _order_dates(db)
+        by_oid, dates = hist_cache["rows"]
+        if str((o or {}).get("oid") or "") in by_oid:
+            return "amazon"
+        day = _jst_day((o or {}).get("created_at"))
+        if not day:
+            return ""
+        near = {ch: [q for d, q in dates.get((ch, sku), []) if abs((d - day).days) <= 1]
+                for ch in ("amazon", "rakuten")}
+        hit = [ch for ch, qs in near.items() if qs]
+        if len(hit) == 2:
+            n = int((o or {}).get("quantity") or 0)
+            hit = [ch for ch in hit if n in near[ch]]
+        return hit[0] if len(hit) == 1 else ""
+
     def classify(o):
         c = as_component(o)
         sku = str(o.get("out_id") or "").strip()
@@ -344,6 +371,10 @@ def make_classifier(db):
             # 画面では「10（10個入り＝100個）」と出して取り違えを防ぐ
             "pack_size": packs.get(key, 1) if kind == "component" else 1,
         }
+        # 両方で売っている商品だけ、どちらで発注したかを添える。
+        # 画面の振り分け（channel）や付属品の計算には使わない
+        if info["channel"] == "both" or (key in prods and key in rk):
+            info["ordered_by"] = ordered_by(sku or key, o)
         return kind, key, info
 
     def set_size_of(sku):
@@ -357,6 +388,38 @@ def make_classifier(db):
 
     # 付属品・本体→付属品は、Amazonと楽天をまとめたものを返す
     return prods, all_comps, all_comps_of, classify
+
+
+def _jst_day(v):
+    """日時（文字列かdatetime）を日本時間の日付にする。時差の印が無ければUTC。"""
+    from datetime import datetime, timedelta, timezone
+    try:
+        t = v if isinstance(v, datetime) else datetime.fromisoformat(
+            str(v or "").replace("Z", "+00:00"))
+    except ValueError:
+        return None
+    if t.tzinfo is None:
+        t = t.replace(tzinfo=timezone.utc)
+    return t.astimezone(timezone(timedelta(hours=9))).date()
+
+
+def _order_dates(db):
+    """両方の発注履歴。(Amazonの注文番号の集合, {(どちら, SKU): [(日付, 数)]})"""
+    from app.models.order_history import OrderHistory
+    from app.models.rakuten_order import RakutenOrderHistory
+    by_oid, dates = set(), {}
+    for r in db.query(OrderHistory).filter(OrderHistory.is_deleted.isnot(True)).all():
+        if (r.taotaro_order_id or "").strip():
+            by_oid.add(r.taotaro_order_id.strip())
+        d = _jst_day(r.ordered_at)
+        if d:
+            dates.setdefault(("amazon", (r.sku or "").strip()), []).append((d, int(r.qty or 0)))
+    for r in db.query(RakutenOrderHistory).filter(
+            RakutenOrderHistory.is_deleted.isnot(True)).all():
+        if r.ordered_at:
+            dates.setdefault(("rakuten", (r.sku or "").strip()), []).append(
+                (r.ordered_at, int(r.qty or 0)))
+    return by_oid, dates
 
 
 def classify_orders(db, orders: list) -> dict:

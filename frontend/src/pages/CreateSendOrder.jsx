@@ -436,7 +436,9 @@ export default function CreateSendOrder({ onCreated, channel = 'amazon' } = {}) 
         const c = await api.post('/taotaro/classify', {
           // fba・asin・fnsku は、同じSKUをAmazonと楽天の両方で使っている商品の見分けに使う
           orders: arrived.map(x => ({ oid: x.oid, out_id: x.out_id, url: x.url, sku_props: x.sku_props,
-            fba: x.fba, asin: x.asin, fnsku: x.fnsku })),
+            fba: x.fba, asin: x.asin, fnsku: x.fnsku,
+            // どちらで発注したかを、発注履歴の日付と数から見つけるのに使う
+            created_at: x.created_at, quantity: x.quantity })),
         })
         setCheck(prev => ({ ...prev, kinds: c.data.kinds || {} }))
         // 楽天の在庫から、船便で間に合うかを見る。
@@ -631,8 +633,8 @@ export default function CreateSendOrder({ onCreated, channel = 'amazon' } = {}) 
           </div>
           {/* 配送依頼を出しただけでは倉庫は動けない。ラベルと指示書を
               WeChatで送るまでが1セットなのに、画面が「できました」で
-              終わっていて送り忘れが起きた */}
-          <div style={{ marginTop: 8, padding: '8px 10px', borderRadius: 5,
+              終わっていて送り忘れが起きた。楽天の便には要らないので出さない */}
+          {channel !== 'rakuten' && <div style={{ marginTop: 8, padding: '8px 10px', borderRadius: 5,
             background: '#fffbeb', border: '1px solid #fcd34d', color: '#92400e' }}>
             <b>⚠ このあと、タオタロウへ2つ送ってください</b>
             <ol style={{ margin: '4px 0 0', paddingLeft: 18 }}>
@@ -642,7 +644,7 @@ export default function CreateSendOrder({ onCreated, channel = 'amazon' } = {}) 
             <div style={{ marginTop: 4, fontSize: 12 }}>
               2つを<b>一緒にWeChatへ送る</b>まで、倉庫は作業できません。
             </div>
-          </div>
+          </div>}
         </div>
       )}
 
@@ -832,8 +834,15 @@ export default function CreateSendOrder({ onCreated, channel = 'amazon' } = {}) 
                       <div style={{ fontSize: 11, color: C.sub, marginTop: 2 }}>
                         {tag && <span style={{ fontSize: 10, padding: '1px 5px', borderRadius: 4,
                           background: tag[1], color: tag[2], marginRight: 5 }}>{tag[0]}</span>}
-                        {ch && k.channel === 'both' && <span style={{ fontSize: 10, padding: '1px 5px', borderRadius: 4,
-                          background: '#f1f5f9', marginRight: 5 }}>{ch}</span>}
+                        {/* 両方で売っている商品は、どちらで発注したかを出す */}
+                        {(k.channel === 'both' || k.ordered_by) && (() => {
+                          const [text, bg, fg] = {
+                            rakuten: ['楽天で発注', '#fee2e2', '#b91c1c'],
+                            amazon: ['Amazonで発注', '#ffedd5', '#c2410c'],
+                          }[k.ordered_by] || [`${ch || 'Amazon・楽天'}（発注元は不明）`, '#f1f5f9', C.sub]
+                          return <span style={{ fontSize: 10, padding: '1px 5px', borderRadius: 4,
+                            background: bg, color: fg, marginRight: 5 }}>{text}</span>
+                        })()}
                         <b style={{ color: C.text }}>{r.out_id || '—'}</b>
                         {isComp && k.sku && k.sku !== r.out_id && (
                           <span style={{ color: C.warn }}>　→ {k.sku} とみなしました</span>
