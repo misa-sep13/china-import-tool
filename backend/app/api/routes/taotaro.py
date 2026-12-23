@@ -9,7 +9,7 @@
 """
 import json
 from types import SimpleNamespace
-from typing import List, Optional
+from typing import Dict, List, Optional
 
 from fastapi import APIRouter, Depends, HTTPException, Query
 from pydantic import BaseModel
@@ -184,23 +184,52 @@ class LeftIn(BaseModel):
     items: List[LeftItem]
 
 
-@router.post("/left")
-def set_left(data: LeftIn, db: Session = Depends(get_db)):
-    """倉庫の残数を控える。ツールの中だけで、タオタロウは変えない。"""
-    from app.services import restock_split as rs, warehouse_left
-    want = {i.oid: i.qty for i in data.items}
+def _find_orders(db, oids: set) -> dict:
+    """注文番号から注文を引く。pieces（注文した実物の個数）と pack（入数）を足す。"""
+    from app.services import restock_split as rs
+    *_rest, classify = rs.make_classifier(db)
     known = {}
     for page in range(1, 11):
-        if not set(want) - set(known):
+        if not oids - set(known):
             break
         d = _call(rs._list_orders_cached, page)
         for o in d.get("items") or []:
-            if o.get("oid") in want:
-                known[o["oid"]] = o
+            if o.get("oid") in oids:
+                # 「10巻で1つ」の付属品は、注文数×入数が実物の個数
+                pack = int(classify(o)[2].get("pack_size") or 1)
+                known[o["oid"]] = {**o, "pack": pack,
+                                   "pieces": int(o.get("quantity") or 0) * pack}
         if not d.get("has_more_pages"):
             break
-    # 残数は実物の個数。「10巻で1つ」の付属品は、注文数×入数までありうる
-    *_rest, classify = rs.make_classifier(db)
+    return known
+
+
+@router.post("/send-orders/{sid:int}/use")
+def set_send_order_use(sid: int, data: LeftIn, db: Session = Depends(get_db)):
+    """もう出した便で、実際に使う数を控える（ツールの中だけ）。"""
+    from app.services import warehouse_left
+    inside = {o.get("oid") for o in (_call(taotaro.get_send_order, sid).get("orders") or [])}
+    known = _find_orders(db, {i.oid for i in data.items})
+    out = []
+    for i in data.items:
+        o = known.get(i.oid)
+        if i.oid not in inside or not o or i.qty is None:
+            raise HTTPException(400, f"注文{i.oid} は便{sid} に入っていません")
+        try:
+            left = warehouse_left.set_use(db, sid, i.oid, i.qty, o["pieces"], o["pack"])
+        except ValueError as e:
+            raise HTTPException(400, str(e))
+        out.append({"oid": i.oid, "used": i.qty, "left": left})
+    db.commit()
+    return {"ok": True, "items": out}
+
+
+@router.post("/left")
+def set_left(data: LeftIn, db: Session = Depends(get_db)):
+    """倉庫の残数を控える。ツールの中だけで、タオタロウは変えない。"""
+    from app.services import warehouse_left
+    want = {i.oid: i.qty for i in data.items}
+    known = _find_orders(db, set(want))
     # 1件でもおかしければ、何も入れずに止める
     for oid, qty in want.items():
         if qty is None:
@@ -208,9 +237,8 @@ def set_left(data: LeftIn, db: Session = Depends(get_db)):
         o = known.get(oid)
         if not o:
             raise HTTPException(400, f"注文{oid} がタオタロウに見つかりません")
-        total = int(o.get("quantity") or 0) * int(classify(o)[2].get("pack_size") or 1)
-        if qty < 0 or qty > total:
-            raise HTTPException(400, f"注文{oid} の残数 {qty} が、注文した数 {total} の範囲にありません")
+        if qty < 0 or qty > o["pieces"]:
+            raise HTTPException(400, f"注文{oid} の残数 {qty} が、注文した数 {o['pieces']} の範囲にありません")
     for oid, qty in want.items():
         warehouse_left.save(db, oid, qty)
     db.commit()
@@ -251,10 +279,13 @@ class SendOrderIn(BaseModel):
     importer_address_id: Optional[int] = None
     note: str = ""                 # 毎回の「急ぎです」に足す一言
     client_order_id: Optional[str] = None
+    # {注文番号: 今回使う個数}。注文した数と違うものだけ
+    use: Dict[int, int] = {}
 
 
 class SendCheckIn(BaseModel):
     oids: List[int] = []
+    use: Dict[int, int] = {}
 
 
 class ClassifyIn(BaseModel):
@@ -283,7 +314,7 @@ def send_check(data: SendCheckIn, db: Session = Depends(get_db)):
     if not taotaro.is_configured():
         raise HTTPException(400, "タオタロウのトークンが未設定です")
     try:
-        return rs.send_check(db, data.oids)
+        return rs.send_check(db, data.oids, use=data.use)
     except Exception as e:
         raise HTTPException(502, f"確かめられませんでした（{str(e)[:200]}）")
 
@@ -303,7 +334,7 @@ def _default_importer_id() -> int:
 
 
 @router.post("/send-orders")
-def create_send_order(data: SendOrderIn):
+def create_send_order(data: SendOrderIn, db: Session = Depends(get_db)):
     """配送依頼を作る。
 
     client_order_id を付けて送る。通信が切れて作られたか分からない
@@ -314,6 +345,16 @@ def create_send_order(data: SendOrderIn):
     # 便が作られ、通関で止まる（2026-11-18 の 723353 で発生）。
     # 住所録の輸入者（type 2）のデフォルトを入れ、無ければ作らずに止める
     importer_id = data.importer_address_id or _default_importer_id()
+
+    # 使う数は、便を作る前に確かめる（作ったあとでは直せない）
+    from app.services import warehouse_left
+    use = {o: n for o, n in data.use.items() if o in data.oids}
+    known = _find_orders(db, set(use)) if use else {}
+    for oid, n in use.items():
+        o = known.get(oid)
+        have = warehouse_left.base_of(db, oid, o["pieces"]) if o else 0
+        if n <= 0 or n > have:
+            raise HTTPException(400, f"注文{oid} は倉庫に{have}個です。{n}個は送れません")
 
     # 二重に作らないための鍵。タオタロウは「同じ鍵で中身が違う」依頼を断るので、
     # 注文と便だけでなく、送る中身（届け先・輸入者・原産地シール・一言）も材料にする。
@@ -335,6 +376,15 @@ def create_send_order(data: SendOrderIn):
     # 便に入った注文を、確かめるときに倉庫の在庫として数えないよう覚えを捨てる
     from app.services import restock_split as rs
     rs._orders_cache.clear()
+    # 便はもうできているので、控えに失敗しても結果は返す（画面に出す）
+    try:
+        for oid, n in use.items():
+            warehouse_left.set_use(db, int(res["sid"]), oid, n,
+                                   known[oid]["pieces"], known[oid]["pack"])
+        db.commit()
+    except Exception as e:
+        db.rollback()
+        res["use_error"] = f"倉庫の残数を引けませんでした（{str(e)[:120]}）"
     return res
 
 

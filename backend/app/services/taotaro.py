@@ -339,6 +339,14 @@ def get_send_order(sid: int, raw: bool = False) -> dict:
     （box_count・boxes_ready・boxes[]・orders[].box_ref）。
     """
     x = _request(f"/api/v1/send-orders/{int(sid)}")
+    # 一部だけ使う注文も、便には注文した数のまま載る。配送依頼のときに
+    # 控えた「実際に使う数」へ読み替える（取り込み・納品プランが全部ここを通る）
+    from app.services import warehouse_left
+    used = warehouse_left.units_in(int(sid))
+    for o in (x.get("orders") or []) if used else []:
+        if o.get("oid") in used:
+            o["goods_num_ordered"] = o.get("goods_num")
+            o["goods_num"] = used[o["oid"]]
     if raw:
         return x
     orders = x.get("orders") or []

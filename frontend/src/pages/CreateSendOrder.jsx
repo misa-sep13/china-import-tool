@@ -408,7 +408,14 @@ function parseLeft(text) {
 }
 
 /** 倉庫の残数を、WeChatの文を貼って入れる。 */
-function LeftFiller({ rows, onSaved }) {
+function LeftFiller({ rows, onSaved, stuck, ask }) {
+  const [copied, setCopied] = useState(false)
+  const askText = '倉庫の在庫を確認したいです。以下の注文の残数を、1行に1件ずつ教えてください。\n'
+    + '（例）ID：5911174　50点残っています。\n\n' + ask.map(r => `ID：${r.oid}`).join('\n')
+  const copyAsk = async () => {
+    try { await navigator.clipboard.writeText(askText); setCopied(true) }
+    catch { setMsg({ ok: false, text: 'コピーできませんでした' }) }
+  }
   const [text, setText] = useState('')
   const [busy, setBusy] = useState(false)
   const [msg, setMsg] = useState(null)
@@ -431,8 +438,21 @@ function LeftFiller({ rows, onSaved }) {
         📦 倉庫の残数を入れる（WeChatの文を貼る）
       </summary>
       <div style={{ color: C.sub, margin: '6px 0' }}>
-        タオタロウの画面の数は、一部を使っても注文した数のままです。ここに入れると、この画面の数とおすすめの計算が残数になります。
+        下の一覧で「送る」数を減らして配送依頼を出せば、残数は自動で引かれます。
+        連絡が来たときや、倉庫の数を確かめたときだけ、ここに貼ってください。
       </div>
+      {ask.length > 0 && (
+        <button onClick={copyAsk} style={{ fontSize: 12, padding: '4px 10px', marginBottom: 6,
+          border: `1px solid ${C.key}`, color: C.key, background: '#fff', borderRadius: 5, cursor: 'pointer' }}>
+          {copied ? '✓ コピーしました' : `残数を聞く文をコピー（${ask.length}件）`}
+        </button>
+      )}
+      {stuck.length > 0 && (
+        <div style={{ color: C.warn, marginBottom: 6 }}>
+          便に入っていて、倉庫に残りがある注文：
+          {stuck.map(x => `${x.oid}（${x.out_id || '管理番号なし'}）残り${x.left_quantity}個・便${x.sid}`).join('、')}
+        </div>
+      )}
       <textarea value={text} onChange={e => setText(e.target.value)} rows={4}
         placeholder={'ID：5911174　50点残っています。\nID：5965007　2点残っています。'}
         style={{ width: '100%', boxSizing: 'border-box', fontSize: 13, padding: 8,
@@ -473,6 +493,10 @@ export default function CreateSendOrder({ onCreated, channel = 'amazon' } = {}) 
   const [opts, setOpts] = useState(null)
   const [rows, setRows] = useState([])
   const [picked, setPicked] = useState(() => new Set())
+  // 今回送る個数（注文番号ごと）。書き換えたものだけ入る
+  const [useQty, setUseQty] = useState({})
+  // 便に入ったまま、倉庫に残りがある注文
+  const [stuck, setStuck] = useState([])
   // 楽天の在庫の状況（SKUごと）と、船便の所要日数
   const [hints, setHints] = useState({})
   const [seaDays, setSeaDays] = useState(0)
@@ -537,6 +561,7 @@ export default function CreateSendOrder({ onCreated, channel = 'amazon' } = {}) 
         } catch { /* 在庫が見られなくても配送依頼は出せる */ }
       } catch { /* 取れなければ send-check の結果を待つ */ }
       setRows(arrived)
+      setStuck(items.filter(x => x.sid && x.left_quantity > 0))
     } catch (e) {
       setErr(e?.response?.data?.detail || '読み込めませんでした')
     }
@@ -544,13 +569,26 @@ export default function CreateSendOrder({ onCreated, channel = 'amazon' } = {}) 
 
   useEffect(() => { load() }, [load])
 
+  // 倉庫にある実物の個数。残数の控えが無ければ、注文した数×入数
+  const piecesOf = (r) => r.left_quantity
+    ?? r.quantity * (((check.kinds || {})[r.oid] || {}).pack_size || 1)
+  // 送る数が注文した数と違うものだけ {注文番号: 個数}
+  const useMap = () => {
+    const m = {}
+    rows.filter(r => picked.has(r.oid)).forEach(r => {
+      const n = useQty[r.oid] ?? piecesOf(r)
+      if (r.left_quantity != null || n !== piecesOf(r)) m[r.oid] = n
+    })
+    return m
+  }
+
   // 選び直すたびに確かめる（少し待ってから。連続でチェックしたときに何度も呼ばない）
   useEffect(() => {
     if (!rows.length) return
     setChecking(true)
     const t = setTimeout(async () => {
       try {
-        const r = await api.post('/taotaro/send-check', { oids: [...picked] })
+        const r = await api.post('/taotaro/send-check', { oids: [...picked], use: useMap() })
         // 見分け（kinds）は先に取ってあるので、上書きではなく足す
         setCheck(prev => ({ kinds: { ...(prev.kinds || {}), ...((r.data || {}).kinds || {}) },
           problems: (r.data || {}).problems || [] }))
@@ -561,7 +599,7 @@ export default function CreateSendOrder({ onCreated, channel = 'amazon' } = {}) 
     }, 400)
     setOverride(false)
     return () => clearTimeout(t)
-  }, [picked, rows])
+  }, [picked, rows, useQty])
 
   // 何個・どの便で送るかのおすすめ（納品プランの「計算する」と同じ計算）。
   // 別の画面にあると、配送依頼を出す前に見忘れるので、ここで各商品の横に出す
@@ -664,14 +702,26 @@ export default function CreateSendOrder({ onCreated, channel = 'amazon' } = {}) 
   const wayDef = (opts?.ways || []).find(w => w.key === way)
   const addrDef = (opts?.addresses || []).find(a => String(a.address_id) === String(addrId))
   // 一部を使った注文は、便には注文数で載る。実際の数を備考で伝える
-  const leftNote = rows.filter(r => picked.has(r.oid) && r.left_quantity != null)
-    .map(r => `${r.oid}は倉庫の残り${r.left_quantity}個です`).join('、')
+  const uses = useMap()
+  const badUse = rows.filter(r => r.oid in uses
+    && !(Number.isInteger(uses[r.oid]) && uses[r.oid] > 0 && uses[r.oid] <= piecesOf(r)))
+  const leftNote = rows.filter(r => r.oid in uses).map(r => {
+    const rest = piecesOf(r) - uses[r.oid]
+    return rest > 0
+      ? `注文${r.oid}は${uses[r.oid]}個だけ使ってください（残り${rest}個は倉庫に保管）`
+      : `注文${r.oid}は倉庫の残り${uses[r.oid]}個を全部使ってください`
+  }).join('、')
   const fullNote = [note.trim(), leftNote].filter(Boolean).join('　')
   const remarkPreview = [opts?.always_remark, wayDef?.note, fullNote]
     .filter(Boolean).join('　')
 
   const submit = async () => {
-    if (!picked.size || !way || !addrId || blocked || checking) return
+    if (!picked.size || !way || !addrId || blocked || checking || badUse.length) return
+    // 長い備考は途中で切れて送られる。数の指示が欠けるので止める
+    if (remarkPreview.length > 1000) {
+      setErr(`備考が${remarkPreview.length}文字あります。1000文字までなので、便を分けてください`)
+      return
+    }
     const msg = '配送依頼を出します。\n\n'
       + `便　　：${wayDef.delivery_name}\n`
       + `届け先：${addrDef.consignee}\n`
@@ -683,11 +733,12 @@ export default function CreateSendOrder({ onCreated, channel = 'amazon' } = {}) 
     try {
       const r = await api.post('/taotaro/send-orders', {
         oids: [...picked], way, address_id: Number(addrId),
-        made_in_china_flag: Number(flag), note: fullNote,
+        made_in_china_flag: Number(flag), note: fullNote, use: uses,
       })
       setResult(r.data)
       if (r.data?.sid && onCreated) onCreated(r.data.sid)
       setPicked(new Set())
+      setUseQty({})
       load()
     } catch (e) {
       setErr(e?.response?.data?.detail || '出せませんでした')
@@ -716,6 +767,7 @@ export default function CreateSendOrder({ onCreated, channel = 'amazon' } = {}) 
             </span>
           )}
           <div style={{ color: C.sub, marginTop: 4 }}>
+            {result.use_error && <b style={{ color: C.bad }}>⚠ {result.use_error}<br /></b>}
             {result.delivery_name}　／　{result.oids?.length}件　／　{result.remark}
           </div>
           {/* 配送依頼を出しただけでは倉庫は動けない。ラベルと指示書を
@@ -822,7 +874,7 @@ export default function CreateSendOrder({ onCreated, channel = 'amazon' } = {}) 
         <div style={{ fontSize: 12, color: C.sub, marginBottom: 8 }}>
           右の「おすすめ」は、いまの売れ行きとFBA在庫から計算した数です（航空便＝欠品しそうな分だけ、船便＝目標日数までの残り）。
           便を選んでから「おすすめで選ぶ」を押すと、その便で送る商品と付属品にチェックが入ります。
-          注文は1件まるごと送るので、おすすめより多い注文は数を見て判断してください。
+          おすすめより多い注文は、チェックを入れて「送る」の数を減らせます（備考に自動で書かれ、残りは倉庫の残数になります）。
           付属品が足りないなどの問題は、③の上に赤で出ます。
         </div>
       ) : (
@@ -859,7 +911,8 @@ export default function CreateSendOrder({ onCreated, channel = 'amazon' } = {}) 
         )}
       </div>
 
-      <LeftFiller rows={rows} onSaved={load} />
+      <LeftFiller rows={rows} onSaved={load} stuck={stuck}
+        ask={picked.size ? shown.filter(r => picked.has(r.oid)) : shown} />
 
       <table style={{ width: '100%', borderCollapse: 'collapse',
         background: '#fff', border: `1px solid ${C.line}` }}>
@@ -984,6 +1037,26 @@ export default function CreateSendOrder({ onCreated, channel = 'amazon' } = {}) 
                   {r.left_quantity != null && (
                     <div style={{ fontSize: 10, fontWeight: 700, color: C.warn }}>残数（注文 {r.quantity * (k?.pack_size || 1)}）</div>
                   )}
+                  {/* 一部だけ送るとき。備考に書き、倉庫の残数からも引く */}
+                  {picked.has(r.oid) && (() => {
+                    const n = useQty[r.oid] ?? piecesOf(r)
+                    const ng = badUse.some(x => x.oid === r.oid)
+                    const part = n !== piecesOf(r)
+                    return (
+                      <div style={{ fontSize: 11, fontWeight: 400, whiteSpace: 'nowrap', marginTop: 3 }}>
+                        送る <input type="number" min={1} max={piecesOf(r)}
+                          value={Number.isNaN(n) ? '' : n}
+                          onChange={e => {
+                            const v = parseInt(e.target.value, 10)
+                            setUseQty(s => ({ ...s, [r.oid]: v }))
+                          }}
+                          style={{ width: 58, fontSize: 12, textAlign: 'right', padding: '2px 4px',
+                            borderRadius: 4, border: `1px solid ${ng ? C.bad : C.line}`,
+                            background: part ? '#fef9c3' : '#fff' }} />
+                        {part && !ng && <div style={{ color: C.warn }}>倉庫に残す {piecesOf(r) - n}</div>}
+                      </div>
+                    )
+                  })()}
                   {/* 付属品の注文の数量は仕入先の単位（10巻で1つ など）。
                       セット組みに使えるのは掛け算したあとの数なので、併記する */}
                   {k?.pack_size > 1 && r.left_quantity == null && (
@@ -1112,11 +1185,12 @@ export default function CreateSendOrder({ onCreated, channel = 'amazon' } = {}) 
 
       {/* ③ 確かめて送る。一覧が長くても見えるよう、画面の下に貼り付ける */}
       {(() => {
-        const off = busy || checking || blocked || !picked.size || !way || !addrId
+        const off = busy || checking || blocked || badUse.length > 0 || !picked.size || !way || !addrId
         const why = !picked.size ? '注文を選んでください'
           : !way ? '①で便を選んでください'
           : !addrId ? '①で届け先を選んでください'
           : checking ? '確かめています…'
+          : badUse.length ? `送る数を直してください（${badUse.map(r => r.out_id || r.oid).join('、')}）`
           : blocked ? '赤い問題を直してください' : ''
         const probs = check.problems || []
         return (

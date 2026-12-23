@@ -450,7 +450,7 @@ def classify_orders(db, orders: list) -> dict:
     return out
 
 
-def send_check(db, oids: list, pages: int = 5) -> dict:
+def send_check(db, oids: list, pages: int = 5, use: Optional[dict] = None) -> dict:
     """配送依頼に入れようとしている注文を確かめる。
 
     タオタロウの配送依頼は、セット組みの付属品が入っていなくても通る。
@@ -496,7 +496,11 @@ def send_check(db, oids: list, pages: int = 5) -> dict:
                 f"{'（' + props + '）' if props else ''} {int(o.get('quantity') or 0)}個"
                 f"［注文{o.get('oid')}］")
 
-    sel = [(o, k, s) for (o, k, s) in arrived if o.get("oid") in picked]
+    # use は {注文番号: 今回送る個数}。一部だけ送る注文は、その数で確かめる
+    use = {int(k): int(v) for k, v in (use or {}).items()}
+    sel = [({**o, "quantity": use[o["oid"]], "left_quantity": use[o["oid"]]}
+            if o.get("oid") in use else o, k, s)
+           for (o, k, s) in arrived if o.get("oid") in picked]
     body_pcs, have, undecided = {}, {}, {}
     for o, k, s in sel:
         q = int(o.get("quantity") or 0)

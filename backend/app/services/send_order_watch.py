@@ -67,6 +67,9 @@ def check_once(db) -> dict:
             continue
         state = int(x.get("state") or 0)
         label = NOTIFY_STATES.get(state)
+        if state == 4:                    # 無効な配送依頼。使った分を倉庫に戻す
+            from app.services import warehouse_left
+            warehouse_left.undo(db, int(sid))
 
         # インボイスができたか。これが true なら箱の中身まで取れるので、
         # そのまま④へ進める。状態から推測せず、直接確かめる。
