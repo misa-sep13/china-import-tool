@@ -3340,7 +3340,15 @@ def generate_transportation_options(plan_id: str, placement_option_id: str,
     with_contact: 連絡先を付ける。自社手配の配送業者（USE_YOUR_OWN_CARRIER）
     の候補が出てこないとき用。
     """
-    start = f"{ready_date}T00:00:00Z"
+    # 日本時間の「今日」をそのまま 00:00Z として送ると、UTCでは9時間前に
+    # なり「cannot be in the past」で断られる（出荷日が今日だと必ず起きる）。
+    # 過去になっていたら、今から1時間後に寄せる
+    from datetime import datetime, timedelta, timezone
+    start_dt = datetime.fromisoformat(f"{ready_date}T00:00:00+00:00")
+    now = datetime.now(timezone.utc)
+    if start_dt <= now:
+        start_dt = (now + timedelta(hours=1)).replace(minute=0, second=0, microsecond=0)
+    start = start_dt.strftime("%Y-%m-%dT%H:%M:%SZ")
     cfg = []
     contact = None
     if with_contact:
