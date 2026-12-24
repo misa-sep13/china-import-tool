@@ -9597,7 +9597,7 @@ if(FIREBASE_CONFIG.databaseURL){
         const sentKids = kids.filter(c => c.status === 'submitted' || c.status === 'live').length;
         const okSent = kids.length && sentKids === kids.length;
         const q = qtyAsk;
-        const okOrd = !!(q && q.order_state === 'ordered');
+        const okOrd = !!(q && (q.order_state === 'ordered' || q.order_state === 'manual'));
         const ordTxt = q === undefined ? '確認中' : !q ? 'まだ聞いていません'
           : okOrd ? '発注しました' : q.order_state === 'stopped' ? '止まっています'
           : q.answered_at ? '登録待ち' : '発注数の答え待ち';
