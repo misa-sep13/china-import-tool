@@ -14,7 +14,7 @@ import time
 from datetime import datetime, timezone
 from typing import Optional
 
-from fastapi import APIRouter, Depends, HTTPException, UploadFile, File, Response
+from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, UploadFile, File, Response
 from pydantic import BaseModel
 from sqlalchemy import func as sa_func
 from sqlalchemy.orm import Session
@@ -2419,6 +2419,52 @@ def _wait_for_parent(sku: str, deadline: float) -> dict:
         if time.monotonic() >= deadline:
             return got
         time.sleep(_PARENT_POLL_SECONDS)
+
+
+class LaunchIn(BaseModel):
+    nonce: str
+    force: bool = False        # 知らせのあとで中身が変わったのを、見たうえで進める
+
+
+@router.get("/{listing_id:int}/launch")
+def launch_view(listing_id: int, db: Session = Depends(get_db)):
+    """LINEから開く「出品する」画面の中身と、進み具合。"""
+    from app.services import auto_submit, ready_notice
+    row = db.get(AmazonListing, listing_id)
+    if not row:
+        raise HTTPException(404, "ありません")
+    e = ready_notice._load(db, ready_notice.READY).get(str(listing_id)) or {}
+    kids = {c.sku: c for c in ready_notice._kids(db, listing_id)}
+    c = ready_notice.content(db, row)
+    for k in c["kids"]:
+        x = kids.get(k["sku"])
+        k["status"], k["asin"] = (x.status or "", x.asin or "") if x else ("", "")
+    return {**c, "warnings": ready_notice.warnings(c), "kind": e.get("kind") or "list",
+            "state": e.get("state") or "", "submit_wait": auto_submit.state(db, listing_id)}
+
+
+@router.post("/{listing_id:int}/launch")
+def launch(listing_id: int, body: LaunchIn, tasks: BackgroundTasks,
+           db: Session = Depends(get_db)):
+    """LINEのリンクから出品を始める。1回の知らせにつき1度だけ効く。"""
+    from app.services import ready_notice
+    row = db.get(AmazonListing, listing_id)
+    if not row:
+        raise HTTPException(404, "ありません")
+    r = ready_notice.launch(db, row, body.nonce, body.force)
+    if r["state"] == "started":
+        tasks.add_task(ready_notice.run, listing_id)
+    return r
+
+
+@router.post("/{listing_id:int}/ready-check")
+def ready_check(listing_id: int, db: Session = Depends(get_db)):
+    """次の回（10分以内）にAmazonの検証をして、合格ならLINEで知らせる。"""
+    from app.services import auto_attrs
+    if not db.get(AmazonListing, listing_id):
+        raise HTTPException(404, "ありません")
+    auto_attrs.queue(db, listing_id)
+    return {"ok": True}
 
 
 @router.post("/submit")

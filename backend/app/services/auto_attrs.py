@@ -351,4 +351,7 @@ def run_queue(db: Session) -> int:
                 db, row, "❓ Amazonの出品に、あと少し情報が要ります",
                 _lines(ask)
                 + ["下のリンクを開いて「この商品だけの必須項目」に入れてください。"])
+        # 合格していれば、載る中身をLINEで見せる。足りなければ直るのを待つ
+        from app.services import ready_notice
+        ready_notice.after_check(db, row, v["checked"], ask)
     return 1
