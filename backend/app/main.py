@@ -1771,6 +1771,15 @@ async def _qty_order_retry():
             n = auto_master.retry(db)
             if n:
                 _log_auto("auto_master", "amazon", f"止まっていた商品マスタ登録を{n}件済ませました")
+            # 手で頼んであるものは質問を閉じる。発注と催促より先に見る
+            try:
+                from app.services import qty_manual
+                n = qty_manual.step(db)
+                if n:
+                    _log_auto("qty_manual", "amazon", f"手動で発注済みの質問を{n}件閉じました")
+            except Exception as e:
+                db.rollback()
+                logger.warning(f"[scheduler] 手動発注の確認でエラー: {e}")
             out = retry_waiting(db)
             try:
                 from app.services import qty_remind

@@ -209,7 +209,14 @@ def list_asks(workspace: str = "default", research_id: Optional[str] = None,
         q = q.filter(QtyAsk.answered_at.isnot(None),
                      QtyAsk.order_state.in_(["waiting_master", "stopped"]))
     rows = q.order_by(QtyAsk.id.desc()).limit(100).all()
-    return {"items": [_out(r) for r in rows]}
+    from app.services import qty_manual
+    out = []
+    for r in rows:
+        x = _out(r)
+        # もう頼んである色。答え待ちのものだけ、画面で入れられないようにする
+        x["done"] = qty_manual.done_of(db, r) if r.answered_at is None else {}
+        out.append(x)
+    return {"items": out}
 
 
 @router.get("/{ask_id:int}/shop")
@@ -229,6 +236,10 @@ class AnswerIn(BaseModel):
     # {kid key: {"qty": 50, "vine": true}}
     answers: dict = {}
     note: Optional[str] = ""
+    # 初回だけのオプション。video は動画撮影をする色（"-" は頼まない、
+    # 無しならいちばん多く頼む色）。open_check は VINEの色の全量開封検品
+    video: Optional[str] = None
+    open_check: bool = True
 
 
 @router.post("/{ask_id:int}/answer")
@@ -244,7 +255,7 @@ def answer(ask_id: int, data: AnswerIn, request: Request,
     r = db.query(QtyAsk).filter(QtyAsk.id == ask_id).first()
     if r is None:
         raise HTTPException(404, "見つかりません")
-    if (r.order_state or "") in ("ordering", "ordered"):
+    if (r.order_state or "") in ("ordering", "ordered", "manual"):
         raise HTTPException(400, "もう発注しています。数を変えるなら発注画面から")
     kids = _load(r.body).get("kids") or []
     keys = [str(k.get("key") or "") for k in kids]
@@ -260,6 +271,23 @@ def answer(ask_id: int, data: AnswerIn, request: Request,
         ans[k] = {"qty": qty, "vine": bool(a.get("vine"))}
     if not any(v["qty"] for v in ans.values()):
         raise HTTPException(400, "初回発注数が1つも入っていません")
+    from app.services import qty_manual, qty_order
+    main = qty_order.main_key(ans) if data.video is None else data.video
+    for k, v in ans.items():
+        v["video"] = bool(v["qty"]) and k == main
+        v["open"] = v["vine"] and data.open_check
+    # もう手で頼んである色は受け付けない。ここで断れば、残りの色だけ答え直せる
+    orders = None
+    try:
+        orders = qty_manual.taotaro_orders(qty_manual.since_of(r))
+    except Exception as e:           # 読めなくても、発注の直前にもう一度確かめる
+        logger.warning(f"[qty-ask] タオタロウの注文を読めません: {e}")
+    done = qty_manual.done_of(db, r, orders)
+    dup = {k: x for k, x in done.items() if (ans.get(k) or {}).get("qty")}
+    if dup:
+        raise HTTPException(400, "もう発注してある色があります：" + qty_manual.words(dup)
+                            + "。二重になるので、その色を0にしてください"
+                              "（追加で頼むときは発注画面から）")
     r.answer = json.dumps(ans, ensure_ascii=False)
     r.note = (data.note or "").strip()
     r.answered_at = datetime.now(timezone.utc)

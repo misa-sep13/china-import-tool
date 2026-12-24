@@ -194,6 +194,20 @@ export function qtyCheck(a, v, shop) {
   return out
 }
 
+/**
+ * 動画撮影をする色。選んであればそれ、無ければいちばん多く頼む色
+ * （サーバーの qty_order.main_key と同じ決まり）。
+ */
+function videoKey(a, v, o) {
+  if (o && o.video !== undefined) return o.video
+  let best = null
+  a.kids.forEach(k => {
+    const n = Number((v[k.key || ''] || {}).qty) || 0
+    if (n && (best === null || n > (Number((v[best] || {}).qty) || 0))) best = k.key || ''
+  })
+  return best
+}
+
 function ShopLine({ shop }) {
   if (!shop || !shop.url) return null
   return (
@@ -237,6 +251,7 @@ function QtyAskPanel({ cfg }) {
   const [probs, setProbs] = useState([])  // 登録待ち・止まったもの
   const [val, setVal] = useState({})     // {askId: {kidKey: {qty, vine}}}
   const [note, setNote] = useState({})
+  const [opt, setOpt] = useState({})     // {askId: {video: 色|'-', open: true}} 初回だけのオプション
   const [busy, setBusy] = useState(0)
   const [err, setErr] = useState('')
   const [shops, setShops] = useState({})  // {askId: 1688の今の条件}
@@ -282,7 +297,12 @@ function QtyAskPanel({ cfg }) {
     const check = qtyCheck(a, v, shops[a.id]).warns
     const lines = a.kids.map(k => {
       const c = v[k.key || ''] || {}
+      const o = opt[a.id] || {}
+      const done = (a.done || {})[k.key || '']
+      if (done) return `・${k.label || '本体'}　発注済み（${done.qty}個）なので頼まない`
       return `・${k.label || '本体'}　${c.qty ? c.qty + '個' : '0個（頼まない）'}${c.vine ? '・VINE' : ''}`
+        + (c.qty && c.vine && o.open !== false ? '・全量開封検品' : '')
+        + (c.qty && videoKey(a, v, o) === (k.key || '') ? '・動画撮影' : '')
     })
     if (!window.confirm(`${a.sku || ''} ${a.name}\n${lines.join('\n')}\n\n`
       + (check.length ? '⚠ ' + check.join('\n⚠ ') + '\n\n' : '')
@@ -291,7 +311,9 @@ function QtyAskPanel({ cfg }) {
     setBusy(a.id); setErr('')
     try {
       await api.post(`/qty-asks/${a.id}/answer`,
-        { answers: v, note: note[a.id] || '' }, cfg())
+        { answers: v, note: note[a.id] || '',
+          video: videoKey(a, v, opt[a.id]) ?? '-',
+          open_check: (opt[a.id] || {}).open !== false }, cfg())
       setItems(xs => xs.filter(x => x.id !== a.id))
       setTimeout(load, 4000)   // 発注の結果（待ち・止まった）を拾い直す
     } catch (e) {
@@ -365,6 +387,11 @@ function QtyAskPanel({ cfg }) {
                   {k.label || '本体'}
                   {k.cn && <span style={{ color: C.sub }}>（{k.cn}）</span>}
                 </span>
+                {(a.done || {})[k.key || ''] ? (
+                  <span style={{ fontSize: 12, color: C.sub }}>
+                    ✅ 発注済み {a.done[k.key || ''].qty}個（{a.done[k.key || ''].day}・{a.done[k.key || ''].where}）
+                  </span>
+                ) : (<>
                 <input type="number" inputMode="numeric" min="0" placeholder="初回"
                   value={cur.qty ?? ''}
                   onChange={e => setKid(a.id, k.key || '', { qty: e.target.value })}
@@ -383,10 +410,31 @@ function QtyAskPanel({ cfg }) {
                     {sk.set_size > 1 ? `・1商品に${sk.set_size}個入り` : ''}
                   </span>
                 )}
+                </>)}
               </div>
             )
           })}
           <QtyResult r={qtyCheck(a, val[a.id] || {}, shops[a.id])} />
+          {/* 初回だけのオプション。商品マスタには残らない */}
+          <div style={{ display: 'flex', gap: '6px 14px', flexWrap: 'wrap', alignItems: 'center',
+            fontSize: 12, margin: '4px 0' }}>
+            <span style={{ color: C.sub }}>初回だけ</span>
+            <label>🎥 動画撮影{' '}
+              <select value={videoKey(a, val[a.id] || {}, opt[a.id]) ?? '-'}
+                onChange={e => setOpt(o => ({ ...o, [a.id]: { ...(o[a.id] || {}), video: e.target.value } }))}
+                style={{ padding: '3px 6px', borderRadius: 6, border: `1px solid ${C.line}` }}>
+                <option value="-">頼まない</option>
+                {a.kids.filter(k => !(a.done || {})[k.key || '']).map(k => (
+                  <option key={k.key || '_'} value={k.key || ''}>{k.label || '本体'}</option>
+                ))}
+              </select>
+            </label>
+            <label style={{ display: 'flex', alignItems: 'center', gap: 4 }}>
+              <input type="checkbox" checked={(opt[a.id] || {}).open !== false}
+                onChange={e => setOpt(o => ({ ...o, [a.id]: { ...(o[a.id] || {}), open: e.target.checked } }))} />
+              VINEの色を全量開封検品
+            </label>
+          </div>
           <input value={note[a.id] || ''} placeholder="タオタロウへの備考（任意）例：圧縮して3.3cm以下に"
             onChange={e => setNote(n => ({ ...n, [a.id]: e.target.value }))}
             style={{ width: '100%', boxSizing: 'border-box', padding: '4px 8px',

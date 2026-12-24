@@ -63,6 +63,52 @@ def _claim(db: Session, ask_id: int, from_states: tuple) -> bool:
     return bool(n)
 
 
+# 発注画面（TaotaroOrderModal.jsx の VIDEO_REQ）と同じ文面にしておく。
+# 動画撮影の項目はAPIに無く、現場の人が読む「その他のご要望」に書いて頼む
+VIDEO_REQ = "動画撮影をお願いします。開封・全体・動作等が分かるもので商品紹介動画として使えるレベルのもの"
+
+
+def main_key(ans: dict) -> str | None:
+    """メインの色。いちばん多く頼む色（同じ数なら先に並んでいるほう）。"""
+    best = None
+    for k, v in ans.items():
+        n = int((v or {}).get("qty") or 0)
+        if n and (best is None or n > int(ans[best].get("qty") or 0)):
+            best = k
+    return best
+
+
+def first_inspect(ans: dict, key: str, base) -> dict:
+    """初回だけのオプションを足す。商品マスタには覚えさせない（2回目からは付けない）。
+
+    ・メインの色：動画撮影（商品紹介動画に使う。1色分でよい）
+    ・VINEに出す色：全量開封検品
+    """
+    out = dict(base or {})
+    v = ans.get(key) or {}
+    if v.get("open", bool(v.get("vine"))):
+        out["var10"] = "1"
+    video = v["video"] if "video" in v else key == main_key(ans)
+    cur = str(out.get("var7") or "").strip()
+    if video and VIDEO_REQ not in cur:
+        out["var7"] = f"{VIDEO_REQ}／{cur}" if cur else VIDEO_REQ
+    return out
+
+
+def _check_double(db: Session, r: QtyAsk, targets: list) -> None:
+    """手で先に頼んであれば止める。タオタロウを読めないうちは発注しない。"""
+    from app.services import qty_manual
+    try:
+        orders = qty_manual.taotaro_orders(qty_manual.since_of(r))
+    except Exception as e:
+        raise _Wait(f"二重に発注しないための確認で、タオタロウの注文を読めませんでした（{e}）")
+    done = qty_manual.done_of(db, r, orders)
+    hit = {k: done[k] for _, _, k in targets if k in done}
+    if hit:
+        raise _Stop("もう発注してあります：" + qty_manual.words(hit)
+                    + "。二重になるので発注していません")
+
+
 def _targets(db: Session, r: QtyAsk) -> list:
     """答えの色ごとの数を、商品マスタのSKUに当てる。[(sku, qty, 色)]"""
     ans = _answer(r)
@@ -115,6 +161,9 @@ def _do_order(db: Session, r: QtyAsk) -> str:
     if not taotaro.is_configured():
         raise _Stop("タオタロウのトークンが未設定です")
     targets = _targets(db, r)
+    _check_double(db, r, targets)
+    ans = _answer(r)
+    key_of = {sku: key for sku, _, key in targets}
 
     items = []
     for sku, qty, _ in targets:
@@ -142,7 +191,10 @@ def _do_order(db: Session, r: QtyAsk) -> str:
             is_accessory=bool(x.get("is_accessory")),
             asin=x.get("asin") or "", fnsku=x.get("fnsku") or "",
             # 初回発注はAmazon（FBA）行き。発注画面と同じ既定
-            fba=1, inspect=x.get("inspect") or {},
+            fba=1,
+            # 付属品の行には付けない（本体の色ごとに頼むもの）
+            inspect=(x.get("inspect") or {}) if x.get("is_accessory") or x["sku"] not in key_of
+            else first_inspect(ans, key_of[x["sku"]], x.get("inspect")),
             remember_sku=True, remember_inspect=False))
     try:
         res = tr.order_submit(tr.SubmitRequest(items=sub), db)
@@ -196,6 +248,21 @@ def _head(r: QtyAsk) -> str:
     return ((r.sku + "　") if r.sku else "") + (r.name or "")
 
 
+def _option_words(ans: dict) -> str:
+    """付けたオプションを言葉にする。"""
+    op, vd = [], []
+    for k, v in ans.items():
+        if not (v or {}).get("qty"):
+            continue
+        x = first_inspect(ans, k, {})
+        if x.get("var10"):
+            op.append(k or "本体")
+        if x.get("var7"):
+            vd.append(k or "本体")
+    return "　".join([f"動画撮影：{'・'.join(vd) or 'なし'}",
+                     f"全量開封検品：{'・'.join(op) or 'なし'}"])
+
+
 def _notify(r: QtyAsk) -> None:
     from app.services import chatwork
     ans = _answer(r)
@@ -203,7 +270,8 @@ def _notify(r: QtyAsk) -> None:
     if r.order_state == "ordered":
         title = "初回発注しました"
         lines = [_head(r), r.order_note or "",
-                 ("VINE：" + "・".join(vine)) if vine else "VINE：なし"]
+                 ("VINE：" + "・".join(vine)) if vine else "VINE：なし",
+                 _option_words(ans)]
     elif r.order_state == "waiting_master":
         title = "初回発注：登録待ち"
         lines = [_head(r), r.order_note or "",

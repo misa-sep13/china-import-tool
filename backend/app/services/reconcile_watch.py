@@ -11,6 +11,8 @@
      ・本体・付属品の1688のURLが空（URLが無いと発注から外れる）
      ・入数が2以上なのに、納品時の指示が空（「2個1セット」が伝わらない）
   4. 出品してから3日たってもASINが付いていない
+  5. タオタロウに注文があるのに、ツールの発注済み（Amazon・楽天）に無い
+     （タオタロウの画面で直接頼んだもの。発注数の計算から漏れて、また発注候補に出る）
 
 新しく見つかったものだけをLINEで知らせる（前に知らせたものは黙る）。
 直すのは人の判断。ここでは書き換えない。
@@ -42,6 +44,7 @@ LABELS = {
     "master_url": "1688のURLが空（発注から外れます）",
     "master_delivery": "セット商品の納品時の指示が空",
     "asin_missing": "出品したのにASINが付いていない",
+    "tool_missing": "タオタロウに注文があるのに、ツールの発注済みに無い",
 }
 
 
@@ -249,7 +252,55 @@ def check_asin(db: Session, now=None) -> list:
     return out
 
 
-CHECKS = [check_image_requests, check_taotaro_orders, check_master, check_asin]
+# ---- 5. ツールに記録の無い注文 ----
+def check_tool_records(db: Session, now=None) -> list:
+    import re
+    from app.models.order_history import OrderHistory
+    from app.models.rakuten_order import RakutenOrderHistory
+    from app.models.rakuten_product import RakutenProduct
+    from app.services import qty_manual, taotaro
+    if not taotaro.is_configured():
+        return []
+    now = now or datetime.now(timezone.utc)
+    until = now.astimezone(JST).date() - timedelta(days=ORDER_MIN_DAYS)
+    orders = [o for o in qty_manual.taotaro_orders(now - timedelta(days=ORDER_MAX_DAYS))
+              if o["_t"].astimezone(JST).date() <= until]
+    if not orders:
+        return []
+    have, oids = set(), set()
+    for r in db.query(OrderHistory).filter(OrderHistory.is_deleted == False).all():  # noqa: E712
+        t = _aware(r.ordered_at)
+        if t:
+            have.add((r.sku, t.astimezone(JST).date()))
+        oids.update(re.findall(r"\d{6,}", f"{r.note or ''} {r.taotaro_order_id or ''}"))
+    for r in (db.query(RakutenOrderHistory)
+              .filter(RakutenOrderHistory.is_deleted == False).all()):  # noqa: E712
+        have.add((r.sku, r.ordered_at))
+        oids.update(re.findall(r"\d{6,}", r.memo or ""))
+    pair: dict = {}       # 楽天とAmazonで番号が違う同じ商品
+    for p in (db.query(RakutenProduct)
+              .filter(RakutenProduct.amazon_sku.isnot(None)).all()):
+        a = (p.amazon_sku or "").strip()
+        if a and a != p.sku:
+            pair.setdefault(a, set()).add(p.sku)
+            pair.setdefault(p.sku, set()).add(a)
+    out = []
+    for o in orders:
+        sku = str(o.get("out_id") or "").strip()
+        day = o["_t"].astimezone(JST).date()
+        if str(o.get("oid")) in oids or any(
+                (s, day + timedelta(days=k)) in have
+                for s in ({sku} | pair.get(sku, set())) for k in (-1, 0, 1)):
+            continue
+        name = sku or ("管理番号なし・" + str(o.get("title_trans") or o.get("title") or "")[:20])
+        out.append({"key": f"rec|{o.get('oid')}", "kind": "tool_missing",
+                    "text": f"{name}　{day.isoformat()}・{o.get('quantity')}個"
+                            f"（注文番号 {o.get('oid')}）"})
+    return out
+
+
+CHECKS = [check_image_requests, check_taotaro_orders, check_master, check_asin,
+          check_tool_records]
 
 
 def find(db: Session) -> list:
@@ -269,7 +320,7 @@ def _links(kind: str, rows: list) -> list:
     if kind == "image_request":
         return [(x["text"].split("（")[0][:20] + "を開く",
                  ll.research(x["key"].split("|")[1], ll.DRAFT)) for x in rows[:3]]
-    if kind == "taotaro_missing":
+    if kind in ("taotaro_missing", "tool_missing"):
         return [("発注済みリスト", ll.app("?tab=history"))]
     if kind in ("master_url", "master_delivery"):
         return [("商品マスタ", ll.app("products"))]
