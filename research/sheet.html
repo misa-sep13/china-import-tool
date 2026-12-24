@@ -9527,7 +9527,7 @@ if(FIREBASE_CONFIG.databaseURL){
          ['商品マスタ', okMas, okMas ? '登録済み' : stop.length ? '止まっています' : 'まだ', stop.length],
          ['初回発注', okOrd, ordTxt, q && q.order_state === 'stopped'],
          ['商品画像', imgs > 0, imgs ? imgs + '枚' : 'まだ'],
-         ['Amazon出品', okSent, okSent ? '出品しました' : sentKids ? sentKids + '/' + kids.length : 'まだ',
+         ['Amazon出品', okSent, data.submit_wait === 'parent' ? '親の登録待ち' : okSent ? '出品しました' : sentKids ? sentKids + '/' + kids.length : 'まだ',
           kids.some(c => c.status === 'failed')]].forEach(([n, ok, t, bad]) => {
           const c = el('div', 'rg-step' + (bad ? ' bad' : ok ? ' ok' : ''));
           c.appendChild(el('b', null, (bad ? '⚠ ' : ok ? '✓ ' : '') + n));
@@ -9561,6 +9561,8 @@ if(FIREBASE_CONFIG.databaseURL){
             say('次：商品マスタに登録します。登録すると発注できるようになります。');
             btn('商品マスタに登録する', b => runAuto(b, false));
           }
+        }else if(data.submit_wait === 'parent'){
+          say('Amazonに親の商品ができるのを待っています。できしだい、色ごとの出品を自動で送ります。結果はLINEで届きます。');
         }else if(!okSent && !imgs){
           say('次：画像外注から届いた画像を入れます。入れたら、ここに出品のボタンが出ます。');
           btn('画像を入れる', () => show('3'));
