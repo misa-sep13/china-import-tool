@@ -19,6 +19,8 @@ from datetime import datetime, timezone
 
 from sqlalchemy import text as sa_text
 
+from app.services import listing_text
+
 # 画面と同じ置き場所の名前（sheet.html の型づくりと合わせる）
 PH_KW_SEARCH = "⟦KW_SEARCH⟧"
 PH_KW_MUST = "⟦KW_MUST⟧"
@@ -98,7 +100,7 @@ def parse_answer(answer: str) -> dict:
     if hl is not None:
         hv = re.sub(r"^[・•-]\s*", "", _first_line(hl) or "")
         if hv:
-            out["highlight"] = hv
+            out["highlight"] = listing_text.clip_highlight(hv)
     pe = _m(t, r"■\s*ターゲット顧客[^\n]*\n([\s\S]*?)(?=\n\s*■|$)")
     if pe is not None:
         out["persona"] = pe.strip()
@@ -183,6 +185,16 @@ def apply_to_research(r: dict, got: dict) -> list[str]:
                 used.add(free[0])
                 n += 1
         msgs.append(f"③に{n}本")
+        # 74文字を超えていたら縮める（超えると商品ハイライトが載らない）
+        tp, tk, cut = listing_text.fit_titles(
+            r.get("titleParent") or "", [k.get("title") or "" for k in kids],
+            r.get("kwSpec") or "", [k.get("name") or "" for k in kids])
+        if cut:
+            r["titleParent"] = tp
+            for k, title in zip(kids, tk):
+                k["title"] = title
+                k.pop("titleBase", None)      # 画面が新しい商品名から作り直す
+            msgs.append("商品名を縮めました（外した語：" + "・".join(cut) + "）")
     if "bullets" in got:
         r["listingBullets"] = got["bullets"]
         msgs.append(f"⑤に{len([x for x in got['bullets'].split(chr(10)) if x])}行")

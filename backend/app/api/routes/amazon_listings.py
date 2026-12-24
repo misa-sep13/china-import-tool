@@ -32,6 +32,7 @@ from app.models.amazon_listing import (
 from app.services import amazon_listing_sync as sync
 from app.services import listing_prompt
 from app.services import amazon_api
+from app.services import listing_text
 
 router = APIRouter(prefix="/amazon-listings", tags=["amazon-listings"])
 
@@ -163,6 +164,8 @@ def _out(row: AmazonListing, db: Session, src: dict = None) -> dict:
         "title": row.title, "keywords": row.keywords,
         "bullets": _loads(row.bullets, []),
         "highlight": row.highlight or "",
+        "highlight_note": listing_text.highlight_note(
+            [row.title] + [c.title or row.title for c in kids], row.highlight),
         "description": row.description, "brand": row.brand, "price": row.price,
         "len_a": row.len_a, "len_b": row.len_b, "len_c": row.len_c,
         "weight": row.weight,
@@ -1918,7 +1921,7 @@ def _axis_attrs(row: AmazonListing, child: AmazonListingChild,
 
 
 # 商品名がこれより長いと、Amazonは商品のハイライトを受け付けない
-HIGHLIGHT_TITLE_MAX = 75
+HIGHLIGHT_TITLE_MAX = listing_text.TITLE_SEND_MAX
 
 
 def _attributes(row: AmazonListing, child: AmazonListingChild,
@@ -1969,7 +1972,7 @@ def _attributes(row: AmazonListing, child: AmazonListingChild,
         hn = amazon_api.find_attr_name(row.product_type,
                                        "title_differentiation", "highlight")
         if hn:
-            a[hn] = one(row.highlight.strip())
+            a[hn] = one(listing_text.clip_highlight(row.highlight))
 
     # 検索キーワード。これまで一度も送っていなかった
     if (row.keywords or "").strip():
@@ -2165,7 +2168,7 @@ def _parent_attributes(row: AmazonListing, has_variation: bool = True,
         hn = amazon_api.find_attr_name(row.product_type,
                                        "title_differentiation", "highlight")
         if hn:
-            a[hn] = one(row.highlight.strip())
+            a[hn] = one(listing_text.clip_highlight(row.highlight))
 
     # 親の画像。メイン写真は色ごとに持つので、共通には説明画像しか
     # 入っていない。親のメインには最初の色のメイン写真を使い、
