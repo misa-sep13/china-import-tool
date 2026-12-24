@@ -98,7 +98,22 @@ def find_problems(db: Session) -> list:
         })
     # 色ごとに出ていれば、親は同じことなので省く
     kids = {r["sku"].split("_")[0] for r in out if "_" in r["sku"]}
-    return [r for r in out if r["sku"] not in kids]
+    out = [r for r in out if r["sku"] not in kids]
+    for r in out:
+        if "メイン画像" in r["why"] and "テキスト" in r["why"]:
+            r["fix"] = _box_link(db, r["sku"])
+    return out
+
+
+def _box_link(db: Session, sku: str) -> str:
+    """箱型を頼む画面。ツールに出品の記録が無い商品は空。"""
+    from app.models.amazon_listing import AmazonListing, AmazonListingChild
+    from app.services import line_links
+    hit = (db.query(AmazonListing.id)
+           .outerjoin(AmazonListingChild, AmazonListingChild.listing_id == AmazonListing.id)
+           .filter((AmazonListingChild.sku == sku) | (AmazonListing.parent_sku == sku))
+           .order_by(AmazonListing.id.desc()).first())
+    return line_links.app(f"image-box?l={hit[0]}") if hit else ""
 
 
 def _text(rows: list) -> str:
@@ -109,6 +124,8 @@ def _text(rows: list) -> str:
         if r["why"]:
             lines.append(f"　{r['why'][:70]}")
         lines.append("　" + line_links.seller(r["sku"]))
+        if r.get("fix"):
+            lines.append("　▼箱型を頼む　" + r["fix"])
     if len(rows) > 8:
         lines.append(f"・ほか{len(rows) - 8}件")
     lines += ["", "検索対象外になると検索に出ず、広告も出せません。",

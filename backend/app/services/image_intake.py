@@ -333,10 +333,17 @@ def scan(db: Session) -> int:
                 if not files:
                     raise ValueError("画像が入っていません")
                 d = take(db, sku, name, ids, files, kind)
+                n += 1
+                from app.services import box_image
+                try:
+                    if box_image.auto(db, d):
+                        continue
+                except Exception as e:      # 自動がだめなら、人に見てもらう
+                    db.rollback()
+                    logger.warning(f"[image-intake] 箱型を自動で送れません: {e}")
                 row = db.get(AmazonListing, d.listing_id) if d.listing_id else None
                 _notify(d, len(files), _title(db, row, ""),
                         json.loads(d.plan or "{}").get("warn") or [])
-                n += 1
             except (zipfile.BadZipFile, ValueError) as e:
                 # 何度やっても同じなので控えて、1度だけ知らせる
                 db.rollback()
@@ -520,14 +527,14 @@ def fix_lines(db: Session, row: AmazonListing) -> list:
     d = (db.query(ImageDelivery).filter(ImageDelivery.listing_id == row.id)
          .order_by(ImageDelivery.id.desc()).first())
     if d and _white(db, row)[1]:
-        return ["", "▼白抜きをメインにして送り直す", line_links.app(f"image-in?id={d.id}")]
-    return ["文字の無い画像をメインにして、送り直してください。"]
+        return ["", "▼白抜きをメインにして送り直す", line_links.app(f"image-in?id={d.id}"),
+                "", "▼箱型を頼む", line_links.app(f"image-box?l={row.id}")]
+    return ["", "▼箱型を頼む", line_links.app(f"image-box?l={row.id}")]
 
 
-def amazon_state(db: Session, d: ImageDelivery) -> dict:
+def amazon_state(db: Session, row) -> dict:
     """送ったあと、Amazonでどうなっているか（画面に出す）。"""
     from app.services import amazon_api
-    row = db.get(AmazonListing, d.listing_id) if d.listing_id else None
     kids = _kids(db, row.id) if row else []
     if not kids:
         return {"found": False}
@@ -539,7 +546,7 @@ def amazon_state(db: Session, d: ImageDelivery) -> dict:
             "searchable": all("DISCOVERABLE" in (g.get("status") or []) for g in got),
             "main_ng": any(main_ng(i.get("message")) for g in got for i in g.get("issues") or []),
             "white": {"now": url + old.public_token, "to": url + white.public_token}
-            if white else None}
+            if white else None, "listing_id": row.id}
 
 
 def white_main(db: Session, d: ImageDelivery) -> None:

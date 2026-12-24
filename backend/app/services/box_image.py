@@ -1,0 +1,133 @@
+"""メイン画像の文字をAmazonに断られたときの「箱型」。
+
+文字を商品の箱に描いた形にすると通ることが多く、画像外注さんに作り直しを頼んでいる。
+・頼む前に、もう届いていないかを部屋の添付で確かめる（a026 は届いていたのに
+  気づかず、もう一度頼むところだった 2026-12-24）
+・ここから頼んだものが届いたら、確認を待たずにメインへ差し替えてAmazonへ送る
+"""
+import logging
+import time
+
+from sqlalchemy.orm import Session
+
+from app.models.amazon_listing import AmazonListing, AmazonListingImage
+from app.models.image_delivery import ImageDelivery, ImageDeliveryFile
+
+logger = logging.getLogger("box_image")
+
+KEY = "box_requests"            # {SKU: {"state": asked|used, "at"}}
+
+
+def _load(db: Session) -> dict:
+    from app.services.reconcile_watch import _get
+    return _get(db, KEY, {}) or {}
+
+
+def _put(db: Session, sku: str, state: str) -> None:
+    from app.services.reconcile_watch import _set
+    _set(db, KEY, {**_load(db), sku.lower(): {"state": state, "at": time.time()}})
+
+
+def state(db: Session, sku: str) -> str:
+    return (_load(db).get((sku or "").lower()) or {}).get("state") or ""
+
+
+def _room() -> str:
+    from app.services import chatwork, image_intake
+    for r in chatwork.list_rooms():
+        if image_intake.ROOM_NAME in str(r.get("name") or ""):
+            return str(r["room_id"])
+    raise ValueError("チャットワークの「画像制作依頼」の部屋が見つかりません")
+
+
+def arrived(db: Session, room: str, sku: str) -> list:
+    """もう届いていて、ツールがまだ取り込んでいない箱型（a026_a-2.jpg など）。"""
+    from app.services import image_intake as ii
+    known = set()
+    for (x,) in db.query(ImageDelivery.file_ids).all():
+        known.update((x or "").split(","))
+    last = {}
+    for f in ii._get(f"/rooms/{room}/files") or []:
+        n = f.get("filename") or ""
+        if ii._is_fix(n) and ii.mark_of(n).isalpha() and ii.norm(n) == ii.norm(sku):
+            k = ii.base_of(n)
+            if k not in last or f["upload_time"] > last[k]["upload_time"]:
+                last[k] = f
+    return [f for f in last.values() if str(f["file_id"]) not in known]
+
+
+def ask(db: Session, row: AmazonListing) -> dict:
+    """箱型を頼む。もう届いていれば頼まずに取り込む。"""
+    from app.services import chatwork, image_intake as ii
+    sku = (row.parent_sku or "").strip()
+    if not sku:
+        raise ValueError("SKUがありません")
+    with ii._lock:
+        db.expire_all()
+        now = state(db, sku)
+        if now == "asked":
+            return {"state": "asked"}
+        room = _room()
+        got = arrived(db, room, sku)
+        if got:
+            files = [(f["filename"], ii._download(room, f["file_id"])) for f in got]
+            d = ii.take(db, sku, "、".join(n for n, _ in files),
+                        [f["file_id"] for f in got], files, "fix")
+            _put(db, sku, "used")
+            ii._notify(d, len(files), ii._title(db, row, ""), [])
+            return {"state": "arrived", "id": d.id}
+        if now == "used":
+            raise ValueError("箱型はもう使っています。作り直しは、直してほしい所を"
+                             "チャットワークで伝えてください")
+        # 先に控える。送ったあとで控えに失敗すると、二度頼んでしまう
+        _put(db, sku, "asked")
+        try:
+            chatwork.send_message(room, f"{sku}の箱型作成お願いします。")
+        except Exception:
+            _put(db, sku, "")
+            raise
+        return {"state": "asked"}
+
+
+def _mains(db: Session, row: AmazonListing) -> dict:
+    """{画像の名前（直しの番号なし）: 画像}。メインに使っている（使っていた）もの。"""
+    from app.services import image_intake as ii
+    imgs = (db.query(AmazonListingImage).filter(AmazonListingImage.listing_id == row.id)
+            .order_by(AmazonListingImage.sort_order).all())
+    if len(ii._kids(db, row.id)) > 1:
+        use = [i for i in imgs if i.role == "main"]
+    else:
+        # 1色の商品は a がメイン。白抜きに替えたあとは後ろに回っている
+        use = [i for i in imgs if ii.mark_of(i.file_name or "") == "a"]
+    return {ii.base_of(i.file_name or ""): i for i in use}
+
+
+def auto(db: Session, d: ImageDelivery) -> bool:
+    """頼んでいた箱型なら、差し替えて送る。迷うものは送らず False（人が見る）。"""
+    from app.services import image_intake as ii, secretary_line
+    if d.kind != "fix" or not d.listing_id or state(db, d.sku) != "asked":
+        return False
+    row = db.get(AmazonListing, d.listing_id)
+    mains = _mains(db, row)
+    names = [ii.base_of(n) for (n,) in db.query(ImageDeliveryFile.name)
+             .filter(ImageDeliveryFile.delivery_id == d.id).all()]
+    # 全部の色のぶんがそろっているときだけ
+    if not names or set(names) != set(mains):
+        return False
+    r = ii.apply(db, d, {})
+    if len(ii._kids(db, row.id)) == 1:
+        first = (db.query(AmazonListingImage).filter(AmazonListingImage.listing_id == row.id)
+                 .order_by(AmazonListingImage.sort_order).first())
+        box = mains[names[0]]
+        if first.id != box.id:
+            first.sort_order, box.sort_order = box.sort_order, first.sort_order
+            db.commit()
+    _put(db, d.sku, "used")
+    if r["send"]:
+        ii.run(d.id)
+    if secretary_line.is_configured() and not (db.get(ImageDelivery, d.id).error or ""):
+        secretary_line.push(
+            f"📦 箱型が届いたので、メイン画像を差し替えました\n{d.sku}　{ii._title(db, row, '')}\n"
+            + ("Amazonに送りました。結果はあとでお知らせします。" if r["send"]
+               else "Amazonへは、出品のときに一緒に送ります。"))
+    return True

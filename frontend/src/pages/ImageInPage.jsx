@@ -139,6 +139,8 @@ export default function ImageInPage() {
               白抜きをメインにして送り直す</button>
             <div style={{ color: C.sub, marginTop: 4 }}>今のメインは最後の画像になります</div>
           </>}
+          {az.main_ng && <div style={{ marginTop: 10 }}>
+            <Link to={`/image-box?l=${az.listing_id}`} style={{ color: C.key }}>📦 箱型を頼む</Link></div>}
         </div>
       )}
 

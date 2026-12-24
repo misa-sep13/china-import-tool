@@ -4,8 +4,9 @@ from pydantic import BaseModel
 from sqlalchemy.orm import Session
 
 from app.core.database import get_db
+from app.models.amazon_listing import AmazonListing
 from app.models.image_delivery import ImageDelivery, ImageDeliveryFile
-from app.services import image_intake
+from app.services import box_image, chatwork, image_intake
 
 router = APIRouter(prefix="/image-intake", tags=["image-intake"])
 
@@ -51,7 +52,35 @@ def apply_(did: int, body: ApplyIn, tasks: BackgroundTasks, db: Session = Depend
 @router.get("/{did:int}/amazon")
 def amazon(did: int, db: Session = Depends(get_db)):
     """送ったあとの、Amazonでの状態。"""
-    return image_intake.amazon_state(db, _one(db, did))
+    d = _one(db, did)
+    return image_intake.amazon_state(
+        db, db.get(AmazonListing, d.listing_id) if d.listing_id else None)
+
+
+def _row(db: Session, lid: int) -> AmazonListing:
+    row = db.get(AmazonListing, lid)
+    if not row:
+        raise HTTPException(404, "ありません")
+    return row
+
+
+@router.get("/box/{lid:int}")
+def box(lid: int, db: Session = Depends(get_db)):
+    row = _row(db, lid)
+    return {"sku": row.parent_sku or "", "name": row.research_title or "",
+            "box": box_image.state(db, row.parent_sku), **image_intake.amazon_state(db, row)}
+
+
+@router.post("/box/{lid:int}")
+def box_ask(lid: int, db: Session = Depends(get_db)):
+    """箱型を頼む。もう届いていれば、頼まずに取り込む。"""
+    try:
+        return box_image.ask(db, _row(db, lid))
+    except chatwork.ChatworkError as e:
+        raise HTTPException(502, f"チャットワークに送れませんでした：{e.message}")
+    except ValueError as e:
+        db.rollback()
+        raise HTTPException(400, str(e))
 
 
 @router.post("/{did:int}/white-main")
