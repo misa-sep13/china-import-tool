@@ -48,6 +48,25 @@ def apply_(did: int, body: ApplyIn, tasks: BackgroundTasks, db: Session = Depend
     return r
 
 
+@router.get("/{did:int}/amazon")
+def amazon(did: int, db: Session = Depends(get_db)):
+    """送ったあとの、Amazonでの状態。"""
+    return image_intake.amazon_state(db, _one(db, did))
+
+
+@router.post("/{did:int}/white-main")
+def white_main(did: int, tasks: BackgroundTasks, db: Session = Depends(get_db)):
+    """白抜きをメインにして、Amazonへ送り直す。"""
+    d = _one(db, did)
+    try:
+        image_intake.white_main(db, d)
+    except ValueError as e:
+        db.rollback()
+        raise HTTPException(400, str(e))
+    tasks.add_task(image_intake.run, did)
+    return {"ok": True}
+
+
 @router.post("/{did:int}/skip")
 def skip(did: int, db: Session = Depends(get_db)):
     """使わない。預かった画像も消す（チャットワークには残っている）。"""

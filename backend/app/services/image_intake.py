@@ -464,6 +464,12 @@ def send_images(db: Session, row: AmazonListing, whole: bool = True) -> list:
     jobs = [(c.sku, al.child_images(db, row, c)) for c in kids]
     if len(kids) > 1 and (row.parent_sku or "").strip():
         jobs.insert(0, (row.parent_sku.strip(), al.parent_images(db, row)))
+    elif kids:
+        # 色が1つでも、Amazonに親がある商品がある（a025）。親のメイン画像に指摘が
+        # 残っていると、子を直しても検索に出ない
+        parent = (amazon_api.fetch_listing(kids[0].sku).get("parent_sku") or "").strip()
+        if parent and parent != kids[0].sku:
+            jobs.insert(0, (parent, al.parent_images(db, row)))
     old = {i for (i,) in db.query(AmazonListingImage.id)
            .filter(AmazonListingImage.listing_id == row.id,
                    AmazonListingImage.archived.is_(True)).all()}
@@ -483,6 +489,74 @@ def send_images(db: Session, row: AmazonListing, whole: bool = True) -> list:
             c.submitted_at = now
         db.commit()
     return why
+
+
+def main_ng(message: str) -> bool:
+    """メイン画像に文字やロゴがある、というAmazonの指摘か。"""
+    return "メイン画像" in (message or "") and "テキスト" in message
+
+
+def _white(db: Session, row: AmazonListing):
+    """(今のメイン, 白抜き)。1色の商品で、白抜きがほかにあるときだけ。"""
+    if len(_kids(db, row.id)) != 1:
+        return None, None
+    # もう替えてある。Amazonの指摘はしばらく残るので、もう一度押すと元に戻ってしまう
+    if any('"white_done"' in (p or "") for (p,) in db.query(ImageDelivery.plan).filter(
+            ImageDelivery.listing_id == row.id,
+            ImageDelivery.status.in_(("done", "sending"))).all()):
+        return None, None
+    imgs = (db.query(AmazonListingImage)
+            .filter(AmazonListingImage.listing_id == row.id)
+            .order_by(AmazonListingImage.sort_order).all())
+    if len(imgs) < 2 or any(i.child_id or i.archived for i in imgs):
+        return None, None
+    # 英字の画像は、メインか白抜き（数字は説明画像）
+    white = next((i for i in reversed(imgs[1:]) if mark_of(i.file_name or "").isalpha()), None)
+    return (imgs[0], white) if white else (None, None)
+
+
+def fix_lines(db: Session, row: AmazonListing) -> list:
+    from app.services import line_links
+    d = (db.query(ImageDelivery).filter(ImageDelivery.listing_id == row.id)
+         .order_by(ImageDelivery.id.desc()).first())
+    if d and _white(db, row)[1]:
+        return ["", "▼白抜きをメインにして送り直す", line_links.app(f"image-in?id={d.id}")]
+    return ["文字の無い画像をメインにして、送り直してください。"]
+
+
+def amazon_state(db: Session, d: ImageDelivery) -> dict:
+    """送ったあと、Amazonでどうなっているか（画面に出す）。"""
+    from app.services import amazon_api
+    row = db.get(AmazonListing, d.listing_id) if d.listing_id else None
+    kids = _kids(db, row.id) if row else []
+    if not kids:
+        return {"found": False}
+    got = [amazon_api.fetch_listing(c.sku) for c in kids]
+    old, white = _white(db, row)
+    url = "/api/amazon-listings/public-image/"
+    return {"found": all(g.get("found") for g in got),
+            "images": min((g.get("image_count") or 0) for g in got),
+            "searchable": all("DISCOVERABLE" in (g.get("status") or []) for g in got),
+            "main_ng": any(main_ng(i.get("message")) for g in got for i in g.get("issues") or []),
+            "white": {"now": url + old.public_token, "to": url + white.public_token}
+            if white else None}
+
+
+def white_main(db: Session, d: ImageDelivery) -> None:
+    """白抜きをメインにする（今のメインと入れ替え）。送るのは run。"""
+    with _lock:
+        db.refresh(d)
+        if d.status != "done":
+            raise ValueError("いま送っているところです")
+        row = db.get(AmazonListing, d.listing_id)
+        old, white = _white(db, row)
+        if not white:
+            raise ValueError("白抜きの画像が見つかりません。リサーチシートで並べ替えてください")
+        old.sort_order, white.sort_order = white.sort_order, old.sort_order
+        d.plan = json.dumps({**json.loads(d.plan or "{}"), "white_done": True},
+                            ensure_ascii=False)
+        d.status = "sending"
+        db.commit()
 
 
 def run(delivery_id: int) -> None:

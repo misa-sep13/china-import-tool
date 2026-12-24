@@ -38,6 +38,7 @@ export default function ImageInPage() {
   const [err, setErr] = useState('')
   const [msg, setMsg] = useState('')
   const [busy, setBusy] = useState(false)
+  const [az, setAz] = useState(null)         // 送ったあとの、Amazonでの状態
 
   const load = useCallback(() => api.get(`/image-intake/${id}`).then(r => {
     setD(r.data)
@@ -49,6 +50,11 @@ export default function ImageInPage() {
     const t = setTimeout(load, 6000)
     return () => clearTimeout(t)
   }, [d, load])
+
+  useEffect(() => {
+    if (d?.status !== 'done' || !d.listed) return
+    api.get(`/image-intake/${id}/amazon`).then(r => setAz(r.data)).catch(() => {})
+  }, [d, id])
 
   const byId = useMemo(() => Object.fromEntries((d?.files || []).map(f => [f.id, f])), [d])
   if (err) return <div style={{ padding: 16, color: C.bad }}>{err}</div>
@@ -91,6 +97,11 @@ export default function ImageInPage() {
     }
     await load(); setBusy(false)
   }
+  const white = async () => {
+    setBusy(true); setMsg('')
+    await api.post(`/image-intake/${id}/white-main`).catch(e => setMsg(e.response?.data?.detail || '返事がありませんでした。開き直して確かめてください'))
+    setAz(null); await load(); setBusy(false)
+  }
   const skip = async () => {
     if (!window.confirm('この画像は使わずに片付けます。よろしいですか？（チャットワークには残ります）')) return
     await api.post(`/image-intake/${id}/skip`).catch(e => setMsg(e.response?.data?.detail || 'できませんでした'))
@@ -109,6 +120,26 @@ export default function ImageInPage() {
       {open && (p.warn || []).map(w => <div key={w} style={{ color: C.warn, marginTop: 6 }}>⚠️ {w}</div>)}
       {open && !fix && d.now > 0 && (
         <div style={{ color: C.warn, marginTop: 6 }}>⚠️ 今入っている{d.now}枚と、まるごと入れ替えます</div>
+      )}
+
+      {d.status === 'done' && az?.found && (
+        <div style={{ borderTop: `1px solid ${C.line}`, padding: '10px 0', marginTop: 8 }}>
+          <div>Amazonに入っている画像：{az.images}枚</div>
+          <div style={{ color: az.searchable ? '#15803d' : C.bad }}>
+            {az.searchable ? '✅ 検索に出る状態です' : '⚠️ まだ検索に出ない状態です'}</div>
+          {az.main_ng && <div style={{ color: C.bad, marginTop: 6 }}>
+            メイン画像に文字やロゴがあると、Amazonから指摘されています</div>}
+          {az.main_ng && az.white && <>
+            <div style={{ display: 'flex', gap: 10, alignItems: 'center', margin: '10px 0' }}>
+              <Pic f={{ name: '今のメイン', url: az.white.now }} size={130} /> <b>→</b>
+              <Pic f={{ name: '白抜き', url: az.white.to }} size={130} />
+            </div>
+            <button type="button" onClick={white} disabled={busy} style={{ width: '100%', padding: 14, fontSize: 16,
+              fontWeight: 700, border: 0, borderRadius: 10, color: '#fff', background: C.key, opacity: busy ? 0.5 : 1 }}>
+              白抜きをメインにして送り直す</button>
+            <div style={{ color: C.sub, marginTop: 4 }}>今のメインは最後の画像になります</div>
+          </>}
+        </div>
       )}
 
       {open && fix && d.swaps.map(s => (

@@ -21,6 +21,7 @@ logger = logging.getLogger("auto_submit")
 KEY = "auto_submit_waiting"         # {listing_id: {"state", "sku", "since"}}
 PARENT_LIMIT = 24 * 3600            # 親がこれだけ待ってもできなければ知らせる
 CHECK_LIMIT = 2 * 3600              # ASINや画像が出そろうのを待つ長さ
+IMAGE_CHECK_LIMIT = 15 * 60         # 画像は入ったが、Amazonの指摘が残っているときに待つ長さ
 
 
 def _load(db: Session) -> dict:
@@ -61,7 +62,7 @@ def state(db: Session, listing_id: int) -> str:
 
 def _one(db: Session, k: str, w: dict) -> bool:
     from app.api.routes import amazon_listings as al
-    from app.services import amazon_api
+    from app.services import amazon_api, image_intake
     from app.services.auto_master import _notify
     row = db.get(AmazonListing, int(k))
     if row is None:
@@ -90,13 +91,23 @@ def _one(db: Session, k: str, w: dict) -> bool:
 
     v = al.verify_listing(row.id, db)
     items = v.get("items") or []
-    if not v.get("ok") and age < CHECK_LIMIT:
+    notes = [n for x in items for n in x.get("notes") or []]
+    # 画像は入っていて、残りがAmazonの指摘だけなら、待っても消えないことが多い。
+    # 2時間だまっていたため、検索に出ない状態になったことに気づけなかった
+    # （2026-12-24 a025。メイン画像の文字を指摘されていた）
+    limit = (IMAGE_CHECK_LIMIT if w.get("images") and all(
+        n.startswith("Amazonからの指摘") for n in notes) else CHECK_LIMIT)
+    if not v.get("ok") and age < limit:
         return False                    # 反映の途中かもしれないので、もう少し待つ
     _put(db, k, None)
     if v.get("ok"):
         _notify(db, row, "✅ 画像がAmazonに入りました" if w.get("images")
                 else "✅ Amazonに出品できました",
                 [f"{x['sku']}　{x.get('url') or ''}" for x in items if x.get("kind") != "親"])
+    elif w.get("images") and any(image_intake.main_ng(n) for n in notes):
+        _notify(db, row, "⚠️ 画像は入りましたが、メイン画像がAmazonに認められていません",
+                ["メイン画像に文字やロゴがあるという指摘です。このままだと検索に出ないことがあります。"]
+                + image_intake.fix_lines(db, row))
     else:
         _notify(db, row, ("⚠️ 画像を送りましたが" if w.get("images") else "⚠️ 出品しましたが")
                 + "、確かめてほしいところがあります",
