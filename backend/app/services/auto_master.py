@@ -177,6 +177,8 @@ def run(db: Session, listing_id: int) -> dict:
         components=p.get("components") or [])
     res = al.to_master(listing_id, body, db)
     keep(None)
+    from app.services import auto_attrs
+    auto_attrs.queue(db, listing_id)    # 続けて、Amazonの必須項目を裏で確かめる
     made = (res.get("created") or []) + (res.get("updated") or [])
     if before is not None:          # 止まっていたものが済んだときだけ知らせる
         _notify(db, row, "✅ 商品マスタに登録しました", ["、".join(made)])

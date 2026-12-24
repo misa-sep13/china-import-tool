@@ -2178,7 +2178,7 @@ def shape_sub_value(spec: dict, v):
     t = spec.get("type")
     if t in ("number", "integer"):
         try:
-            f = float(str(v).replace(",", ""))
+            f = float(re.sub(r"\s*(cm|センチ)$", "", str(v).replace(",", "").strip(), flags=re.I))
             return int(f) if t == "integer" or f == int(f) else f
         except (TypeError, ValueError):
             # 数値の項目に「フリー」のような文字を入れると、検証にも
@@ -2198,7 +2198,8 @@ def shape_sub_value(spec: dict, v):
             for k in need:
                 en = (inner.get(k) or {}).get("enum") or []
                 if en:
-                    one[k] = en[0]
+                    # 長さはどの画面でもcmで入れている。先頭がcmとは限らない
+                    one[k] = "centimeters" if "centimeters" in en else en[0]
             if "language_tag" in inner:
                 one["language_tag"] = "ja_JP"
             return one

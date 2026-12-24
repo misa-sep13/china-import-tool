@@ -1764,14 +1764,21 @@ async def _qty_order_retry():
     def _run():
         from app.core.database import SessionLocal
         from app.services.qty_order import retry_waiting
-        from app.services import auto_master
+        from app.services import auto_attrs, auto_master
         db = SessionLocal()
         try:
             # 先に❷の止まっているものを見直す。済めば続けて発注まで進む
             n = auto_master.retry(db)
             if n:
                 _log_auto("auto_master", "amazon", f"止まっていた商品マスタ登録を{n}件済ませました")
-            return retry_waiting(db)
+            out = retry_waiting(db)
+            try:
+                if auto_attrs.run_queue(db):
+                    _log_auto("auto_attrs", "amazon", "Amazonの必須項目を確かめて、分かる分を入れました")
+            except Exception as e:
+                db.rollback()
+                logger.warning(f"[scheduler] Amazonの必須項目の確認でエラー: {e}")
+            return out
         finally:
             db.close()
     try:

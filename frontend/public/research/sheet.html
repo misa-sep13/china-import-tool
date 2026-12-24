@@ -9308,7 +9308,9 @@ if(FIREBASE_CONFIG.databaseURL){
           const v = await regApi('/' + data.id + '/validate', {method: 'POST'});
           drawValidate(out, v);
           lastNeed = v.need || [];
+          mergeData(await regApi('/' + data.id));   // 自動で入った値を欄に出す
           showNeed();
+          renderTop();
           opStatus.textContent = '';
 
         }catch(e){ opStatus.textContent = String(e.message || e); }
@@ -9454,6 +9456,11 @@ if(FIREBASE_CONFIG.databaseURL){
         const acc = (research.accessories || []).filter(a => a && (a.name || a.url || a.jpName)).length;
         const order = [data.master_note, data.delivery_note].some(x => (x || '').trim());
         const imgs = (data.images || []).length;
+        const ask5 = (data.attrs_ask || []).filter(x => {
+          const v = (data.attrs || {})[x.name];
+          const ks = data.children || [];
+          return (v == null || v === '') && !(ks.length && ks.every(c => (c.attrs || {})[x.name]));
+        });
         return {
           '1': [[yen || '⚠ 売価なし', data.fulfillment === 'merchant' ? '自己発送' : 'FBA',
                  dim || '⚠ サイズなし', data.weight ? data.weight + 'kg' : '⚠ 重さなし',
@@ -9464,7 +9471,8 @@ if(FIREBASE_CONFIG.databaseURL){
                 !url || cn < cnAll],
           '3': [imgs ? imgs + '枚' : 'まだありません', false],
           '4': ['変えるのは、答えが変わったときだけ', false],
-          '5': [lastNeed.length ? lastNeed.length + '項目' : '「Amazonに出せるか確かめる」を押すと出ます', false],
+          '5': ask5.length ? ['⚠ 答えが要ります：' + ask5.map(x => x.label).join('・'), true]
+            : [lastNeed.length ? lastNeed.length + '項目　答えが要るものはありません' : '「Amazonに出せるか確かめる」を押すと出ます', false],
           '6': ['SKUの採番・対応表を見て登録・商品タイプの変更', false],
         };
       }
@@ -9753,7 +9761,9 @@ if(FIREBASE_CONFIG.databaseURL){
           det.appendChild(wrap2);
           cell.appendChild(det);
         }
-        if(f.suggest){
+        if(f.filled_from){
+          cell.appendChild(el('div', 'reg-hint', '自動で入れました（' + f.filled_from + '）'));
+        }else if(f.suggest){
           const b = el('button', 'mini', f.suggest + ' を入れる');
           b.dataset.writes = '1';
           b.addEventListener('click', () => {

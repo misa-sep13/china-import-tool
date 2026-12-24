@@ -150,7 +150,7 @@ def _image_caps(db: Session, listing_id: int) -> dict:
 
 
 def _out(row: AmazonListing, db: Session, src: dict = None) -> dict:
-    from app.services import auto_master
+    from app.services import auto_attrs, auto_master
     kids = (db.query(AmazonListingChild)
             .filter(AmazonListingChild.listing_id == row.id)
             .order_by(AmazonListingChild.sort_order).all())
@@ -189,6 +189,8 @@ def _out(row: AmazonListing, db: Session, src: dict = None) -> dict:
         # ❷の進み具合（登録済みのSKUと、自動登録が止まっている理由）
         "in_master": auto_master.skus_in_master(db, row.id)[1],
         "master_stop": auto_master.waiting_reasons(db, row.id),
+        # Amazonの必須項目のうち、自動で決められず答えを待っているもの
+        "attrs_ask": auto_attrs.asking(db, row),
     }
     if src:
         # シート側の今の中身。取り込み直すと何が変わるかを画面で見せるため
@@ -3273,6 +3275,35 @@ def put_memo(product_type: str, body: MemoIn, db: Session = Depends(get_db)):
 
 @router.post("/{listing_id:int}/validate")
 def validate(listing_id: int, db: Session = Depends(get_db)):
+    """Amazonに中身だけ見てもらい、足りない項目を分かる分だけ自動で埋める。
+
+    埋めたら、もう一度見てもらう。それでも残ったものが ask（人に聞く項目）。
+    """
+    from app.services import auto_attrs
+    v = _validate_once(listing_id, db)
+    row = db.get(AmazonListing, listing_id)
+    got = auto_attrs.fill(db, row, v["need"])
+    if got["changed"]:
+        v = _validate_once(listing_id, db)
+    ask = []
+    for f in v["need"]:
+        n = f["name"]
+        if n in got["filled"]:
+            f["filled_from"] = got["filled"][n]
+        elif got["note"].get(n):
+            f["suggest_note"] = got["note"][n]
+        if (f.get("kind") in ("item", "type") and n.split(".")[0] in v["now"]
+                and not auto_attrs._has(db, row, n)):
+            ask.append({"name": n, "label": f.get("label") or n,
+                        "note": got["note"].get(n) or ""})
+    # 中身を見てもらえなかった（通信の失敗など）ときは、前の控えを残す
+    if not any(c.get("error") for c in v["checked"]):
+        auto_attrs.keep_ask(db, listing_id, ask)
+    v["ask"] = ask
+    return v
+
+
+def _validate_once(listing_id: int, db: Session) -> dict:
     """Amazonに中身だけ見てもらう。出品はしない。
 
     カテゴリごとの必須項目は数が多く、先に網羅できない。
@@ -3304,6 +3335,7 @@ def validate(listing_id: int, db: Session = Depends(get_db)):
 
     checked = []
     asked_all = []
+    now_asked = set()          # いま足りないと言われている項目
 
     def run(sku, attrs, kind):
         if not sku:
@@ -3315,6 +3347,9 @@ def validate(listing_id: int, db: Session = Depends(get_db)):
         issues = r.get("issues") or []
         added = _remember_asked(db, row.product_type, issues, known, titles)
         asked_all.extend(a for a in added if a not in asked_all)
+        now_asked.update(_asked_from(
+            [i for i in issues if isinstance(i, dict)
+             and (i.get("severity") or "ERROR") == "ERROR"], titles))
         checked.append({
             "kind": kind, "sku": sku, "ok": bool(r.get("ok")),
             "status": r.get("status"), "error": r.get("error"),
@@ -3410,6 +3445,7 @@ def validate(listing_id: int, db: Session = Depends(get_db)):
 
     return {"checked": checked,
             "newly_asked": asked_all,
+            "now": sorted(now_asked),
             "need": need,
             "dimensions": dims,
             "material": material,
