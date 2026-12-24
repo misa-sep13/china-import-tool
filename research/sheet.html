@@ -6105,8 +6105,9 @@ if(FIREBASE_CONFIG.databaseURL){
     {v:250, label:'250バイト未満（服＆ファッション小物／シューズ＆バッグ／ジュエリー／時計）'}
   ];
   // 命名ルール（ブランド名／メインキーワード／関連ワード／サイズ・数量・色）は
-  // 計65字程度。75字までなら問題ないので、赤くするのは75字を超えてから
-  const TITLE_MAX = 75;      // ここを超えたら赤くする
+  // 計65字程度。赤くするのは74字を超えてから
+  const TITLE_MAX = 74;      // ここを超えたら赤くする。Amazonは75文字未満のときだけハイライトを出す（listing_text.py の TITLE_FIT と同じ）
+  const HL_MAX = 125;        // 商品のハイライトの上限（Amazonの決まり）
   const TITLE_AIM = 65;      // 下書きを作るときに狙う長さ
   // ⑤商品説明5行の1行の字数（配布版に合わせて 120〜130 → 90〜100。
   // 検査は ±BULLET_TOL まで許容する）
@@ -8017,7 +8018,14 @@ if(FIREBASE_CONFIG.databaseURL){
       edit(ed){ mirror(ed, cTa, 10); },
     });
     mkItem('商品のハイライト', {
-      read(){ return {text: hlIn.value.trim()}; },
+      read(){
+        const s = hlIn.value.trim();
+        const long = [research.titleParent].concat((research.titleChildren || []).map(c => c.title))
+          .some(t => (t || '').trim().length > TITLE_MAX);
+        return {text: s, warn: !!s && (long || s.length > HL_MAX),
+                meta: !s ? '' : s.length + '字／' + HL_MAX + '字まで'
+                  + (long ? '・商品名が' + TITLE_MAX + '字を超えているので載りません' : '')};
+      },
       edit(ed){ mirror(ed, hlIn); },
     });
     mkItem('ターゲット顧客', {
@@ -9568,6 +9576,7 @@ if(FIREBASE_CONFIG.databaseURL){
           btn('画像を入れる', () => show('3'));
         }else if(!okSent){
           say('次：売価と画像を見て、Amazonへ出品します。先に、出せるかを確かめられます。');
+          if(data.highlight_note) next.appendChild(el('div', 'reg-hint', '⚠ ' + data.highlight_note));
           btn('Amazonに出せるか確かめる', () => val.click(), 'mini');
           btn('Amazonへ出品する', () => sub.click());
         }else{
@@ -10871,7 +10880,7 @@ if(FIREBASE_CONFIG.databaseURL){
       '',
       '■商品のハイライト',
       '1行だけ。商品の特徴やメリットが伝わる文章'
-        + '（40～80文字程度、1～2文）で書いてください。',
+        + '（40～80文字程度、1～2文。125文字は絶対に超えない）で書いてください。',
       '商品タイトルにすでに入っている語は繰り返さない。記号や【】は付けない。'
     ];
   }
