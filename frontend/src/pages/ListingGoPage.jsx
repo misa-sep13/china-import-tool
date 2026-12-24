@@ -104,9 +104,15 @@ export default function ListingGoPage() {
       <Part name="商品の要点">
         {d.bullets.map((b, i) => <div key={i} style={{ marginBottom: 6 }}>・{b}</div>)}
       </Part>
-      <Part name="商品説明">{d.description || 'なし'}</Part>
       <Part name="検索キーワード">{d.keywords || 'なし'}</Part>
       <Part name="ブランド">{d.brand || 'なし'}</Part>
+      {/* 要点と同じ内容なので、たたんでおく */}
+      <details style={{ borderTop: `1px solid ${C.line}`, padding: '10px 0' }}>
+        <summary style={{ color: C.sub }}>商品説明（要点とほぼ同じ内容）</summary>
+        <div style={{ whiteSpace: 'pre-wrap', wordBreak: 'break-word', lineHeight: 1.7 }}>
+          {d.description || 'なし'}
+        </div>
+      </details>
       <details style={{ borderTop: `1px solid ${C.line}`, padding: '10px 0' }}>
         <summary style={{ color: C.sub }}>そのほかの項目（{d.other.length}件）</summary>
         {d.other.map((o, i) => (

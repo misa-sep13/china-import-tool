@@ -168,10 +168,7 @@ def text(c: dict, go: str, see: str) -> str:
     tail = ["", "【検索キーワード】", c["keywords"], "",
             "▼この内容で出品する（押すと始まります）", go,
             "", "▼中身を見る（出品は始まりません）", see]
-    room = LINE_MAX - len("\n".join(head + body + tail)) - 20
-    d = c["description"]
-    if d and room > 60:
-        body += ["", "【商品説明】", d if len(d) <= room else d[:room - 12] + "…（続きは画面で）"]
+    # 商品説明は要点と同じ内容なので載せない（ゆなさんの指定）。画面では開いて読める
     s = "\n".join(head + body + tail)
     if len(s) > LINE_MAX:       # 要点が長すぎるとき。リンクは必ず残す
         end = "\n".join(tail[3:])
