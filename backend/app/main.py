@@ -579,6 +579,10 @@ def _migrate():
          "ALTER TABLE qty_asks ADD COLUMN order_state VARCHAR DEFAULT ''"),
         ("qty_asks","order_note",
          "ALTER TABLE qty_asks ADD COLUMN order_note TEXT"),
+        ("secretary_videos","skus",
+         "ALTER TABLE secretary_videos ADD COLUMN skus VARCHAR"),
+        ("secretary_videos","state",
+         "ALTER TABLE secretary_videos ADD COLUMN state VARCHAR"),
         ("qty_asks","ordered_at",
          "ALTER TABLE qty_asks ADD COLUMN ordered_at TIMESTAMP WITH TIME ZONE"),
     ]
@@ -2829,7 +2833,7 @@ _AUTH_OWNER_ONLY_PREFIXES = ("/api/settings", "/api/rakuten/settings",
                             "/api/cost-histories")
 # 外注さんには読ませない。秘書には支払い・給与・税理士とのやり取りまで
 # 並ぶので、画面を隠すだけでなくAPIごと止める
-_AUTH_OWNER_ONLY_READ = ("/api/secretary", "/api/automations",
+_AUTH_OWNER_ONLY_READ = ("/api/secretary", "/api/image-intake", "/api/automations",
                          # 会計は帳簿がまるごと見える
                          "/api/accounting")
 

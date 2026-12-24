@@ -246,6 +246,10 @@ class SecretaryVideo(Base):
     size_bytes = Column(Integer, default=0)
     content = Column(LargeBinary)
 
+    # どの商品の動画か（,区切り）と、Amazonに載せたか（wait=まだ / done=載せた）
+    skus = Column(String)
+    state = Column(String)
+
     created_at = Column(DateTime(timezone=True), server_default=func.now())
 
 

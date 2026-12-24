@@ -9,9 +9,10 @@
 """
 import logging
 
+from sqlalchemy import or_
 from sqlalchemy.orm import Session
 
-from app.services import chatwork, permit_mail
+from app.services import chatwork, permit_mail, video_ready
 from app.services import secretary as svc
 from app.models.secretary import SecretaryForward, SecretaryVideo
 
@@ -250,6 +251,10 @@ def fetch_and_forward(db: Session, days: int = 14, in_folder: str = None,
                     failed.append({"filename": f["filename"],
                                    "reason": e.message})
 
+            if f["size_bytes"] <= MAX_STORE_BYTES and f.get("content"):
+                db.commit()
+                video_ready.handle(db, row, f)
+
         # 動画の中身を抱えたまま次へ進まない。1通ごとに確定して手放す
         db.commit()
         for f in (item.get("files") or []):
@@ -271,7 +276,11 @@ def drop_old_videos(db: Session, days: int = KEEP_DAYS) -> int:
     limit = svc.now_jst() - timedelta(days=max(1, days))
     rows = (db.query(SecretaryVideo)
             .filter(SecretaryVideo.created_at < limit)
-            .filter(SecretaryVideo.content.isnot(None)).all())
+            .filter(SecretaryVideo.content.isnot(None))
+            # Amazonに載せるのを待っているものは、載せるまで残す
+            .filter(or_(SecretaryVideo.state.is_(None), SecretaryVideo.state != "wait",
+                        SecretaryVideo.created_at < svc.now_jst()
+                        - timedelta(days=video_ready.KEEP_WAIT_DAYS))).all())
     for r in rows:
         r.content = None
     if rows:

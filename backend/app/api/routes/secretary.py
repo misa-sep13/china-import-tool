@@ -422,6 +422,30 @@ def list_forwards(limit: int = Query(30, ge=1, le=200),
     }
 
 
+@router.get("/video-in/{video_id}")
+def video_in(video_id: int, db: Session = Depends(get_db)):
+    """Amazonに載せる動画1本ぶん（LINEのリンク先）。"""
+    from app.services import video_ready
+    v = db.get(SecretaryVideo, video_id)
+    if not v:
+        raise HTTPException(404, "見つかりません")
+    return {"id": v.id, "filename": v.filename, "state": v.state or "",
+            "ready": v.content is not None, "url": f"/api/secretary/video/{v.token}",
+            "items": video_ready.products(db, v.skus),
+            "upload_url": video_ready.UPLOAD_URL}
+
+
+@router.post("/video-in/{video_id}/done")
+def video_in_done(video_id: int, db: Session = Depends(get_db)):
+    """Amazonに載せた。預かっている中身は手放す（元のメールは残っている）。"""
+    v = db.get(SecretaryVideo, video_id)
+    if not v:
+        raise HTTPException(404, "見つかりません")
+    v.state, v.content = "done", None
+    db.commit()
+    return {"ok": True}
+
+
 @router.get("/video/{token}")
 def public_video(token: str, db: Session = Depends(get_db)):
     """動画を見てもらう口。ログイン不要。
