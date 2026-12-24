@@ -523,13 +523,19 @@ def _white(db: Session, row: AmazonListing):
 
 
 def fix_lines(db: Session, row: AmazonListing) -> list:
-    from app.services import line_links
+    from app.services import box_image, line_links
+    now = box_image.state(db, row.parent_sku)
+    ask = {"": ["", "▼箱型を頼む", line_links.app(f"image-box?l={row.id}")],
+           "used": ["箱型でも断られています。", "", "▼白抜き（文字なし）を頼む",
+                    line_links.app(f"image-box?l={row.id}")],
+           "asked": ["箱型は頼んであります。届いたら自動で差し替えます。"],
+           "white_asked": ["白抜きは頼んであります。届いたら自動で差し替えます。"],
+           }.get(now, ["箱型も白抜きも使っています。セラーセントラルで指摘を確かめてください。"])
     d = (db.query(ImageDelivery).filter(ImageDelivery.listing_id == row.id)
          .order_by(ImageDelivery.id.desc()).first())
     if d and _white(db, row)[1]:
-        return ["", "▼白抜きをメインにして送り直す", line_links.app(f"image-in?id={d.id}"),
-                "", "▼箱型を頼む", line_links.app(f"image-box?l={row.id}")]
-    return ["", "▼箱型を頼む", line_links.app(f"image-box?l={row.id}")]
+        return ["", "▼白抜きをメインにして送り直す", line_links.app(f"image-in?id={d.id}")] + ask
+    return ask
 
 
 def amazon_state(db: Session, row) -> dict:

@@ -14,6 +14,7 @@ export default function ImageBoxPage() {
     .catch(e => setMsg(e.response?.data?.detail || '読み込めませんでした')), [id])
   useEffect(() => { load() }, [load])
   if (!d) return <div style={{ padding: 16 }}>{msg || 'Amazonの状態を見ています…'}</div>
+  const want = d.box === 'used' || d.box.startsWith('white') ? 'メイン画像の白抜き（文字なし）' : '箱型'
   const ask = async () => {
     setBusy(true); setMsg('')
     try {
@@ -28,14 +29,15 @@ export default function ImageBoxPage() {
       <div style={{ color: d.searchable ? '#15803d' : '#dc2626' }}>
         {d.searchable ? '✅ 検索に出る状態です' : '⚠️ Amazonの検索に出ない状態です'}</div>
       {d.main_ng && <div style={{ marginTop: 4 }}>メイン画像の文字やロゴを指摘されています</div>}
-      {d.box === 'asked' ? <p><b>📦 箱型を頼んであります。</b>届いたら自動で差し替えて、Amazonに送ります。</p>
-        : d.box === 'used' ? <p>箱型はもう届いています。作り直しは、チャットワークで伝えてください。</p>
+      {d.box === 'used' && <div style={{ marginTop: 4 }}>箱型はもう使っています</div>}
+      {d.box.endsWith('asked') ? <p><b>📦 {want}を頼んであります。</b>届いたら自動で差し替えて、Amazonに送ります。</p>
+        : d.box === 'white_used' ? <p>箱型も白抜きも使っています。直してほしい所は、チャットワークで伝えてください。</p>
           : <>
             <button type="button" onClick={ask} disabled={busy} style={{ width: '100%', padding: 14, marginTop: 14, fontSize: 16,
               fontWeight: 700, border: 0, borderRadius: 10, color: '#fff', background: '#4f46e5', opacity: busy ? 0.5 : 1 }}>
-              {busy ? '確かめています…' : '📦 箱型を頼む'}</button>
+              {busy ? '確かめています…' : `📦 ${want}を頼む`}</button>
             <div style={{ color: '#64748b', fontSize: 13, marginTop: 6 }}>
-              チャットワークに「{d.sku}の箱型作成お願いします。」と送ります。もう届いていれば、送らずにその画像を出します</div>
+              チャットワークに「{d.sku}の{want}作成お願いします。」と送ります。もう届いていれば、送らずにその画像を出します</div>
           </>}
       {msg && <div style={{ color: '#dc2626', marginTop: 10 }}>{msg}</div>}
     </div>

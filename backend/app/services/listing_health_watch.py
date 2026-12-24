@@ -125,7 +125,7 @@ def _text(rows: list) -> str:
             lines.append(f"　{r['why'][:70]}")
         lines.append("　" + line_links.seller(r["sku"]))
         if r.get("fix"):
-            lines.append("　▼箱型を頼む　" + r["fix"])
+            lines.append("　▼画像の作り直しを頼む　" + r["fix"])
     if len(rows) > 8:
         lines.append(f"・ほか{len(rows) - 8}件")
     lines += ["", "検索対象外になると検索に出ず、広告も出せません。",
