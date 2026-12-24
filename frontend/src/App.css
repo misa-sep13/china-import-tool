@@ -280,3 +280,11 @@ input:focus, select:focus, textarea:focus { border-color: #e94560; }
   .wk-act input[type=checkbox] { width: 22px; height: 22px; }
   .wk-act input[type=number] { min-height: 40px; }
 }
+
+/* メニューに出す、答え待ちの件数 */
+.nav-badge {
+  display: inline-block; min-width: 18px; margin-left: 6px; padding: 1px 5px;
+  border-radius: 9px; background: #e94560; color: #fff;
+  font-size: 11px; font-weight: 700; text-align: center;
+}
+.nav-item.active .nav-badge { background: #fff; color: #e94560; }

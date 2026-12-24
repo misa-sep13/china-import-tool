@@ -65,6 +65,16 @@ function App() {
   const [historyOpen, setHistoryOpen] = useState(false)
   const [menuOpen, setMenuOpen] = useState(false)
   useEffect(() => { setMenuOpen(false) }, [location.pathname])
+  // 初回発注数の答え待ちの件数。答えないと発注が始まらないので、どの画面からも見えるようにする
+  const [waiting, setWaiting] = useState(0)
+  useEffect(() => {
+    if (role !== 'owner') return undefined
+    const load = () => api.get('/qty-asks', { params: { open_only: 1 } })
+      .then(r => setWaiting((r.data.items || []).length)).catch(() => {})
+    load()
+    const t = setInterval(load, 5 * 60 * 1000)
+    return () => clearInterval(t)
+  }, [role, location.pathname])
 
   // ブックマークされたマジックリンク（?auth=トークン）を検出したら、
   // ログイン画面を出さずにそのままトークンを保存してURLから消す。
@@ -241,6 +251,7 @@ function App() {
         </NavLink>
         <NavLink to="/work-status" className={({ isActive }) => isActive ? 'nav-item active' : 'nav-item'}>
           📋 状況確認シート
+          {waiting > 0 && <span className="nav-badge" title="初回発注数の答え待ち">{waiting}</span>}
         </NavLink>
         <NavLink to="/growth" className={({ isActive }) => isActive ? 'nav-item active' : 'nav-item'}>
           🚀 売上を伸ばす

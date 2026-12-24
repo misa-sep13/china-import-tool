@@ -1773,6 +1773,14 @@ async def _qty_order_retry():
                 _log_auto("auto_master", "amazon", f"止まっていた商品マスタ登録を{n}件済ませました")
             out = retry_waiting(db)
             try:
+                from app.services import qty_remind
+                n = qty_remind.step(db)
+                if n:
+                    _log_auto("qty_remind", "amazon", f"初回発注数の答え待ち{n}件をLINEで知らせました")
+            except Exception as e:
+                db.rollback()
+                logger.warning(f"[scheduler] 初回発注数の催促でエラー: {e}")
+            try:
                 if auto_attrs.run_queue(db):
                     _log_auto("auto_attrs", "amazon", "Amazonの必須項目を確かめて、分かる分を入れました")
             except Exception as e:
