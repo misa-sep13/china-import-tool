@@ -1915,6 +1915,10 @@ def _axis_attrs(row: AmazonListing, child: AmazonListingChild,
     return {_AXIS_ATTR.get(theme or VARIATION_THEME, "color"): v}
 
 
+# 商品名がこれより長いと、Amazonは商品のハイライトを受け付けない
+HIGHLIGHT_TITLE_MAX = 75
+
+
 def _attributes(row: AmazonListing, child: AmazonListingChild,
                 db: Session, parent_sku: str = None,
                 has_variation: bool = None,
@@ -1958,7 +1962,8 @@ def _attributes(row: AmazonListing, child: AmazonListingChild,
 
     # 商品のハイライト。商品名が75文字未満のときだけ商品ページに出る短い一言。
     # 項目名は商品タイプによって違うので、定義から探す
-    if (row.highlight or "").strip():
+    # 長い商品名に付けて送ると、付けた1件が丸ごと弾かれるので外す
+    if (row.highlight or "").strip() and len(a["item_name"][0]["value"]) <= HIGHLIGHT_TITLE_MAX:
         hn = amazon_api.find_attr_name(row.product_type,
                                        "title_differentiation", "highlight")
         if hn:
@@ -2153,7 +2158,8 @@ def _parent_attributes(row: AmazonListing, has_variation: bool = True,
         a["generic_keyword"] = one(row.keywords.strip())
     # 商品のハイライト。商品名が75文字未満のときだけ商品ページに出る短い一言。
     # 項目名は商品タイプによって違うので、定義から探す
-    if (row.highlight or "").strip():
+    # 長い商品名に付けて送ると、付けた1件が丸ごと弾かれるので外す
+    if (row.highlight or "").strip() and len((row.title or "").strip()) <= HIGHLIGHT_TITLE_MAX:
         hn = amazon_api.find_attr_name(row.product_type,
                                        "title_differentiation", "highlight")
         if hn:

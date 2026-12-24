@@ -2044,7 +2044,7 @@ def fetch_product_type(asin: str) -> dict:
 
 # 出品原稿から自動で埋まる項目。画面で聞き直さないよう、ここで持っておく
 _FILLED_BY_TOOL = {
-    "item_name", "brand", "bullet_point", "product_description",
+    "item_name", "brand", "bullet_point", "product_description", "title_differentiation",
     "externally_assigned_product_identifier", "merchant_suggested_asin",
     "list_price", "purchasable_offer", "fulfillment_availability",
     "condition_type", "main_product_image_locator", "other_product_image_locator",
