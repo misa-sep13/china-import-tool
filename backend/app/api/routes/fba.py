@@ -129,6 +129,14 @@ def fba_receipt_gaps():
     return {"items": rows, "count": len(rows)}
 
 
+@router.get("/shipment-stages")
+def fba_shipment_stages():
+    """納品ごとの今の段（届いた／受領中／受領完了）を見る。知らせは送らない。"""
+    from app.services.fba_receipt_watch import find_stages
+    rows = find_stages()
+    return {"items": rows, "count": len(rows)}
+
+
 @router.post("/receipt-gaps/notify")
 def fba_receipt_notify(force: bool = False):
     """いまの差異をLINEで知らせる。force=true で、知らせ済みでももう一度送る。"""

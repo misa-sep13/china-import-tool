@@ -2172,7 +2172,7 @@ async def _freight_watch():
 
 
 async def _fba_receipt_watch():
-    """FBAの受領差異をLINEで知らせる。調査には期限があるので見張る。"""
+    """FBA納品の経過と受領差異をLINEで知らせる。調査には期限があるので見張る。"""
     def _run():
         from app.core.database import SessionLocal
         from app.services.fba_receipt_watch import watch_tick
@@ -2183,10 +2183,15 @@ async def _fba_receipt_watch():
             db.close()
     try:
         out = await asyncio.to_thread(_run)
-        if out and out.get("new"):
-            logger.info(f"[scheduler] FBAの受領差異: {out}")
+        if out and (out.get("new") or out.get("moves")):
+            logger.info(f"[scheduler] FBA納品の知らせ: {out}")
+            said = []
+            if out.get("new"):
+                said.append(f"受領差異 {out['new']}件")
+            if out.get("moves"):
+                said.append(f"納品の経過 {out['moves']}件")
             _log_auto("fba_receipt_watch", "amazon",
-                      f"受領差異 {out['new']}件を知らせました")
+                      "・".join(said) + "を知らせました")
     except Exception as e:
         logger.warning(f"[scheduler] FBAの受領差異の見張りでエラー: {e}")
 
@@ -2687,7 +2692,7 @@ async def _scheduler_loop():
         # FBAの受領差異。調査には期限があるので、画面を見に行かなくても
         # 気づけるようにする（差異に気づいたのは納品から1か月後だった）
         if tick % 60 == 50:
-            await _job("FBAの受領差異", _fba_receipt_watch())
+            await _job("FBA納品の経過と受領差異", _fba_receipt_watch())
         # 1時間ごとに見に行き、前回から20時間経っていたら走る。
         # タオタロウ側で数を増やされると発注済がずれ、付属品だけ足りなくなる
         if tick % 60 == 52:
