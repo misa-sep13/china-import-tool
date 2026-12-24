@@ -981,6 +981,17 @@ def move_image(image_id: int, sort_order: int, db: Session = Depends(get_db)):
     return _image_out(img)
 
 
+@router.get("/public-image/in/{token}")
+def public_image_in(token: str, db: Session = Depends(get_db)):
+    """届いたばかりで、まだ登録していない画像。確認の画面に出す。"""
+    from app.models.image_delivery import ImageDeliveryFile
+    f = db.query(ImageDeliveryFile).filter(ImageDeliveryFile.token == token).first()
+    if not f or not f.data:
+        raise HTTPException(404, "ありません")
+    return Response(content=base64.b64decode(f.data), media_type=f.mime or "image/jpeg",
+                    headers={"Cache-Control": "private, max-age=86400"})
+
+
 @router.get("/public-image/{token}")
 def public_image(token: str, db: Session = Depends(get_db)):
     """Amazonが取りに来る口。認証なしで開ける必要がある。
@@ -1880,6 +1891,52 @@ def _image_rows(db: Session, listing_id: int) -> list:
             .order_by(AmazonListingImage.sort_order).all())
 
 
+def child_images(db: Session, row: AmazonListing, child: AmazonListingChild) -> list:
+    """その色に出す画像を、出す順に返す（1枚目がメイン）。"""
+    imgs = _image_rows(db, row.id)
+    shared = [i for i in imgs if i.child_id is None]
+    ownall = [i for i in imgs if i.child_id == child.id]
+    main = next((i for i in ownall if i.role == "main"), None)
+    var = next((i for i in ownall if i.role == "variation"), None)
+    rest = [i for i in ownall if i is not main and i is not var]
+    if main is None:
+        # 役割を決めていない古いデータや、共通しか無い商品に備える
+        main = rest.pop(0) if rest else (shared[0] if shared else None)
+    mid = rest + [i for i in shared if i is not main]
+    # Amazonが受け取れるのはメイン1枚＋サブ8枚の計9枚。溢れるときは
+    # 真ん中（共通）から落とす。メインとバリエーションは必ず残す
+    # （バリエーション画像は最後尾に出したいので、ここで切られては困る）
+    # 共通とメイン・バリエーションに同じ写真が入っていることがある。
+    # 先に重複を落としてから枠に収める（落とす前に切ると、
+    # 重複のぶんだけ本当に出したい写真が溢れてしまう）
+    mid = [i for i in _dedupe_images(mid)
+           if i is not main and i is not var
+           and not _same_image(i, main) and not _same_image(i, var)]
+    room = AMAZON_IMAGE_SLOTS - (1 if main else 0) - (1 if var else 0)
+    mine = ([main] if main else []) + mid[:max(0, room)]             + ([var] if var else [])
+    return mine
+
+
+def parent_images(db: Session, row: AmazonListing) -> list:
+    """親に出す画像を、出す順に返す。"""
+    imgs = _image_rows(db, row.id)
+    shared = [i for i in imgs if i.child_id is None]
+    first_main = None
+    kid_ids = [c.id for c in db.query(AmazonListingChild)
+               .filter(AmazonListingChild.listing_id == row.id)
+               .order_by(AmazonListingChild.sort_order).all()]
+    for cid in kid_ids:
+        first_main = next((i for i in imgs
+                           if i.child_id == cid and i.role == "main"), None)
+        if first_main:
+            break
+    mine = _dedupe_images(([first_main] if first_main else []) + shared)
+    if not mine:
+        mine = _dedupe_images(imgs)
+    mine = mine[:AMAZON_IMAGE_SLOTS]
+    return mine
+
+
 def _same_image(a, b) -> bool:
     """同じ写真か。ファイル名と大きさで見る（_dedupe_images と同じ基準）。"""
     if a is None or b is None:
@@ -2023,27 +2080,7 @@ def _attributes(row: AmazonListing, child: AmazonListingChild,
     # バリエーション画像はAmazonでも最後尾に出るので、末尾に置く。
     base = _public_base()
     if base:
-        imgs = _image_rows(db, row.id)
-        shared = [i for i in imgs if i.child_id is None]
-        ownall = [i for i in imgs if i.child_id == child.id]
-        main = next((i for i in ownall if i.role == "main"), None)
-        var = next((i for i in ownall if i.role == "variation"), None)
-        rest = [i for i in ownall if i is not main and i is not var]
-        if main is None:
-            # 役割を決めていない古いデータや、共通しか無い商品に備える
-            main = rest.pop(0) if rest else (shared[0] if shared else None)
-        mid = rest + [i for i in shared if i is not main]
-        # Amazonが受け取れるのはメイン1枚＋サブ8枚の計9枚。溢れるときは
-        # 真ん中（共通）から落とす。メインとバリエーションは必ず残す
-        # （バリエーション画像は最後尾に出したいので、ここで切られては困る）
-        # 共通とメイン・バリエーションに同じ写真が入っていることがある。
-        # 先に重複を落としてから枠に収める（落とす前に切ると、
-        # 重複のぶんだけ本当に出したい写真が溢れてしまう）
-        mid = [i for i in _dedupe_images(mid)
-               if i is not main and i is not var
-               and not _same_image(i, main) and not _same_image(i, var)]
-        room = AMAZON_IMAGE_SLOTS - (1 if main else 0) - (1 if var else 0)
-        mine = ([main] if main else []) + mid[:max(0, room)]             + ([var] if var else [])
+        mine = child_images(db, row, child)
         # 登録が済んだあとに縮めた画像（長辺320px）は送らない。送ると
         # Amazonに入っている元の大きさの写真を、粗いもので上書きして
         # しまう（a014・a015・a017・a018 で粗く見えた原因）
@@ -2175,21 +2212,7 @@ def _parent_attributes(row: AmazonListing, has_variation: bool = True,
     # 残りを共通で埋める（共通にメイン用の写真を置かなくて済むように）
     base = _public_base()
     if db is not None and base:
-        imgs = _image_rows(db, row.id)
-        shared = [i for i in imgs if i.child_id is None]
-        first_main = None
-        kid_ids = [c.id for c in db.query(AmazonListingChild)
-                   .filter(AmazonListingChild.listing_id == row.id)
-                   .order_by(AmazonListingChild.sort_order).all()]
-        for cid in kid_ids:
-            first_main = next((i for i in imgs
-                               if i.child_id == cid and i.role == "main"), None)
-            if first_main:
-                break
-        mine = _dedupe_images(([first_main] if first_main else []) + shared)
-        if not mine:
-            mine = _dedupe_images(imgs)
-        mine = mine[:AMAZON_IMAGE_SLOTS]
+        mine = parent_images(db, row)
         # 登録が済んだあとに縮めた画像（長辺320px）は送らない。送ると
         # Amazonに入っている元の大きさの写真を、粗いもので上書きして
         # しまう（a014・a015・a017・a018 で粗く見えた原因）

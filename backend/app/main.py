@@ -39,6 +39,7 @@ from app.api.routes import research as research_routes
 from app.api.routes import product_drafts as product_draft_routes
 from app.api.routes import import_permits as import_permit_routes
 from app.api.routes import automations as automation_routes
+from app.api.routes import image_intake as image_intake_routes
 from app.api.routes import chatwork as chatwork_routes
 from app.api.routes import qty_asks as qty_ask_routes
 from app.api.routes import product_plans as product_plan_routes
@@ -51,6 +52,7 @@ from app.models import daily_sales as daily_sales_models
 from app.models import keep_claim as keep_claim_models
 from app.models import warehouse_left as warehouse_left_models
 from app.models import image_request as image_request_models
+from app.models import image_delivery as image_delivery_models
 from app.models import price_log as price_log_models
 from app.models import repack_instruction as repack_instruction_models
 from app.models import rakuten_product as rakuten_product_models
@@ -1796,6 +1798,14 @@ async def _qty_order_retry():
                 db.rollback()
                 logger.warning(f"[scheduler] Amazonの必須項目の確認でエラー: {e}")
             try:
+                from app.services import image_intake
+                n = image_intake.scan(db)
+                if n:
+                    _log_auto("image_intake", "amazon", f"チャットワークに届いた画像を{n}件取り込みました")
+            except Exception as e:
+                db.rollback()
+                logger.warning(f"[scheduler] 届いた画像の取り込みでエラー: {e}")
+            try:
                 from app.services import ready_notice
                 n = ready_notice.step(db)
                 if n:
@@ -3031,6 +3041,7 @@ async def auth_middleware(request: _StarletteRequest, call_next):
 app.include_router(auth_routes.router, prefix="/api")
 app.include_router(activity_log_routes.router, prefix="/api")
 app.include_router(automation_routes.router, prefix="/api")
+app.include_router(image_intake_routes.router, prefix="/api")
 app.include_router(products.router, prefix="/api")
 app.include_router(orders.router, prefix="/api")
 app.include_router(settings.router, prefix="/api")

@@ -1,0 +1,503 @@
+"""チャットワークに届いた商品画像を取り込み、並びの案を作って、Amazonへ送る。
+
+・どの商品か：ファイル名の頭がSKU（a025_歯ブラシホルダー_images.zip）
+・どこに入れるか：a025_1〜 は全色共通の説明画像（番号順）。a025_a などの英字は
+  メインや色ごとの画像だが、どの色かは商品ごとに違うので、画像を見て当てる
+・SPEC（サイズ・素材）の画像は2枚目に置く（ゆなさんの指定 2026-12-24）。
+  番号は商品ごとに違うので、これも画像を見て見つける
+・a026_a-2.jpg のような直し版は、同じ名前の今の画像と差し替える
+・Amazonへは画像だけを送る。まるごと送り直すと、出したあとに変えた売価や
+  商品名が古い中身に戻ってしまう
+"""
+import base64
+import io
+import json
+import logging
+import os
+import re
+import secrets
+import threading
+import zipfile
+from datetime import datetime, timezone
+
+import httpx
+from sqlalchemy.orm import Session
+
+from app.core.config import settings
+from app.models.amazon_listing import (AmazonListing, AmazonListingChild,
+                                       AmazonListingImage)
+from app.models.image_delivery import ImageDelivery, ImageDeliveryFile
+
+logger = logging.getLogger("image_intake")
+
+ROOM_NAME = "画像制作依頼"
+# これより前に届いたものは、もう手で登録してある（2026-12-24 0:00 日本時間）
+START = 1798038000
+MODEL = "claude-haiku-5-5"
+MAX_FILES = 40
+MAX_ONE = 15 * 1024 * 1024
+_SKU = re.compile(r"^(a\d+)_", re.I)
+_PIC = re.compile(r"\.(jpe?g|png)$", re.I)
+_lock = threading.Lock()
+
+
+def norm(sku: str) -> tuple:
+    """a15 と a015 を同じ商品とみる。"""
+    m = re.match(r"^([a-z]+)0*(\d+)", (sku or "").strip().lower())
+    return (m.group(1), int(m.group(2))) if m else ("", 0)
+
+
+def base_of(name: str) -> str:
+    """a026_a-2.jpg → (a,26)_a。直し版と元の画像を結びつける。"""
+    stem = _PIC.sub("", name.rsplit("/", 1)[-1]).lower()
+    m = re.match(r"^([a-z]+\d+)_(.+?)(-\d+)?$", stem)
+    return f"{norm(m.group(1))}_{m.group(2)}" if m else stem
+
+
+def mark_of(name: str) -> str:
+    """a025_1.jpg → 1、a025_a.jpg → a。決まりから外れた名前は空。"""
+    m = re.match(r"^[a-z]+\d+_([a-z]|\d{1,2})(-\d+)?\.", name.lower())
+    return m.group(1) if m else ""
+
+
+def _is_fix(name: str) -> bool:
+    return bool(re.match(r"^a\d+_[a-z0-9]+-\d+\.(jpe?g|png)$", name, re.I))
+
+
+# ---------------------------------------------------------------- 受け取る
+def _get(path: str, **kw):
+    from app.services import chatwork
+    return chatwork._check(httpx.get(f"{settings.CHATWORK_API_BASE}{path}",
+                                     headers=chatwork._headers(), timeout=60, **kw))
+
+
+def _download(room: str, file_id) -> bytes:
+    url = _get(f"/rooms/{room}/files/{file_id}",
+               params={"create_download_url": 1}).get("download_url")
+    r = httpx.get(url, timeout=120, follow_redirects=True)
+    r.raise_for_status()
+    return r.content
+
+
+def unzip(blob: bytes) -> list:
+    """[(名前, 中身)]。画像だけ。"""
+    out = []
+    with zipfile.ZipFile(io.BytesIO(blob)) as z:
+        for i in z.infolist():
+            n = i.filename
+            if not i.flag_bits & 0x800:     # Windowsで作ったzipの日本語名
+                try:
+                    n = n.encode("cp437").decode("cp932")
+                except Exception:
+                    pass
+            n = n.replace("\\", "/")
+            if ("__MACOSX" in n or n.rsplit("/", 1)[-1].startswith(".")
+                    or not _PIC.search(n) or i.file_size > MAX_ONE):
+                continue
+            out.append((n.rsplit("/", 1)[-1], z.read(i)))
+            if len(out) >= MAX_FILES:
+                break
+    return out
+
+
+def find_listing(db: Session, sku: str):
+    want = norm(sku)
+    hit = [r for r in db.query(AmazonListing).order_by(AmazonListing.id.desc()).all()
+           if norm(r.parent_sku) == want]
+    return hit[0] if hit else None
+
+
+def _kids(db: Session, lid: int) -> list:
+    return [c for c in db.query(AmazonListingChild)
+            .filter(AmazonListingChild.listing_id == lid)
+            .order_by(AmazonListingChild.sort_order).all() if (c.sku or "").strip()]
+
+
+def label(c) -> str:
+    return " ".join(x for x in (c.axis1, c.axis2) if x) or c.sku
+
+
+# ---------------------------------------------------------------- 見分ける
+ASK = """Amazonで売る商品「{title}」の画像です。それぞれの前にファイル名を書きました。
+色・サイズなどの種類：{kinds}
+
+1枚ずつ、次のどれかに分けてください。
+- main：検索結果に出すメイン画像。白い背景に商品が大きく写る（小さな説明が重なっていることもある）
+- variation：種類を選ぶための画像、または種類の違いを並べて見せる画像
+- plain：白い背景に商品だけで、文字の無い画像（mainがほかにあるとき）
+- spec：寸法・素材などの仕様をまとめた画像（SPEC、サイズ表など）
+- other：そのほかの説明画像
+
+main と variation は、どの種類の画像かを kinds に書きます（上の種類の名前をそのまま。
+複数の種類で同じ画像を使うなら全部）。見分けられなければ kinds は空にします。推測で書かないでください。
+
+次の形のJSONだけを返してください。
+[{{"file":"ファイル名","type":"main","kinds":["種類の名前"]}}]"""
+
+
+def _small(blob: bytes, px: int = 640) -> str:
+    from PIL import Image
+    im = Image.open(io.BytesIO(blob)).convert("RGB")
+    im.thumbnail((px, px))
+    b = io.BytesIO()
+    im.save(b, format="JPEG", quality=80)
+    return base64.b64encode(b.getvalue()).decode()
+
+
+def look(title: str, kinds: list, files: list) -> dict:
+    """画像を見て {ファイル名: {type, kinds}}。読めなければ空（案は名前だけで作る）。"""
+    key = os.environ.get("ANTHROPIC_API_KEY", "")
+    if not key:
+        return {}
+    try:
+        body = []
+        for n, b in files:
+            body += [{"type": "text", "text": n},
+                     {"type": "image", "source": {"type": "base64",
+                      "media_type": "image/jpeg", "data": _small(b)}}]
+        body.append({"type": "text", "text": ASK.format(
+            title=title, kinds="、".join(kinds) or "1種類だけ")})
+        r = httpx.post("https://api.anthropic.com/v1/messages", timeout=120, headers={
+            "x-api-key": key, "anthropic-version": "2023-06-01"}, json={
+            "model": MODEL, "max_tokens": 6000,
+            "messages": [{"role": "user", "content": body}]})
+        r.raise_for_status()
+        t = "".join(x.get("text", "") for x in r.json().get("content") or []
+                    if x.get("type") == "text")
+        names = {n for n, _ in files}
+        out = {}
+        for x in json.loads(t[t.index("["):t.rindex("]") + 1]):
+            if x.get("file") in names:
+                out[x["file"]] = {"type": str(x.get("type") or "other"),
+                                  "kinds": [k for k in x.get("kinds") or [] if k in kinds]}
+        return out
+    except Exception as e:
+        logger.warning(f"[image-intake] 画像を見分けられません: {e}")
+        return {}
+
+
+def make_plan(files: list, kids: list, seen: dict) -> dict:
+    """並びの案。files は [(id, 名前)]、kids は [(id, 種類の名前)]。
+
+    {common: [ファイルid…], main: {種類id: ファイルid}, variation: {…}, warn: […]}
+    種類が1つの商品は、これまでの登録と同じく common だけで持つ（1枚目がメイン）。
+    """
+    def typ(n):
+        return (seen.get(n) or {}).get("type") or ""
+
+    def order(f):
+        m = mark_of(f[1])
+        return (0, int(m), f[1]) if m.isdigit() else (1, 0, f[1].lower())
+
+    files = sorted(files, key=order)
+    letters = [f for f in files if mark_of(f[1]).isalpha() and mark_of(f[1])]
+    rest = [f for f in files if f not in letters]
+    warn = []
+    # 番号の画像を先に探す。英字の画像はメインか種類の画像なので最後の手段
+    spec = next((f for f in rest if typ(f[1]) == "spec"), None)
+    if spec is None:
+        warn.append("サイズ・素材（SPEC）の画像を見分けられませんでした。2枚目を選んでください")
+    mid = ([spec] if spec else []) + [f for f in rest if f is not spec]
+    main, var = {}, {}
+
+    if len(kids) <= 1:
+        first = next((f for f in letters if typ(f[1]) == "main"),
+                     letters[0] if letters else None)
+        if first is None:
+            first = next((f for f in mid if typ(f[1]) == "main"), None)
+            mid = [f for f in mid if f is not first]
+        if first is None:
+            warn.append("メイン画像を見分けられませんでした。1枚目を選んでください")
+        side = [f for f in letters if f is not first]
+        head = ([first] if first else []) + ([spec] if spec else [])
+        common = head + side + [f for f in mid if f is not spec]
+        cap = 9
+    else:
+        by = {name: kid for kid, name in kids}
+        for f in letters:
+            got = seen.get(f[1]) or {}
+            box = {"main": main, "variation": var}.get(got.get("type"))
+            for k in got.get("kinds") or []:
+                if box is not None and k in by:
+                    box.setdefault(by[k], f[0])
+        for kid, name in kids:
+            if kid not in main:
+                warn.append(f"「{name}」のメイン画像が決まっていません")
+        used = set(main.values()) | set(var.values())
+        left = [f for f in letters if f[0] not in used]
+        if left:
+            warn.append("使っていない画像があります：" + "、".join(f[1] for f in left))
+        common = mid
+        cap = 7
+    if len(common) > cap:
+        warn.append(f"共通の画像が{cap}枚を超えたので、後ろの"
+                    f"{len(common) - cap}枚を外しました（Amazonは1商品9枚まで）")
+        common = common[:cap]
+    return {"common": [f[0] for f in common],
+            "main": {str(k): v for k, v in main.items()},
+            "variation": {str(k): v for k, v in var.items()}, "warn": warn}
+
+
+# ---------------------------------------------------------------- 取り込む
+def _title(db: Session, row, fallback: str) -> str:
+    return (row.research_title or row.title or "") if row else fallback
+
+
+def take(db: Session, sku: str, name: str, file_ids: list, files: list,
+         kind: str) -> ImageDelivery:
+    """届いた画像を預かり、案を作る。"""
+    from app.api.routes import amazon_listings as al
+    row = find_listing(db, sku)
+    d = ImageDelivery(file_ids=",".join(str(x) for x in file_ids), file_name=name,
+                      sku=(row.parent_sku if row else sku), kind=kind,
+                      listing_id=row.id if row else None,
+                      status="proposed" if row else "nolisting", plan="{}")
+    db.add(d)
+    db.flush()
+    keep = []
+    for n, b in files:
+        mime = "image/png" if n.lower().endswith(".png") else "image/jpeg"
+        out, mime = al._shrink_for_amazon(b, mime)
+        f = ImageDeliveryFile(delivery_id=d.id, name=n, mime=mime, size=len(out),
+                              data=base64.b64encode(out).decode(),
+                              token=secrets.token_urlsafe(24))
+        db.add(f)
+        db.flush()
+        keep.append((f.id, n))
+    if row and kind == "full":
+        kids = _kids(db, row.id)
+        seen = look(_title(db, row, name), [label(c) for c in kids], files)
+        plan = make_plan(keep, [(c.id, label(c)) for c in kids], seen)
+        if not seen:
+            plan["warn"].insert(0, "画像を自動で見分けられませんでした。並びを確かめてください")
+        d.plan = json.dumps(plan, ensure_ascii=False)
+    db.commit()
+    return d
+
+
+def _notify(d: ImageDelivery, n: int, name: str, warn: list) -> None:
+    from app.services import line_links, secretary_line
+    if not secretary_line.is_configured():
+        return
+    head = f"{d.sku}　{name}"[:80]
+    if d.status == "nolisting":
+        t = (f"🖼 画像が届きましたが、入れ先がありません\n{head}\n{d.file_name}\n\n"
+             "ツールに出品の記録が無い商品です。Amazonの画面で入れてください。")
+    else:
+        what = "直し版の画像" if d.kind == "fix" else "画像"
+        t = (f"🖼 {what}が届きました\n{head}\n{n}枚"
+             + "".join("\n⚠️ " + w for w in warn)
+             + "\n\n▼並びを見て、Amazonに送る\n" + line_links.app(f"image-in?id={d.id}"))
+    secretary_line.push(t)
+
+
+def scan(db: Session) -> int:
+    """新しく届いたものを取り込む。取り込んだ件数を返す。"""
+    from app.services import chatwork
+    if not chatwork.is_configured():
+        return 0
+    known = set()
+    for (x,) in db.query(ImageDelivery.file_ids).all():
+        known.update((x or "").split(","))
+    n = 0
+    for room in chatwork.list_rooms():
+        if ROOM_NAME not in str(room.get("name") or ""):
+            continue
+        rid = str(room["room_id"])
+        new = [f for f in _get(f"/rooms/{rid}/files") or []
+               if int(f.get("upload_time") or 0) >= START
+               and str(f.get("file_id")) not in known
+               and _SKU.match(f.get("filename") or "")]
+        jobs, fixes = [], {}
+        for f in new:
+            name = f["filename"]
+            sku = _SKU.match(name).group(1)
+            if name.lower().endswith(".zip"):
+                jobs.append((sku, name, [f], "full"))
+            elif _is_fix(name):
+                fixes.setdefault(norm(sku), (sku, []))[1].append(f)
+        jobs += [(sku, "、".join(f["filename"] for f in fs), fs, "fix")
+                 for sku, fs in fixes.values()]
+        for sku, name, fs, kind in jobs:
+            ids = [f["file_id"] for f in fs]
+            try:
+                files = []
+                for f in fs:
+                    b = _download(rid, f["file_id"])
+                    files += unzip(b) if kind == "full" else [(f["filename"], b)]
+                if not files:
+                    raise ValueError("画像が入っていません")
+                d = take(db, sku, name, ids, files, kind)
+                row = db.get(AmazonListing, d.listing_id) if d.listing_id else None
+                _notify(d, len(files), _title(db, row, ""),
+                        json.loads(d.plan or "{}").get("warn") or [])
+                n += 1
+            except (zipfile.BadZipFile, ValueError) as e:
+                # 何度やっても同じなので控えて、1度だけ知らせる
+                db.rollback()
+                db.add(ImageDelivery(file_ids=",".join(map(str, ids)), file_name=name,
+                                     sku=sku, kind=kind, status="error", error=str(e)[:300]))
+                db.commit()
+                from app.services import secretary_line
+                if secretary_line.is_configured():
+                    secretary_line.push(f"⚠️ 届いた画像を開けませんでした\n{name}\n{str(e)[:100]}")
+            except Exception as e:      # 通信の失敗など。次の回にもう一度
+                db.rollback()
+                logger.warning(f"[image-intake] {name} を取り込めません: {e}")
+    return n
+
+
+# ---------------------------------------------------------------- 画面に出す
+def view(db: Session, d: ImageDelivery) -> dict:
+    row = db.get(AmazonListing, d.listing_id) if d.listing_id else None
+    url = "/api/amazon-listings/public-image/"
+    files = [{"id": i, "name": n, "url": f"{url}in/{t}"} for i, n, t in
+             db.query(ImageDeliveryFile.id, ImageDeliveryFile.name, ImageDeliveryFile.token)
+             .filter(ImageDeliveryFile.delivery_id == d.id)
+             .order_by(ImageDeliveryFile.id).all()]
+    from app.services import ready_notice
+    kids = _kids(db, row.id) if row else []
+    now = (db.query(AmazonListingImage.id, AmazonListingImage.file_name,
+                    AmazonListingImage.public_token, AmazonListingImage.child_id,
+                    AmazonListingImage.role)
+           .filter(AmazonListingImage.listing_id == row.id).all()) if row else []
+    names = {c.id: label(c) for c in kids}
+    swaps = []
+    if d.kind == "fix":
+        for f in files:
+            hit = [i for i in now if base_of(i.file_name or "") == base_of(f["name"])]
+            swaps.append({**f, "old": [{
+                "id": i.id, "url": url + i.public_token,
+                "where": (names.get(i.child_id, "") + " " if i.child_id else "")
+                + {"main": "メイン", "variation": "カラバリ"}.get(i.role or "", "説明画像")}
+                for i in hit]})
+    return {"id": d.id, "sku": d.sku, "name": _title(db, row, ""), "kind": d.kind,
+            "status": d.status, "error": d.error or "", "file_name": d.file_name,
+            "research_id": row.research_id if row else "",
+            "files": files, "plan": json.loads(d.plan or "{}"), "swaps": swaps,
+            "kids": [{"id": c.id, "name": label(c)} for c in kids],
+            "now": len(now), "listed": ready_notice._listed(kids)}
+
+
+# ---------------------------------------------------------------- 入れて送る
+def apply(db: Session, d: ImageDelivery, plan: dict) -> dict:
+    """登録に入れる。{"send": Amazonへ送るか}。だめなら ValueError。"""
+    from app.services import ready_notice
+    with _lock:
+        db.refresh(d)
+        if d.status != "proposed":
+            raise ValueError("もう送ってあります" if d.status in ("done", "sending")
+                             else "この画像は送れません")
+        row = db.get(AmazonListing, d.listing_id)
+        kids = _kids(db, row.id)
+        files = {f.id: f for f in db.query(ImageDeliveryFile)
+                 .filter(ImageDeliveryFile.delivery_id == d.id).all()}
+
+        if d.kind == "fix":
+            slots = 0
+            for f in files.values():
+                for im in db.query(AmazonListingImage).filter(
+                        AmazonListingImage.listing_id == row.id).all():
+                    if base_of(im.file_name or "") == base_of(f.name):
+                        im.file_name, im.mime, im.size = f.name, f.mime, f.size
+                        im.data, im.archived = f.data, False
+                        # URLが同じだと、Amazonは前の画像のままにする
+                        im.public_token = secrets.token_urlsafe(24)
+                        im.created_at = datetime.now(timezone.utc)
+                        slots += 1
+            if not slots:
+                raise ValueError("差し替える先が見つかりません。リサーチシートで入れてください")
+        else:
+            many = len(kids) > 1
+            common = [int(x) for x in plan.get("common") or []]
+            roles = [(r, int(k), int(v)) for r in ("main", "variation")
+                     for k, v in (plan.get(r) or {}).items() if v] if many else []
+            ids = {c.id for c in kids}
+            if (any(x not in files for x in common) or len(set(common)) != len(common)
+                    or any(k not in ids or v not in files for _, k, v in roles)):
+                raise ValueError("並びの中身が正しくありません。開き直してください")
+            if not common and not roles:
+                raise ValueError("画像が1枚も選ばれていません")
+            miss = [label(c) for c in kids
+                    if ("main", c.id) not in {(r, k) for r, k, _ in roles}] if many else []
+            if miss:
+                raise ValueError("メイン画像が決まっていません：" + "、".join(miss))
+            if len(common) > (7 if many else 9):
+                raise ValueError(f"共通の画像は{7 if many else 9}枚までです")
+            db.query(AmazonListingImage).filter(
+                AmazonListingImage.listing_id == row.id).delete()
+            for n, (fid, kid, role) in enumerate(
+                    [(x, None, None) for x in common] + [(v, k, r) for r, k, v in roles]):
+                f = files[fid]
+                db.add(AmazonListingImage(
+                    listing_id=row.id, child_id=kid, role=role, file_name=f.name,
+                    mime=f.mime, size=f.size, data=f.data, sort_order=n,
+                    public_token=secrets.token_urlsafe(24)))
+        send = ready_notice._listed(kids)
+        d.status = "sending" if send else "done"
+        if not send:
+            db.query(ImageDeliveryFile).filter(
+                ImageDeliveryFile.delivery_id == d.id).delete()
+        db.commit()
+        return {"send": send}
+
+
+def send_images(db: Session, row: AmazonListing, whole: bool = True) -> list:
+    """Amazonへ画像だけを送る。だめだったものの理由を返す（空なら全部通った）。"""
+    from app.api.routes import amazon_listings as al
+    from app.services import amazon_api
+    base = al._public_base()
+    if not base:
+        return ["画像の公開URLが設定されていません"]
+    kids = _kids(db, row.id)
+    jobs = [(c.sku, al.child_images(db, row, c)) for c in kids]
+    if len(kids) > 1 and (row.parent_sku or "").strip():
+        jobs.insert(0, (row.parent_sku.strip(), al.parent_images(db, row)))
+    old = {i for (i,) in db.query(AmazonListingImage.id)
+           .filter(AmazonListingImage.listing_id == row.id,
+                   AmazonListingImage.archived.is_(True)).all()}
+    why, now = [], datetime.now(timezone.utc)
+    for sku, imgs in jobs:
+        # 登録のあとに縮めた画像は送らない（粗い画像で上書きしてしまう）
+        urls = {n: f"{base}/api/amazon-listings/public-image/{i.public_token}"
+                for n, i in enumerate(imgs) if i.id not in old}
+        if not urls:
+            continue
+        r = amazon_api.patch_listing_images(sku, urls, clear=whole and len(urls) == len(imgs))
+        if not r.get("ok"):
+            m = [i.get("message") for i in r.get("issues") or [] if i.get("severity") == "ERROR"]
+            why.append(f"{sku}：{(m or [r.get('error') or '理由が返ってきません'])[0]}"[:200])
+    if not why:
+        for c in kids:                  # 「画像が入りました」の知らせを重ねて出さない
+            c.submitted_at = now
+        db.commit()
+    return why
+
+
+def run(delivery_id: int) -> None:
+    """裏で送る。画面を閉じても進む。"""
+    from app.core.database import SessionLocal
+    from app.services import auto_master, auto_submit
+    db = SessionLocal()
+    try:
+        d = db.get(ImageDelivery, delivery_id)
+        row = db.get(AmazonListing, d.listing_id)
+        try:
+            why = send_images(db, row, whole=d.kind == "full")
+        except Exception as e:
+            db.rollback()
+            logger.exception("[image-intake] 送信で失敗")
+            why = [f"{type(e).__name__}: {e}"[:200]]
+        d = db.get(ImageDelivery, delivery_id)
+        d.status, d.error = "done", "／".join(why)[:1000]
+        db.query(ImageDeliveryFile).filter(
+            ImageDeliveryFile.delivery_id == d.id).delete()
+        db.commit()
+        if why:
+            auto_master._notify(db, row, "⚠️ 画像をAmazonに送れませんでした",
+                                ["・" + x for x in why[:8]]
+                                + ["画像はツールに入っています。下のリンクから送り直せます。"])
+        else:
+            auto_submit.wait_check(db, row.id, images=True)
+    finally:
+        db.close()

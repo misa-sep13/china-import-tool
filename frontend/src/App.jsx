@@ -48,6 +48,7 @@ import PlPrintPage from './pages/PlPrintPage'
 import WorkStatusPage from './pages/WorkStatusPage'
 import FbaPlanPage from './pages/FbaPlanPage'
 import ListingGoPage from './pages/ListingGoPage'
+import ImageInPage from './pages/ImageInPage'
 import LoginPage from './pages/LoginPage'
 import ActivityHistoryPanel from './components/ActivityHistoryPanel'
 import './App.css'
@@ -56,7 +57,7 @@ import './App.css'
 // バックエンド側でもAPI自体を403で弾いているので、ここはUI上の導線を隠す・
 // URL直打ちでの表示だけを防ぐための二重の壁。
 // 秘書は自分の仕事の段取りなので、外注さんには出さない
-const OWNER_ONLY_PATHS = ['/settings', '/rakuten/settings', '/secretary', '/automations', '/listing-go']
+const OWNER_ONLY_PATHS = ['/settings', '/rakuten/settings', '/secretary', '/automations', '/listing-go', '/image-in']
 
 function App() {
   const location = useLocation()
@@ -408,6 +409,7 @@ function App() {
           <Route path="/research" element={<ResearchPage />} />
           <Route path="/work-status" element={<WorkStatusPage />} />
           <Route path="/listing-go" element={<ListingGoPage />} />
+          <Route path="/image-in" element={<ImageInPage />} />
           <Route path="/rakuten/research" element={<RakutenResearchPage />} />
           <Route path="/welfare/inventory" element={<WelfareInventoryPage />} />
           <Route path="/mercari-convert" element={<MercariConvertPage />} />

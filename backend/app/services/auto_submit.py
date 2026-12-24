@@ -46,8 +46,9 @@ def wait_parent(db: Session, listing_id: int, sku: str) -> None:
                           "since": old["since"] if same else time.time()})
 
 
-def wait_check(db: Session, listing_id: int) -> None:
-    _put(db, listing_id, {"state": "check", "since": time.time()})
+def wait_check(db: Session, listing_id: int, images: bool = False) -> None:
+    """images=True は、出品済みの商品に画像だけを送ったとき（知らせの言い方が変わる）。"""
+    _put(db, listing_id, {"state": "check", "since": time.time(), "images": images})
 
 
 def clear(db: Session, listing_id: int) -> None:
@@ -93,10 +94,12 @@ def _one(db: Session, k: str, w: dict) -> bool:
         return False                    # 反映の途中かもしれないので、もう少し待つ
     _put(db, k, None)
     if v.get("ok"):
-        _notify(db, row, "✅ Amazonに出品できました",
+        _notify(db, row, "✅ 画像がAmazonに入りました" if w.get("images")
+                else "✅ Amazonに出品できました",
                 [f"{x['sku']}　{x.get('url') or ''}" for x in items if x.get("kind") != "親"])
     else:
-        _notify(db, row, "⚠️ 出品しましたが、確かめてほしいところがあります",
+        _notify(db, row, ("⚠️ 画像を送りましたが" if w.get("images") else "⚠️ 出品しましたが")
+                + "、確かめてほしいところがあります",
                 [f"・{x['sku']}：{n}"[:150] for x in items for n in x.get("notes") or []][:8])
     return True
 

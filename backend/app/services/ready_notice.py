@@ -257,6 +257,23 @@ def run(listing_id: int) -> None:
     db = SessionLocal()
     try:
         why, r = [], {}
+        e = _load(db, READY).get(str(listing_id)) or {}
+        if e.get("kind") == "images":
+            # 出品済みなので画像だけ送る。まるごと送ると売価などが古い中身に戻る
+            from app.services import auto_submit, image_intake
+            row = db.get(AmazonListing, listing_id)
+            try:
+                why = image_intake.send_images(db, row)
+            except Exception as x:
+                db.rollback()
+                why = [f"{type(x).__name__}: {x}"]
+            _put(db, READY, listing_id, {**e, "state": "" if why else "done", "at": time.time()})
+            if why:
+                auto_master._notify(db, row, "⚠️ 画像をAmazonに送れませんでした",
+                                    ["・" + str(x)[:150] for x in why[:8]])
+            else:
+                auto_submit.wait_check(db, listing_id, images=True)
+            return
         try:
             r = al.submit(al.SubmitIn(listing_ids=[listing_id], dry_run=False), db)["results"][0]
         except Exception as e:

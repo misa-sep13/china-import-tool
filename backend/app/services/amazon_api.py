@@ -2769,6 +2769,51 @@ def patch_listing_title(sku: str, title: str, validate_only: bool = False) -> di
             "issues": issues}
 
 
+def patch_listing_images(sku: str, urls: dict, clear: bool = False) -> dict:
+    """出品中の画像だけを差し替える。urls は {枠: URL}（0=メイン、1〜8=サブ）。
+
+    clear=True なら、urls に無いサブの枠に残っている古い画像を外す
+    （枚数が減ったとき、前の画像が後ろに残ってしまうため）。
+    """
+    cur = fetch_listing(sku)
+    if not cur.get("found"):
+        return {"ok": False, "error": cur.get("error") or "Amazonにありません"}
+    raw = cur.get("raw") or {}
+    ptype = cur.get("product_type") or raw.get("productType")
+    if not ptype:
+        return {"ok": False, "error": "商品タイプが読めませんでした"}
+
+    def name(n):
+        return "main_product_image_locator" if n == 0 else f"other_product_image_locator_{n}"
+
+    patches = [{"op": "replace", "path": f"/attributes/{name(n)}",
+                "value": [{"marketplace_id": _RESEARCH_MP, "media_location": u}]}
+               for n, u in sorted(urls.items())]
+    if clear:
+        have = raw.get("attributes") or {}
+        patches += [{"op": "delete", "path": f"/attributes/{name(n)}", "value": have[name(n)]}
+                    for n in range(1, 9) if n not in urls and have.get(name(n))]
+    url = (f"https://sellingpartnerapi-fe.amazon.com/listings/2021-08-01/items/"
+           f"{_seller_id()}/{urllib.parse.quote(sku)}?"
+           + urllib.parse.urlencode({"marketplaceIds": _RESEARCH_MP, "issueLocale": "ja_JP"}))
+    req = urllib.request.Request(
+        url, method="PATCH",
+        data=json.dumps({"productType": ptype, "patches": patches}).encode(),
+        headers={"x-amz-access-token": _get_access_token(),
+                 "Content-Type": "application/json"})
+    try:
+        with urllib.request.urlopen(req, timeout=60) as res:
+            r = json.loads(res.read())
+    except urllib.error.HTTPError as e:
+        return {"ok": False, "status": e.code, "error": e.read().decode(errors="replace")[:800]}
+    except Exception as e:
+        return {"ok": False, "error": f"{type(e).__name__}: {str(e)[:300]}"}
+    issues = r.get("issues") or []
+    return {"ok": r.get("status") in ("ACCEPTED", "VALID")
+            and not [i for i in issues if i.get("severity") == "ERROR"],
+            "status": r.get("status"), "issues": issues}
+
+
 def patch_listing_price(sku: str, price: int, validate_only: bool = False) -> dict:
     """出品中の売価だけを差し替える（税込）。
 
