@@ -145,7 +145,7 @@ export default function ImageInPage() {
           <span style={{ color: p.common.length > cap ? C.bad : C.sub }}>　{p.common.length}／{cap}枚</span>
           <div style={{ display: 'flex', flexWrap: 'wrap', gap: 10, marginTop: 6 }}>
             {p.common.map((fid, i) => (
-              <Pic key={fid} f={byId[fid]} no={`${i + (many ? 2 : 1)}枚目`}
+              <Pic key={fid} f={byId[fid]} no={!many && !i ? 'メイン' : `${i + (many ? 2 : 1)}枚目`}
                 onClick={() => window.open(ORIGIN + byId[fid].url, '_blank')}>
                 <div style={{ display: 'flex', justifyContent: 'space-between', marginTop: 4 }}>
                   <button type="button" style={{ ...small, minWidth: 32 }} aria-label="前へ" disabled={!i}
