@@ -263,6 +263,21 @@ def find(db: Session) -> list:
     return out
 
 
+def _links(kind: str, rows: list) -> list:
+    """直す画面へのリンク。商品ごとに開けるものは商品ごと（多いと読めないので3件まで）。"""
+    from app.services import line_links as ll
+    if kind == "image_request":
+        return [(x["text"].split("（")[0][:20] + "を開く",
+                 ll.research(x["key"].split("|")[1], ll.DRAFT)) for x in rows[:3]]
+    if kind == "taotaro_missing":
+        return [("発注済みリスト", ll.app("?tab=history"))]
+    if kind in ("master_url", "master_delivery"):
+        return [("商品マスタ", ll.app("products"))]
+    if kind == "asin_missing":
+        return [(x["key"].split("|")[1], ll.seller(x["key"].split("|")[1])) for x in rows[:3]]
+    return []
+
+
 def _text(items: list) -> str:
     lines = ["🔎 突き合わせで、ずれが見つかりました", ""]
     for kind, label in LABELS.items():
@@ -273,6 +288,7 @@ def _text(items: list) -> str:
         lines += [f"・{x['text']}" for x in rows[:10]]
         if len(rows) > 10:
             lines.append(f"　ほか{len(rows) - 10}件")
+        lines += [f"▼{t}\n{u}" for t, u in _links(kind, rows)]
         lines.append("")
     return "\n".join(lines).rstrip()
 

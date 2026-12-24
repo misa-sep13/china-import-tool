@@ -74,7 +74,7 @@ def _one(db: Session, k: str, w: dict) -> bool:
                 _put(db, k, None)
                 _notify(db, row, "⚠️ Amazonの出品が止まりました",
                         [f"親 {w['sku']} が1日たってもAmazonにできません。色ごとの出品はまだ送っていません。",
-                         "リサーチシートの「商品マスタ登録＆Amazon出品」から、もう一度出品してください。"])
+                         "下のリンクから、もう一度出品してください。"])
             return False
         r = al.submit(al.SubmitIn(listing_ids=[row.id], dry_run=False), db)["results"][0]
         if not r.get("ok") and state(db, row.id) != "parent":

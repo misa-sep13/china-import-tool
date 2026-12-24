@@ -269,17 +269,14 @@ def _notify_ready(db: Session, j: DraftJob) -> None:
     """STEP3まで入ったら、読んで「進める」を押してもらう合図をLINEに送る。
     送れなくても止めない（シートの表示でも分かる）。"""
     try:
-        import os
-        from app.services import croco_notice, secretary_line
+        from app.services import croco_notice, line_links, secretary_line
         if not secretary_line.is_configured():
             return
-        site = os.environ.get("PUBLIC_SITE_URL",
-                              "https://misa-sep13.github.io/china-import-tool").rstrip("/")
         secretary_line.push(
             "📝 出品原稿がそろいました\n" + croco_notice.label_of(db, j.research_id, j.title or "")
-            + "\n\nリサーチシートの「出品原稿をつくる」で読んで、"
-            "「🐊 読んだので進める」を押してください（❶出品の準備→画像外注へ指示書→初回発注数の確認）"
-            + "\n" + site + "/#/research")
+            + "\n\n読んで、よければ「🐊 読んだので進める」を押してください"
+            "（SKU・商品マスタ→画像外注へ指示書→初回発注数の確認まで進みます）"
+            + "\n\n▼読んで進める\n" + line_links.research(j.research_id, line_links.DRAFT))
     except Exception:
         pass
 

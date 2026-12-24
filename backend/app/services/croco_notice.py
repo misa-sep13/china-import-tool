@@ -8,6 +8,8 @@ import json
 import logging
 from datetime import datetime, timedelta, timezone
 
+from app.services import line_links
+
 log = logging.getLogger("croco_notice")
 
 # クロコは1時間おき。前の回のぶんを混ぜないよう、それより短くする
@@ -53,7 +55,8 @@ def _drafts(db, sheet, since) -> list | None:
         # 自動で欄に入らなかったものだけ、人の手が要る
         stuck = [j for j in jobs if j.status == "ready"]
         tail = f"⚠欄に入っていません：{stuck[-1].note or '理由不明'}" if stuck else "続きは自動で書きます"
-        out.append(f"・{label(r, jobs[0].title or '')}\n　{steps}まで書きました。{tail}")
+        out.append(f"・{label(r, jobs[0].title or '')}\n　{steps}まで書きました。{tail}"
+                   + ("\n" + line_links.research(rid, line_links.DRAFT) if stuck else ""))
     return (["📝 出品原稿"] + out) if out else []
 
 
@@ -75,7 +78,9 @@ def _plans(db, sheet, since) -> list | None:
         kids = [str(v.get("label") or "") for v in plan.get("variants") or []]
         out.append(f"・{label(plan_builder.research_of(sheet, p.research_id))}\n　"
                    + ("／".join(kids) if kids else "単品1種類")
-                   + (f"　❓確認{len(plan['questions'])}件" if plan.get("questions") else ""))
+                   + (f"　❓確認{len(plan['questions'])}件\n"
+                      + line_links.research(p.research_id, line_links.DRAFT)
+                      if plan.get("questions") else ""))
     return out
 
 

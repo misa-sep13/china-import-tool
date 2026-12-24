@@ -63,6 +63,8 @@ function App() {
   const [authEnabled, setAuthEnabled] = useState(null) // null=判定中
   const [role, setRole] = useState(() => localStorage.getItem('auth_role'))
   const [historyOpen, setHistoryOpen] = useState(false)
+  const [menuOpen, setMenuOpen] = useState(false)
+  useEffect(() => { setMenuOpen(false) }, [location.pathname])
 
   // ブックマークされたマジックリンク（?auth=トークン）を検出したら、
   // ログイン画面を出さずにそのままトークンを保存してURLから消す。
@@ -158,7 +160,7 @@ function App() {
 
   const isLoggedIn = !!localStorage.getItem('auth_token')
   if (authEnabled && !isLoggedIn) {
-    return <LoginPage onLoggedIn={(r) => { setRole(r); window.location.href = '/' }} />
+    return <LoginPage onLoggedIn={(r) => { setRole(r); window.location.reload() }} />
   }
 
   const isContractor = authEnabled && role === 'contractor'
@@ -175,11 +177,17 @@ function App() {
   const handleLogout = () => {
     localStorage.removeItem('auth_token')
     localStorage.removeItem('auth_role')
-    window.location.href = '/'
+    window.location.reload()
   }
 
   return (
-    <div className="app">
+    <div className={menuOpen ? 'app menu-open' : 'app'}>
+      {/* スマホだけに出る帯。メニューはたたんでおき、押したら出す */}
+      <div className="mobile-bar">
+        <button type="button" aria-label="メニュー" onClick={() => setMenuOpen(v => !v)}>☰</button>
+        <span>中国輸入管理</span>
+      </div>
+      <div className="menu-back" onClick={() => setMenuOpen(false)} />
       <nav className="sidebar">
         <div
           className="sidebar-title"

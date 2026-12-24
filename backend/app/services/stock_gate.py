@@ -61,7 +61,7 @@ def check(db, research: dict) -> str:
 
 def _notify(db, research: dict, urls: list) -> None:
     """LINEで1回だけ。URLが変わってまた在庫なしなら、もう一度知らせる。"""
-    from app.services import croco_notice, secretary_line
+    from app.services import croco_notice, line_links, secretary_line
     from app.services.reconcile_watch import _get, _set
     key = f"{research.get('id')}|{'|'.join(sorted(urls))}"
     try:
@@ -70,9 +70,10 @@ def _notify(db, research: dict, urls: list) -> None:
             return
         secretary_line.push(
             "⛔ 在庫を持たない店なので、原稿を止めました\n" + croco_notice.label(research)
-            + "\n\n1688のページに「在庫なし（受注生産）」とあります。リサーチシートの"
-            "「1688 URL」を、在庫のある別の店に入れ替えてください。入れ替えると自動で続きを進めます。\n"
-            + "\n".join(urls))
+            + "\n\n1688のページに「在庫なし（受注生産）」とあります。"
+            "在庫のある別の店のURLに入れ替えてください。入れ替えると自動で続きを進めます。\n"
+            + "\n▼URLを入れ替える\n" + line_links.research(research.get("id"), line_links.URL)
+            + "\n\n今の店\n" + "\n".join(urls))
         _set(db, SEEN_KEY, (seen + [key])[-300:])
     except Exception as e:
         log.warning("在庫なしの知らせを送れませんでした: %s", e)

@@ -46,6 +46,8 @@ def push(text: str, to: str = None) -> dict:
     if not target:
         raise LineError("LINEの送り先が未設定です（LINE_TO）")
 
+    from app.services import line_links
+    text = line_links.external(text)
     body = text if len(text) <= MAX_CHARS else text[:MAX_CHARS - 20] + "\n…（長いので省略）"
     try:
         r = httpx.post(

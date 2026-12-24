@@ -89,11 +89,13 @@ def find_problems(db: Session) -> list:
 
 
 def _text(rows: list) -> str:
+    from app.services import line_links
     lines = ["⚠️ Amazonの出品が止まっています", ""]
     for r in rows[:8]:
         lines.append(f"・{r['name']}（{r['sku']}）　{r['kind']}")
         if r["why"]:
             lines.append(f"　{r['why'][:70]}")
+        lines.append("　" + line_links.seller(r["sku"]))
     if len(rows) > 8:
         lines.append(f"・ほか{len(rows) - 8}件")
     lines += ["", "検索対象外になると検索に出ず、広告も出せません。",

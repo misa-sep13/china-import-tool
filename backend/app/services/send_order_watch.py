@@ -226,7 +226,9 @@ def _line(n: dict) -> bool:
         lines.append(f"重量: {n['weight']} kg")
     lines.append("")
     lines.append("納品プランの④（箱の中身）まで進めてください。")
-    lines.append(SITE_URL)
+    from app.services import line_links
+    lines += ["", "▼納品プランを進める", line_links.app("fba-plan"),
+              "", "▼タオタロウの配送依頼", SITE_URL]
     try:
         secretary_line.push("\n".join(lines))
     except Exception as e:

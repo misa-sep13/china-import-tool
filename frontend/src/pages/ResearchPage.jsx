@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from 'react'
+import { useSearchParams } from 'react-router-dom'
 import api from '../api/client'
 import ListingTab from './ListingTab'
 import KeepClaimsPage from './KeepClaimsPage'
@@ -23,6 +24,9 @@ const SESSION_ID = Date.now().toString(36)
 
 export default function ResearchPage() {
   const [tab, setTab] = useState('sheet')
+  // LINEの知らせから、1商品だけを開くとき（?r=商品&p=開く所）
+  const [sp, setSp] = useSearchParams()
+  const only = sp.get('r') || ''
   const frameRef = useRef(null)
   const [ready, setReady] = useState(false)
 
@@ -62,7 +66,8 @@ export default function ResearchPage() {
   const scoutUrl = `${import.meta.env.BASE_URL}research/scout.html?v=${V}`
   const url = tab === 'scout' ? scoutUrl
     : tab === 'listing' ? `${sheetUrl}&filter=adopted`
-      : sheetUrl
+      : only ? `${sheetUrl}&only=${encodeURIComponent(only)}&p=${encodeURIComponent(sp.get('p') || 'draft')}`
+        : sheetUrl
 
   // srcを空にしておき、設定を書き込んでから読み込ませる
   useEffect(() => {
@@ -75,9 +80,14 @@ export default function ResearchPage() {
   }, [url, isFrame])
 
   return (
-    <div style={{ display: 'flex', flexDirection: 'column',
-      height: 'calc(100vh - 40px)', minWidth: 0 }}>
-      <div style={{ display: 'flex', gap: 8, marginBottom: 10, flexShrink: 0 }}>
+    <div className="research-page" style={{ display: 'flex', flexDirection: 'column',
+      minWidth: 0 }}>
+      {only && tab === 'sheet' ? (
+        <div style={{ marginBottom: 8, flexShrink: 0 }}>
+          <button className="btn btn-secondary btn-sm" onClick={() => setSp({})}>← 全部の商品を見る</button>
+        </div>
+      ) : (
+      <div className="tab-scroll" style={{ display: 'flex', gap: 8, marginBottom: 10, flexShrink: 0 }}>
         {[
           { k: 'sheet', l: '📋 競合リサーチシート' },
           { k: 'scout', l: '🔎 セラースカウト' },
@@ -98,6 +108,7 @@ export default function ResearchPage() {
           </a>
         )}
       </div>
+      )}
 
       {/* シートとスカウトは配布版のHTMLをそのまま使う。作り直すと見た目も
           機能も変わるため。保存先とAPIの向き先だけ差し替えている。

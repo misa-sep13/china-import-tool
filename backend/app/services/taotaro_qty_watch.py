@@ -187,6 +187,7 @@ def find_gaps(db: Session, days: int = WATCH_DAYS) -> list:
 
 
 def _text(rows: list) -> str:
+    from app.services import line_links
     lines = ["⚠️ タオタロウの数と発注済が違います", ""]
     for r in rows:
         head = f"{r['name']}（{r['sku']}）" if r["name"] else r["sku"]
@@ -194,7 +195,8 @@ def _text(rows: list) -> str:
         lines.append(f"　タオタロウ {r['taotaro']}個 / ツール {r['tool']}個"
                      f"（{r['gap']:+d}）")
     lines += ["", "タオタロウ側で数を増やされると、付属品だけ足りなくなります。",
-              "発注管理の「発注済みリスト」で数を直せます。"]
+              "発注済みリストで数を直せます。",
+              "", "▼発注済みリスト", line_links.app("?tab=history")]
     return "\n".join(lines)
 
 

@@ -43,11 +43,13 @@ api.interceptors.response.use(
     const isPublic = PUBLIC.some(p => window.location.pathname.includes(p)
       || (window.location.hash || '').includes(p))
     if (err.response?.status === 401 && !isLoginCall && !isPublic) {
+      const had = !!localStorage.getItem('auth_token')
       localStorage.removeItem('auth_token')
       localStorage.removeItem('auth_role')
-      if (!window.location.pathname.startsWith('/login')) {
-        window.location.href = '/login'
-      }
+      // 開き直すとログイン画面が出る。別のURLへ飛ばすと、LINEの知らせから
+      // 開いた行き先が消えるうえ、そのURLはこのサイトに無く404になっていた。
+      // 印が元から無いとき（ログイン画面にいるとき）は、くり返しになるので何もしない
+      if (had) window.location.reload()
     }
     return Promise.reject(err)
   }

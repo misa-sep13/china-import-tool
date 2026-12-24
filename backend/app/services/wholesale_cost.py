@@ -315,7 +315,7 @@ def notify(out: dict) -> None:
         lines.append(f"要確認 {len(rv)}件（マスタの商品と結び付けられませんでした）：" +
                      "、".join(d["line_name"][:20] for d in rv[:5]))
     lines.append("")
-    lines.append("▼ 卸の請求書\nhttps://misa-sep13.github.io/china-import-tool/#/wholesale-invoices")
+    lines.append("▼ 卸の請求書\nhttps://misa-sep13.github.io/china-import-tool/#/accounting?tab=wholesale")
     if secretary_line.is_configured():
         secretary_line.push("\n".join(lines))
 

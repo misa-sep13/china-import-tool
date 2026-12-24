@@ -514,12 +514,13 @@ def _login_ask_notify(label: str) -> None:
     LINEは手元に届くので気づける。チャットワークにも残すのは、
     あとから「いつ頼まれたか」をたどれるようにするため。
     """
-    from app.services import secretary_line
+    from app.services import line_links, secretary_line
     try:
         if secretary_line.is_configured():
             secretary_line.push(
                 f"🔑 {label}の認証番号をお願いします\n"
-                f"届いた番号を状況確認シートに入れてください。")
+                f"届いた番号を入れてください。\n\n▼番号を入れる\n"
+                + line_links.app("work-status"))
     except Exception as e:
         logger.warning(f"[login-code] LINEに送れません: {e}")
     try:

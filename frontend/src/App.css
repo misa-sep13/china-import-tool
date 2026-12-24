@@ -242,3 +242,41 @@ input:focus, select:focus, textarea:focus { border-color: #e94560; }
   background: #fff;
   color: #1a1a2e;
 }
+
+/* ---- スマホ（LINEの知らせから開くことが多い） ---- */
+.mobile-bar, .menu-back { display: none; }
+.research-page { height: calc(100vh - 40px); }
+
+@media (max-width: 768px) {
+  .mobile-bar {
+    display: flex; align-items: center; gap: 10px;
+    position: fixed; top: 0; left: 0; right: 0; height: 46px; z-index: 90;
+    background: #1a1a2e; color: #fff; font-size: 14px; font-weight: 700;
+  }
+  .mobile-bar button {
+    width: 48px; height: 46px; font-size: 20px; color: #fff;
+    background: none; border: none; cursor: pointer;
+  }
+  .sidebar { width: 240px; transform: translateX(-100%); transition: transform 0.2s; }
+  .menu-open .sidebar { transform: none; }
+  .menu-open .menu-back {
+    display: block; position: fixed; inset: 0; z-index: 95; background: rgba(0,0,0,0.45);
+  }
+  .main-content {
+    margin-left: 0; padding: 58px 12px 40px; min-width: 0;
+    /* 横に長い表は、画面ごとずれずに中だけ横に動かせる */
+    overflow-x: auto;
+  }
+  .card { padding: 14px 12px; }
+  .modal { padding: 18px 14px; }
+  .research-page { height: calc(100dvh - 70px); }
+  .main-content:has(.research-page) { padding: 54px 6px 0; }
+  .tab-scroll { overflow-x: auto; }
+  .tab-scroll > * { flex-shrink: 0; }
+  /* 16pxより小さい欄は、押すと画面が勝手に拡大される */
+  .main-content input:not([type=checkbox]):not([type=radio]),
+  .main-content select, .main-content textarea { font-size: 16px !important; max-width: 100%; }
+  .wk-act button { min-height: 42px; font-size: 14px !important; }
+  .wk-act input[type=checkbox] { width: 22px; height: 22px; }
+  .wk-act input[type=number] { min-height: 40px; }
+}

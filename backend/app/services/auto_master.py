@@ -122,14 +122,15 @@ def problems(p: dict, src: dict) -> list:
 
 def _notify(db: Session, row: AmazonListing, title: str, lines: list) -> None:
     from app.api.routes.product_plans import _sheet
-    from app.services import croco_notice, plan_builder, secretary_line
+    from app.services import croco_notice, line_links, plan_builder, secretary_line
     try:
         if secretary_line.is_configured():
             # 決めたばかりのSKUは、まだシートに入っていないことがある
             r = dict(plan_builder.research_of(_sheet(db), row.research_id) or {})
             r["parentSku"] = row.parent_sku or r.get("parentSku") or ""
             secretary_line.push(title + "\n" + croco_notice.label(
-                r, row.research_title or "") + "\n" + "\n".join(lines))
+                r, row.research_title or "") + "\n" + "\n".join(lines)
+                + "\n\n▼この商品を開く\n" + line_links.research(row.research_id, line_links.REG))
     except Exception as e:
         logger.warning(f"[auto-master] LINEに送れません: {e}")
 

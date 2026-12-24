@@ -18,6 +18,8 @@ export default function LoginPage({ onLoggedIn }) {
       localStorage.setItem('auth_role', res.data.role)
       // 次回から二度と入力しなくていいように、トークン入りのURLを見せる。
       // これをブックマークしておけば、そのリンクを開くだけで自動的にログインされる。
+      // LINEの知らせから来たときは、そのまま開こうとしていた画面へ進む
+      if (window.location.hash.length > 2) { onLoggedIn(res.data.role); return }
       const url = new URL(window.location.origin + window.location.pathname)
       url.searchParams.set('auth', res.data.token)
       setBookmarkUrl(url.toString())

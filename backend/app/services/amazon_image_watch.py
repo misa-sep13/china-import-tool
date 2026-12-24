@@ -239,6 +239,11 @@ def notify(db: Session, force: bool = False) -> dict:
             lines.append(f"　画像が小さく粗く出ています（{len(s3['variants'])}枚・"
                          f"いちばん小さいもので{s3['px']}px。{SMALL_PX}px以上が必要）")
         lines.append("")
+        from app.services import line_links
+        for x in {y["sku"]: y for y in gaps + swapped + small}.values():
+            lines.append(f"▼{x['sku']}の画像を直す")
+            lines.append(line_links.research_of_sku(db, x["sku"]) or line_links.seller(x["sku"]))
+        lines.append("")
         lines.append("エラーは出ないまま落とされることがあります。"
                      "出品の画像URLを入れ直すと戻ることが多いです。")
         if small:

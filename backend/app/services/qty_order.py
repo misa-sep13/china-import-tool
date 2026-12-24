@@ -218,10 +218,15 @@ def _notify(r: QtyAsk) -> None:
     # 止まったとき・発注したときはゆなさんの手元にも
     if r.order_state in ("ordered", "stopped"):
         try:
-            from app.services import secretary_line
+            from app.services import line_links, secretary_line
             if secretary_line.is_configured():
                 mark = "✅" if r.order_state == "ordered" else "⚠️"
-                secretary_line.push(f"{mark} {title}\n" + "\n".join(x for x in lines if x))
+                stop = r.order_state == "stopped"
+                secretary_line.push(
+                    f"{mark} {title}\n" + "\n".join(x for x in lines if x)
+                    + ("\n\n▼発注画面\n" + line_links.app("")
+                       + "\n▼頼み終わったら片付ける\n" + line_links.app("work-status")
+                       if stop else "\n\n▼発注済みリスト\n" + line_links.app("?tab=history")))
         except Exception as e:
             logger.warning(f"[qty-order] LINEに送れません: {e}")
 

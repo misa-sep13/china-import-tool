@@ -350,5 +350,5 @@ def run_queue(db: Session) -> int:
             auto_master._notify(
                 db, row, "❓ Amazonの出品に、あと少し情報が要ります",
                 _lines(ask)
-                + ["リサーチシートの「商品マスタ登録＆Amazon出品」→「この商品だけの必須項目」に入れてください。"])
+                + ["下のリンクを開いて「この商品だけの必須項目」に入れてください。"])
     return 1

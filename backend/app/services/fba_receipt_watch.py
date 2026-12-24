@@ -96,6 +96,7 @@ def _names_by_sku(db) -> dict:
 
 
 def _text(rows: list, names: dict = None) -> str:
+    from app.services import line_links
     names = names or {}
     lines = ["⚠️ FBAの受領差異があります", ""]
     for r in rows:
@@ -107,7 +108,8 @@ def _text(rows: list, names: dict = None) -> str:
         if r["shipment_id"]:
             lines.append(f"　{r['shipment_id']}")
     lines += ["", "調査には期限があります。",
-              "セラーセントラルの「納品の内容」から資料を出してください。"]
+              "セラーセントラルの「納品の内容」から資料を出してください。",
+              "", "▼納品の一覧", line_links.SELLER_SHIPMENTS]
     return "\n".join(lines)
 
 

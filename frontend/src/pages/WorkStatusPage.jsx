@@ -538,9 +538,11 @@ export default function WorkStatusPage({ share = '', me = 'owner' }) {
     <div>
       {/* 1688のログインが切れたときの受け渡し。チャットワークを
           行き来しなくて済むように、一覧の上に置く */}
+      <div className="wk-act">
       <LoginCodePanel cfg={cfg} me={me} />
       {/* 答えるのはゆなさんだけ。外注さんの画面には出さない */}
       {me === 'owner' && <QtyAskPanel cfg={cfg} />}
+      </div>
       <div style={{ display: 'flex', gap: 10, alignItems: 'center',
         flexWrap: 'wrap', marginBottom: 10 }}>
         <input value={q} onChange={e => setQ(e.target.value)}

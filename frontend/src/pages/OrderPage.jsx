@@ -14,7 +14,9 @@ const POLL_INTERVAL = 3000 // 3秒ごとにポーリング
 
 export default function OrderPage() {
   const qc = useQueryClient()
-  const [tab, setTab] = useState('order')
+  // LINEの知らせから「発注済みリスト」を直接開けるようにする（#/?tab=history）
+  const [tab, setTab] = useState(() => (
+    /[?&]tab=history/.test(window.location.hash) ? 'history' : 'order'))
   // 人が手で付けた・外した✔（product_id → true/false）。無い行は計算どおりの自動の✔。
   // ✔は保存しない（取り直すたびに計算から作り直す）
   const [manual, setManual] = useState({})
