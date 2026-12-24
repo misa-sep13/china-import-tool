@@ -195,7 +195,14 @@ def send(db: Session, row: AmazonListing, c: dict = None) -> str:
     # 先に控える。送ったあとで控えに失敗すると、押しても効かないリンクが残る
     _put(db, READY, row.id, {"nonce": nonce, "sig": c["sig"], "kind": "list",
                              "state": "", "at": time.time()})
-    secretary_line.push(text(c, *links(row.id, nonce)))
+    try:
+        secretary_line.push(text(c, *links(row.id, nonce)))
+    except Exception as e:
+        # 控えだけ残ると「もう知らせた」と扱われ、二度と送られない。次の回にやり直す
+        logger.warning(f"[ready-notice] LINEに送れません（次の回にもう一度）: {e}")
+        _put(db, READY, row.id, None)
+        _put(db, WAIT, row.id, "retry")
+        return ""
     return nonce
 
 
@@ -219,8 +226,7 @@ def after_check(db: Session, row: AmazonListing, checked: list, ask: list) -> st
     old = _load(db, READY).get(str(row.id)) or {}
     if old.get("sig") == c["sig"]:
         return "same"
-    send(db, row, c)
-    return "sent"
+    return "sent" if send(db, row, c) else "failed"
 
 
 def launch(db: Session, row: AmazonListing, nonce: str, force: bool) -> dict:
@@ -318,10 +324,15 @@ def step(db: Session) -> int:
         _put(db, READY, k, {"nonce": nonce, "sig": c["sig"], "kind": "images", "state": "",
                             "at": time.time(), "image": top})
         go, see = links(row.id, nonce)
-        secretary_line.push(
+        msg = (
             f"🖼 画像が入りました。Amazonに送れます\n{c['parent_sku']}　{c['name']}"[:120]
             + f"\n画像 {c['images']}枚\n\n▼画像をAmazonに送る（押すと始まります）\n{go}"
             + f"\n\n▼中身を見る（まだ送りません）\n{see}"
             + "\n\n▼画像を見る・直す\n" + line_links.research(row.research_id, line_links.REG))
-        n += 1
+        try:
+            secretary_line.push(msg)
+            n += 1
+        except Exception as x:
+            logger.warning(f"[ready-notice] 画像の知らせを送れません（次の回にもう一度）: {x}")
+            _put(db, READY, k, e)
     return n
