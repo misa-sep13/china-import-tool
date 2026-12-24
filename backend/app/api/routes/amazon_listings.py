@@ -150,7 +150,7 @@ def _image_caps(db: Session, listing_id: int) -> dict:
 
 
 def _out(row: AmazonListing, db: Session, src: dict = None) -> dict:
-    from app.services import auto_attrs, auto_master
+    from app.services import auto_attrs, auto_master, auto_submit
     kids = (db.query(AmazonListingChild)
             .filter(AmazonListingChild.listing_id == row.id)
             .order_by(AmazonListingChild.sort_order).all())
@@ -191,6 +191,8 @@ def _out(row: AmazonListing, db: Session, src: dict = None) -> dict:
         "master_stop": auto_master.waiting_reasons(db, row.id),
         # Amazonの必須項目のうち、自動で決められず答えを待っているもの
         "attrs_ask": auto_attrs.asking(db, row),
+        # 出品を押したあとの続き（parent=親待ち、check=結果の確かめ待ち）
+        "submit_wait": auto_submit.state(db, row.id),
     }
     if src:
         # シート側の今の中身。取り込み直すと何が変わるかを画面で見せるため
@@ -2429,6 +2431,7 @@ def submit(body: SubmitIn, db: Session = Depends(get_db)):
     if not body.listing_ids:
         raise HTTPException(400, "選ばれていません")
 
+    from app.services import auto_submit
     results = []
     # 親待ちの上限は、1回の送信ぜんたいで使い切る。商品ごとに待つと
     # 複数まとめて出したときに画面が待ちきれなくなる
@@ -2511,13 +2514,15 @@ def submit(body: SubmitIn, db: Session = Depends(get_db)):
                         f"親 {parent_sku} はAmazonが受け取りましたが、まだ"
                         "カタログにできていません。親のいない子を送ると"
                         "全部弾かれるので、子はまだ送っていません。"
-                        "数分おいて、もう一度「④ Amazonへ出品する」を"
-                        "押してください。"
+                        "10分おきに見に行き、親ができしだい自動で子を送ります。"
+                        "もう一度押す必要はありません。結果はLINEで知らせます。"
                         "この親SKUを最近削除した場合は、削除したSKUは"
                         "しばらく作り直せません（半日〜1日）。"
                         "待てないときは、親SKUを別の名前にしてください")
                     row.status = "submitted"
+                    item["waiting_parent"] = True
                     db.commit()
+                    auto_submit.wait_parent(db, row.id, parent_sku)
                     results.append(item)
                     continue
 
@@ -2555,6 +2560,8 @@ def submit(body: SubmitIn, db: Session = Depends(get_db)):
         if not body.dry_run:
             row.status = "submitted" if all_ok else "failed"
             db.commit()
+            # 全部送れたら、あとで読み戻して結果をLINEで知らせる
+            (auto_submit.wait_check if all_ok else auto_submit.clear)(db, row.id)
         results.append(item)
 
     return {"dry_run": body.dry_run, "results": results}

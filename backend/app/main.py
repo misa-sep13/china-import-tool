@@ -1778,6 +1778,14 @@ async def _qty_order_retry():
             except Exception as e:
                 db.rollback()
                 logger.warning(f"[scheduler] Amazonの必須項目の確認でエラー: {e}")
+            try:
+                from app.services import auto_submit
+                n = auto_submit.step(db)
+                if n:
+                    _log_auto("auto_submit", "amazon", f"Amazon出品の続きを{n}件進めました")
+            except Exception as e:
+                db.rollback()
+                logger.warning(f"[scheduler] Amazon出品の続きでエラー: {e}")
             return out
         finally:
             db.close()
