@@ -150,6 +150,7 @@ def _image_caps(db: Session, listing_id: int) -> dict:
 
 
 def _out(row: AmazonListing, db: Session, src: dict = None) -> dict:
+    from app.services import auto_master
     kids = (db.query(AmazonListingChild)
             .filter(AmazonListingChild.listing_id == row.id)
             .order_by(AmazonListingChild.sort_order).all())
@@ -185,6 +186,9 @@ def _out(row: AmazonListing, db: Session, src: dict = None) -> dict:
         "images": [_image_out(i) for i in imgs],
         # 画面でも同じ数え方をするため、サーバーから渡す
         "image_caps": _image_caps(db, row.id),
+        # ❷の進み具合（登録済みのSKUと、自動登録が止まっている理由）
+        "in_master": auto_master.skus_in_master(db, row.id)[1],
+        "master_stop": auto_master.waiting_reasons(db, row.id),
     }
     if src:
         # シート側の今の中身。取り込み直すと何が変わるかを画面で見せるため
@@ -448,6 +452,8 @@ def update_listing(listing_id: int, body: ListingIn,
 
     data = body.model_dump(exclude_unset=True)
     kids = data.pop("children", None)
+    notes = {k: getattr(row, k) for k in
+             ("master_note", "delivery_note", "taotaro_inspect")}
     for k, v in data.items():
         if k == "bullets":
             row.bullets = json.dumps([b for b in (v or []) if str(b).strip()],
@@ -527,6 +533,11 @@ def update_listing(listing_id: int, body: ListingIn,
             # JANを発番済みの子は、消す指示でも残す（番号を宙に浮かせないため）
             if c.id not in keep and not c.jan:
                 db.delete(c)
+
+    # ❷は自動で済んでいることがあるので、指示はマスタにも届ける
+    if any(k in data for k in notes):
+        from app.services import auto_master
+        auto_master.carry_notes(db, row, notes)
 
     # 出品原稿はシートを正とするので、こちらで直したぶんも書き戻す。
     # そうしないと、シートを開いたときに古い内容に戻って見える
@@ -1088,6 +1099,18 @@ def prepare(listing_id: int, db: Session = Depends(get_db)):
                 head = c.sku.strip().split("_")[0]
                 break
     if not head:
+        # シートに親SKUを書いてあれば、それを使う。採番し直すと、書いてあった
+        # SKUが❶を押した瞬間に別の番号へ置き換わる。ほかで使用中なら採番する
+        r0 = next((x for x in (_sheet(db) or {}).get("researches") or []
+                   if isinstance(x, dict) and str(x.get("id")) == str(row.research_id)), {})
+        want = str(r0.get("parentSku") or "").strip()
+        if (re.fullmatch(r"[A-Za-z0-9-]{2,20}", want)
+                and not db.query(AmazonListing).filter(
+                    AmazonListing.parent_sku == want, AmazonListing.id != row.id).first()
+                and not db.query(Product).filter(
+                    (Product.sku == want) | Product.sku.like(want + r"\_%", escape="\\")).first()):
+            head = want
+    if not head:
         head = next_sku(db, "a")[0]
     row.parent_sku = head
 
@@ -1278,7 +1301,10 @@ def _problems(row: AmazonListing, db: Session) -> list:
         # a06_black に白のJANが付いたまま出てしまう
         for c in kids:
             suf = (c.sku or "").split("_", 1)[-1] if "_" in (c.sku or "") else ""
-            if suf and (c.axis1 or "").strip() and sku_suffix(c.axis1)                     and not suf.startswith(sku_suffix(c.axis1)):
+            if suf and (c.axis1 or "").strip() and sku_suffix(c.axis1)                     and not suf.startswith(sku_suffix(c.axis1)) and not (
+                        # 前に連番や短い色名で付けたSKU（_2・_gray）は食い違いではない
+                        suf.isdigit() or sku_suffix(c.axis1).endswith(
+                            suf.replace("grey", "gray"))):
                 p.append(f"[{c.sku}] SKUと色（{c.axis1}）が食い違っています。"
                          "色の並べ替えでずれた可能性があります")
         n_shared = len([i for i in imgs if i.child_id is None])
@@ -2615,6 +2641,10 @@ _COLOR_WORDS = {
     "透明": "clear", "モカ": "mocha", "グレージュ": "greige",
 }
 
+# 色の前に付く言葉。「ダークブラウン」が連番（_2）にならないように
+_TONE_WORDS = {"ダーク": "dark", "ライト": "light", "スカイ": "sky",
+               "ディープ": "deep", "ペール": "pale", "くすみ": "dusty"}
+
 _SIZE_WORDS = {
     "エス": "s", "エム": "m", "エル": "l",
     "小": "s", "中": "m", "大": "l",
@@ -2661,6 +2691,11 @@ def _one_suffix(v: str) -> str:
         for k, en in table.items():
             if v.startswith(k):
                 return en
+    for k, en in _TONE_WORDS.items():
+        if v.startswith(k):
+            rest = _one_suffix(v[len(k):])
+            if rest and not rest.isdigit():
+                return (en + rest)[:16]
 
     # 数字を含むなら数字を活かす（120cm → 120）
     num = re.sub(r"[^0-9]", "", v)
@@ -3595,6 +3630,15 @@ class ToMasterIn(BaseModel):
     # 確認画面で直したあとの最終形をそのまま受ける
     rows: list[MasterRowIn]
     components: list[dict] = []
+
+
+@router.post("/{listing_id:int}/auto-master")
+def auto_master_run(listing_id: int, db: Session = Depends(get_db)):
+    """条件がそろっていれば、対応表を人が見なくても登録する。"""
+    if not db.get(AmazonListing, listing_id):
+        raise HTTPException(404, "見つかりません")
+    from app.services import auto_master
+    return auto_master.run(db, listing_id)
 
 
 @router.post("/{listing_id:int}/to-master")

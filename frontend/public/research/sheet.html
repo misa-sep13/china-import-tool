@@ -624,6 +624,37 @@
   .reg-sec{font-size:11.5px;font-weight:800;color:var(--brand);
     margin-top:6px;padding-top:8px;border-top:1px solid var(--line);}
   .reg-part{display:flex;flex-direction:column;gap:7px;}
+  /* 登録＆出品：上に段取り、下は1行ずつにたたむ */
+  .rg-top{display:flex;flex-direction:column;gap:10px;padding-bottom:4px;}
+  .rg-steps{display:grid;grid-template-columns:repeat(auto-fit,minmax(118px,1fr));gap:6px;}
+  .rg-step{border:1px solid var(--line);border-radius:var(--r-sm);padding:7px 10px;
+    background:var(--surface-2);display:flex;flex-direction:column;gap:1px;font-size:11.5px;color:var(--ink-2);}
+  .rg-step b{font-size:12px;color:var(--ink);}
+  .rg-step.ok b{color:#15803d;}
+  .rg-step.bad{border-color:#fcd34d;background:#fffbeb;}
+  .rg-step.bad b{color:#b45309;}
+  .rg-next{display:flex;flex-wrap:wrap;gap:8px;align-items:center;}
+  .rg-say{flex:1 1 100%;font-size:12.5px;line-height:1.7;color:var(--ink);}
+  .rg-stop{flex:1 1 100%;margin:0;padding-left:20px;font-size:12px;line-height:1.8;color:#b45309;}
+  .an-status.rg-status:empty{display:none;}
+  details.rg-fold{border-top:1px solid var(--line);}
+  .analyze details.rg-fold>summary{display:flex;gap:12px;align-items:baseline;padding:9px 2px;
+    color:var(--ink);list-style:none;}
+  details.rg-fold>summary::-webkit-details-marker{display:none;}
+  details.rg-fold>summary::before{content:'▸';color:var(--ink-2);font-size:11px;}
+  details.rg-fold[open]>summary::before{content:'▾';}
+  .rg-name{flex:0 0 auto;}
+  .rg-sum{font-weight:400;font-size:12px;color:var(--ink-2);min-width:0;overflow-wrap:anywhere;}
+  .rg-sum.warn{color:#b45309;}
+  .rg-body{display:flex;flex-direction:column;gap:7px;padding:2px 0 12px 16px;}
+  .rg-kidhead{font-size:11px;font-weight:700;color:var(--ink-2);}
+  .rg-kidhead span{flex:0 0 auto;}
+  .analyze details.rg-how>summary{font-size:11.5px;font-weight:400;color:var(--ink-2);}
+  @media(max-width:640px){
+    .analyze details.rg-fold>summary{flex-wrap:wrap;gap:2px 8px;}
+    .rg-body{padding-left:0;}
+    .rg-kidhead{display:none;}
+  }
   .reg-sub{font-size:11.5px;font-weight:700;color:var(--ink-2);margin-top:4px;}
   .reg-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(210px,1fr));gap:9px;}
   .reg-cell{display:flex;flex-direction:column;gap:3px;}
@@ -7575,10 +7606,11 @@ if(FIREBASE_CONFIG.databaseURL){
     // 原稿（STEP1〜3）を人が読んだら、1回押すだけで
     //   ❶出品の準備（SKU・JAN） → 画像外注へ指示書を送る → 初回発注数とVINEを聞く
     // まで進める。前はそれぞれ別の場所のボタンを順に押していた。
-    // ❷商品マスタ登録は、仕入URLと入数の対応表を人が見てから押すので含めない
+    // ❷商品マスタ登録も、条件（仕入URL・中国語名・単価など）がそろっていれば
+    // サーバーが確かめて済ませる。欠けていれば止めてLINEで知らせ、続きは進める
     // （発注は❷が済むのを待ってから出る）。
     const goRow = el('div', 'an-row');
-    const goBtn = el('button', 'primary', '🐊 読んだので進める（❶→指示書を送る→初回発注数を聞く）');
+    const goBtn = el('button', 'primary', '🐊 読んだので進める（SKU・商品マスタ→指示書を送る→初回発注数を聞く）');
     goBtn.dataset.writes = '1';
     const goStatus = el('span', 'an-status');
     goRow.appendChild(goBtn); goRow.appendChild(goStatus);
@@ -7606,11 +7638,12 @@ if(FIREBASE_CONFIG.databaseURL){
       if(!(research.rows || []).some(r => r && (r.asin || '').trim())) miss.push('競合のASIN（❶に要ります）');
       if(miss.length && !ask('まだ空の欄があります：' + miss.join('・') + '\nこのまま進めますか？')) return;
       if(!ask('次の順に進めます。\n\n'
-          + '1. ❶出品の準備（商品タイプ・SKU・JAN）\n'
-          + '2. 画像作成指示書をChatworkで送る（送り先：' + roomName + '）\n'
-          + '3. 初回発注数とVINEを聞く（状況確認シートとLINEに届きます）\n\n'
+          + '1. SKUとJANを決める\n'
+          + '2. 商品マスタに登録する（足りないものがあれば止めて知らせます）\n'
+          + '3. 画像作成指示書をChatworkで送る（送り先：' + roomName + '）\n'
+          + '4. 初回発注数とVINEを聞く（状況確認シートとLINEに届きます）\n\n'
           + (research.handoffAt ? '※前に一度進めています（' + draftWhen(research.handoffAt) + '）。もう一度送ります。\n\n' : '')
-          + '❷商品マスタ登録は含みません。対応表を見てから押してください（発注は❷のあとに出ます）。\n'
+          + '発注数に答えるまで、発注はされません。\n'
           + 'よろしいですか？')) return;
       goBtn.disabled = true;
       goStatus.classList.remove('warn');
@@ -7633,11 +7666,21 @@ if(FIREBASE_CONFIG.databaseURL){
           scheduleSave();
         }
         done.push('❶（' + (lst.parent_sku || 'SKU') + '）');
-        // 2. 指示書を送る（ファイル名に親SKUが入るので❶のあと）
+        // 2. 商品マスタに登録。止まっても指示書と発注数の質問は進める
+        //    （直ればサーバーが10分おきに見直して登録し、発注もそのあとに出る）
+        let mst = '';
+        goStatus.textContent = done.join('・') + '　商品マスタに登録しています…';
+        try{
+          try{ await flushSave(); }catch(e){}
+          const m = await regApi('/' + lst.id + '/auto-master', {method: 'POST'});
+          if(m.state === 'stopped') mst = '商品マスタの登録は止まっています：' + (m.reasons || []).join('／');
+          else done.push('商品マスタに登録');
+        }catch(e){ mst = '商品マスタに登録できませんでした：' + (e.message || e); }
+        // 3. 指示書を送る（ファイル名に親SKUが入るので❶のあと）
         goStatus.textContent = done.join('・') + '　指示書を送っています…';
         if(!(await sendGuide(room, roomName))){ fail('指示書を送れませんでした：' + dStatus.textContent); return; }
         done.push('指示書を送信');
-        // 3. 初回発注数とVINEを聞く
+        // 4. 初回発注数とVINEを聞く
         goStatus.textContent = done.join('・') + '　初回発注数を聞いています…';
         const names = (research.titleChildren || []).map(c => (splitKidName(c.name) || '').trim()).filter(Boolean);
         const kids = names.length
@@ -7664,7 +7707,8 @@ if(FIREBASE_CONFIG.databaseURL){
         research.handoffAt = new Date().toISOString();
         scheduleSave();
         goStatus.textContent = '進めました：' + done.join('・')
-          + '。残りは❷商品マスタ登録（「商品マスタ登録＆Amazon出品」で対応表を見てから）です';
+          + (mst ? '。⚠ ' + mst : '');
+        goStatus.classList.toggle('warn', !!mst);
       }finally{
         goBtn.disabled = false;
       }
@@ -8091,6 +8135,8 @@ if(FIREBASE_CONFIG.databaseURL){
     'スモール': 's', 'ミディアム': 'm', 'ラージ': 'l',
     'フリー': 'free', 'フリーサイズ': 'free',
   };
+  const SKU_TONE_WORDS = {'ダーク': 'dark', 'ライト': 'light', 'スカイ': 'sky',
+                          'ディープ': 'deep', 'ペール': 'pale', 'くすみ': 'dusty'};
   function skuSuffixOne(v){
     const s = String(v || '').trim();
     if(!s) return '';
@@ -8105,6 +8151,11 @@ if(FIREBASE_CONFIG.databaseURL){
       for(const k of Object.keys(table)){
         if(s.indexOf(k) === 0) return table[k];
       }
+    }
+    for(const k of Object.keys(SKU_TONE_WORDS)){
+      if(s.indexOf(k) !== 0) continue;
+      const rest = skuSuffixOne(s.slice(k.length));
+      if(rest && !/^[0-9]+$/.test(rest)) return (SKU_TONE_WORDS[k] + rest).slice(0, 16);
     }
     const num = s.replace(/[^0-9]/g, '');
     return num ? num.slice(0, 6) : '';
@@ -8259,6 +8310,9 @@ if(FIREBASE_CONFIG.databaseURL){
     function num(v){ const n = parseFloat(v); return Number.isFinite(n) ? n : null; }
 
     let lastNeed = [];        // 検証で分かった、足りない項目
+    let folds = {};           // 今の画面のたたみ欄 {番号: details}
+    const foldOpen = {};      // 描き直しても開いたままにするための控え
+    let qtyAsk;               // 初回発注数の質問（undefined＝まだ読んでいない）
 
     function draw(){
       panel.innerHTML = '';
@@ -8387,6 +8441,12 @@ if(FIREBASE_CONFIG.databaseURL){
         scheduleSave();
       }
 
+      if((data.children || []).length){
+        const hd = el('div', 'an-row reg-line rg-kidhead');
+        [['', 92], ['', 12], ['SKU', 130], ['JAN', 140], ['色・サイズ', 150], ['売価', 120], ['', 12], ['入数', 64]]
+          .forEach(([t, w]) => { const x = el('span', null, t); x.style.width = w + 'px'; hd.appendChild(x); });
+        panel.appendChild(hd);
+      }
       (data.children || []).forEach((c, i) => {
         const line = el('div', 'an-row reg-line');
         line.appendChild(el('span', 'reg-lead', ''));
@@ -8741,6 +8801,7 @@ if(FIREBASE_CONFIG.databaseURL){
       // 直したらすぐ保存し、カテゴリに覚えさせることもできる
       function showNeed(){
         if(!lastNeed.length) return;
+        if(folds['5']) folds['5'].open = true;   // 足りない項目が出たら、たたんだまま見落とさない
         drawNeed(needBox, data, lastNeed,
           attrs => { data.attrs = attrs; put('attrs', attrs); },
           async () => {
@@ -9231,7 +9292,10 @@ if(FIREBASE_CONFIG.databaseURL){
         try{
           await flush();
           const p = await regApi('/' + data.id + '/master-preview');
-          drawMaster(out, p, data.id, opStatus, () => { mas.disabled = false; });
+          drawMaster(out, p, data.id, opStatus, async () => {
+            mas.disabled = false;
+            try{ mergeData(await regApi('/' + data.id)); renderTop(); }catch(e){}
+          });
           opStatus.textContent = '';
         }catch(e){ opStatus.textContent = String(e.message || e); }
         finally{ mas.disabled = false; }
@@ -9336,6 +9400,191 @@ if(FIREBASE_CONFIG.databaseURL){
         }catch(e){ opStatus.textContent = String(e.message || e); }
         finally{ sub.disabled = false; }
       });
+
+      // ---- 見た目をまとめる ------------------------------------------
+      // 欄とボタンの実体は上で組んだものをそのまま使い、置き場所だけ変える。
+      //   一番上：いまどこまで進んだか・次にやること（ボタンは1つ）
+      //   その下：6つの欄を、中身の要約つきで1行ずつにたたむ
+      const top = el('div', 'rg-top');
+      const NAMES = {'1': '価格・サイズ・SKU', '2': '仕入先・発注の指示', '3': '商品画像',
+                     '4': '全商品に共通の項目', '5': 'この商品だけの必須項目',
+                     '6': '手で進める（いつもは使いません）'};
+      const groups = [];
+      Array.from(panel.childNodes).forEach(n => {
+        if(n.classList && n.classList.contains('reg-sec')) groups.push([n.textContent.trim()[0], []]);
+        else if(groups.length) groups[groups.length - 1][1].push(n);
+      });
+      panel.innerHTML = '';
+      folds = {};
+      panel.appendChild(top);
+      opStatus.classList.add('rg-status');
+      panel.appendChild(opStatus);
+      panel.appendChild(out);          // 検証・出品の結果は、たたまずに見せる
+      groups.forEach(([no, nodes]) => {
+        const d = el('details', 'rg-fold');
+        const sm = el('summary');
+        sm.appendChild(el('span', 'rg-name', NAMES[no] || no));
+        sm.appendChild(el('span', 'rg-sum'));
+        d.appendChild(sm);
+        const b = el('div', 'rg-body');
+        nodes.forEach(n => { if(n !== out && n !== opStatus) b.appendChild(n); });
+        d.appendChild(b);
+        d.open = !!foldOpen[no];
+        d.addEventListener('toggle', () => { foldOpen[no] = d.open; });
+        folds[no] = d;
+        panel.appendChild(d);
+      });
+      // 書き方の説明は長いので、要るときだけ開く
+      const how = el('details', 'rg-how');
+      how.appendChild(el('summary', null, '？ 書き方'));
+      supNote.parentNode.insertBefore(how, supNote);
+      how.appendChild(supNote);
+
+      function sums(){
+        const kids = data.children || [];
+        const yen = data.price ? Number(data.price).toLocaleString('ja-JP') + '円' : '';
+        const dim = [data.len_a, data.len_b, data.len_c].every(x => x != null && x !== '')
+          ? [data.len_a, data.len_b, data.len_c].join('×') + 'cm' : '';
+        const names = (research.titleChildren || []).map(c => (splitKidName(c.name) || '').trim()).filter(Boolean);
+        const cn = names.length ? names.filter(k => ((research.cnNames || {})[k] || '').trim()).length
+          : ((research.cnName || '').trim() ? 1 : 0);
+        const cnAll = names.length || 1;
+        const url = (research.mainUrl || '').trim()
+          || (research.rows || []).some(x => x && (x.urls1688 || []).some(Boolean));
+        const acc = (research.accessories || []).filter(a => a && (a.name || a.url || a.jpName)).length;
+        const order = [data.master_note, data.delivery_note].some(x => (x || '').trim());
+        const imgs = (data.images || []).length;
+        return {
+          '1': [[yen || '⚠ 売価なし', data.fulfillment === 'merchant' ? '自己発送' : 'FBA',
+                 dim || '⚠ サイズなし', data.weight ? data.weight + 'kg' : '⚠ 重さなし',
+                 kids.length > 1 ? kids.length + '種類（' + kids.map(c => c.axis1 || '⚠ 色なし').join('・') + '）' : '1種類'].join('　'),
+                !(yen && dim && data.weight)],
+          '2': [[url ? '仕入先あり' : '⚠ 仕入URLなし', (cn < cnAll ? '⚠ ' : '') + '中国語名 ' + cn + '/' + cnAll,
+                 acc ? '付属品 ' + acc + '件' : '', order ? '指示あり' : '指示なし'].filter(Boolean).join('　'),
+                !url || cn < cnAll],
+          '3': [imgs ? imgs + '枚' : 'まだありません', false],
+          '4': ['変えるのは、答えが変わったときだけ', false],
+          '5': [lastNeed.length ? lastNeed.length + '項目' : '「Amazonに出せるか確かめる」を押すと出ます', false],
+          '6': ['SKUの採番・対応表を見て登録・商品タイプの変更', false],
+        };
+      }
+
+      async function runAuto(btn, prepFirst){
+        btn.disabled = true;
+        opStatus.classList.remove('warn');
+        try{
+          await flush();
+          try{ await flushSave(); }catch(e){}
+          if(prepFirst){
+            opStatus.textContent = 'SKUとJANを決めています…';
+            const got = await regApi('/' + data.id + '/prepare', {method: 'POST'});
+            mergeData(got);
+            if(got.parent_sku && research.parentSku !== got.parent_sku){
+              research.parentSku = got.parent_sku;
+              const inp = document.querySelector('[data-parent-sku-for="' + (research.id || '') + '"]');
+              if(inp) inp.value = got.parent_sku;
+              scheduleSave();
+            }
+          }
+          opStatus.textContent = '1688と突き合わせて、商品マスタに登録しています…';
+          const m = await regApi('/' + data.id + '/auto-master', {method: 'POST'});
+          mergeData(await regApi('/' + data.id));
+          status.textContent = m.state === 'stopped' ? '' : '商品マスタに登録しました';
+          draw();
+        }catch(e){
+          opStatus.textContent = String(e.message || e);
+          opStatus.classList.add('warn');
+          btn.disabled = false;
+        }
+      }
+
+      function renderTop(){
+        if(!top.isConnected && top.parentNode !== panel) return;
+        const kids = data.children || [];
+        const okSku = kids.length && kids.every(c => (c.sku || '').trim() && (c.jan || '').trim());
+        const inM = (data.in_master || []).length;
+        const okMas = okSku && inM >= kids.length;
+        const stop = okMas ? [] : (data.master_stop || []);
+        const imgs = (data.images || []).length;
+        const sentKids = kids.filter(c => c.status === 'submitted' || c.status === 'live').length;
+        const okSent = kids.length && sentKids === kids.length;
+        const q = qtyAsk;
+        const okOrd = !!(q && q.order_state === 'ordered');
+        const ordTxt = q === undefined ? '確認中' : !q ? 'まだ聞いていません'
+          : okOrd ? '発注しました' : q.order_state === 'stopped' ? '止まっています'
+          : q.answered_at ? '登録待ち' : '発注数の答え待ち';
+        top.innerHTML = '';
+        const steps = el('div', 'rg-steps');
+        [['SKU・JAN', okSku, okSku ? (data.parent_sku || '決まりました') : 'まだ'],
+         ['商品マスタ', okMas, okMas ? '登録済み' : stop.length ? '止まっています' : 'まだ', stop.length],
+         ['初回発注', okOrd, ordTxt, q && q.order_state === 'stopped'],
+         ['商品画像', imgs > 0, imgs ? imgs + '枚' : 'まだ'],
+         ['Amazon出品', okSent, okSent ? '出品しました' : sentKids ? sentKids + '/' + kids.length : 'まだ',
+          kids.some(c => c.status === 'failed')]].forEach(([n, ok, t, bad]) => {
+          const c = el('div', 'rg-step' + (bad ? ' bad' : ok ? ' ok' : ''));
+          c.appendChild(el('b', null, (bad ? '⚠ ' : ok ? '✓ ' : '') + n));
+          c.appendChild(el('span', null, t));
+          steps.appendChild(c);
+        });
+        top.appendChild(steps);
+
+        const next = el('div', 'rg-next');
+        const say = t => next.appendChild(el('div', 'rg-say', t));
+        const btn = (t, fn, cls) => {
+          const b = el('button', cls || 'primary', t);
+          b.dataset.writes = '1';
+          b.addEventListener('click', () => fn(b));
+          next.appendChild(b);
+          return b;
+        };
+        const show = no => { folds[no].open = true; folds[no].scrollIntoView({block: 'nearest'}); };
+        if(!okSku && !okSent){
+          say('次：出品原稿の「読んだので進める」を押すと、SKUと商品マスタが自動で入ります。ここだけ先に済ませることもできます。');
+          btn('SKUを決めて、商品マスタに登録する', b => runAuto(b, true));
+        }else if(!okMas && !okSent){
+          if(stop.length){
+            say('商品マスタの登録が止まっています。直すと10分以内に自動で登録します。');
+            const ul = el('ul', 'rg-stop');
+            stop.forEach(x => ul.appendChild(el('li', null, x)));
+            next.appendChild(ul);
+            btn('直したので、もう一度登録する', b => runAuto(b, false));
+            btn('仕入先の欄を開く', () => show('2'), 'mini');
+          }else{
+            say('次：商品マスタに登録します。登録すると発注できるようになります。');
+            btn('商品マスタに登録する', b => runAuto(b, false));
+          }
+        }else if(!okSent && !imgs){
+          say('次：画像外注から届いた画像を入れます。入れたら、ここに出品のボタンが出ます。');
+          btn('画像を入れる', () => show('3'));
+        }else if(!okSent){
+          say('次：売価と画像を見て、Amazonへ出品します。先に、出せるかを確かめられます。');
+          btn('Amazonに出せるか確かめる', () => val.click(), 'mini');
+          btn('Amazonへ出品する', () => sub.click());
+        }else{
+          say('出品まで済んでいます。');
+          btn('登録結果を確かめる', () => chk.click(), 'mini');
+        }
+        top.appendChild(next);
+        const t = sums();
+        Object.keys(folds).forEach(no => {
+          const x = folds[no].querySelector('.rg-sum');
+          x.textContent = (t[no] || [''])[0];
+          x.classList.toggle('warn', !!(t[no] || [])[1]);
+        });
+      }
+      renderTop();
+      // 欄を直したら、上のまとめも追いかける
+      let topT = null;
+      const later = () => { clearTimeout(topT); topT = setTimeout(renderTop, 500); };
+      Object.values(folds).forEach(d => {
+        d.addEventListener('input', later); d.addEventListener('change', later);
+      });
+      if(qtyAsk === undefined){
+        fetch(API_BASE + '/qty-asks?research_id=' + encodeURIComponent(research.id), {headers: apiHeaders()})
+          .then(x => x.ok ? x.json() : {})
+          .then(j => { qtyAsk = (j.items || [])[0] || null; renderTop(); })
+          .catch(() => { qtyAsk = null; renderTop(); });
+      }
     }
   }
 
