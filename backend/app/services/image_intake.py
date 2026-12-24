@@ -5,6 +5,7 @@
   メインや色ごとの画像だが、どの色かは商品ごとに違うので、画像を見て当てる
 ・SPEC（サイズ・素材）の画像は2枚目に置く（ゆなさんの指定 2026-12-24）。
   番号は商品ごとに違うので、これも画像を見て見つける
+・白抜き（文字の無い商品だけの写真）はいちばん最後に置く（同上）
 ・a026_a-2.jpg のような直し版は、同じ名前の今の画像と差し替える
 ・Amazonへは画像だけを送る。まるごと送り直すと、出したあとに変えた売価や
   商品名が古い中身に戻ってしまう
@@ -208,9 +209,7 @@ def make_plan(files: list, kids: list, seen: dict) -> dict:
             mid = [f for f in mid if f is not first]
         if first is None:
             warn.append("メイン画像を見分けられませんでした。1枚目を選んでください")
-        side = [f for f in letters if f is not first]
-        head = ([first] if first else []) + ([spec] if spec else [])
-        common = head + side + [f for f in mid if f is not spec]
+        common = ([first] if first else []) + mid + [f for f in letters if f is not first]
         cap = 9
     else:
         by = {name: kid for kid, name in kids}
@@ -229,10 +228,16 @@ def make_plan(files: list, kids: list, seen: dict) -> dict:
             warn.append("使っていない画像があります：" + "、".join(f[1] for f in left))
         common = mid
         cap = 7
-    if len(common) > cap:
+    # 白抜きは最後。枚数が溢れたときは、その手前の説明画像から外す
+    white = [f for f in common[1:] if f is not spec
+             and (typ(f[1]) == "plain" or (f in letters and len(kids) <= 1))]
+    common = [f for f in common if f not in white]
+    if len(common) + len(white) > cap:
         warn.append(f"共通の画像が{cap}枚を超えたので、後ろの"
-                    f"{len(common) - cap}枚を外しました（Amazonは1商品9枚まで）")
-        common = common[:cap]
+                    f"{len(common) + len(white) - cap}枚を外しました（Amazonは1商品9枚まで）")
+        white = white[:cap - 1]
+        common = common[:cap - len(white)]
+    common += white
     return {"common": [f[0] for f in common],
             "main": {str(k): v for k, v in main.items()},
             "variation": {str(k): v for k, v in var.items()}, "warn": warn}
@@ -371,10 +376,16 @@ def view(db: Session, d: ImageDelivery) -> dict:
                 "where": (names.get(i.child_id, "") + " " if i.child_id else "")
                 + {"main": "メイン", "variation": "カラバリ"}.get(i.role or "", "説明画像")}
                 for i in hit]})
+    plan = json.loads(d.plan or "{}")
+    if len(kids) <= 1 and plan.get("common"):
+        # 決まりを変える前に作った案も、白抜きを最後に回して見せる
+        nm = {f["id"]: f["name"] for f in files}
+        c = plan["common"]
+        plan["common"] = c[:1] + sorted(c[1:], key=lambda x: mark_of(nm.get(x, "")).isalpha())
     return {"id": d.id, "sku": d.sku, "name": _title(db, row, ""), "kind": d.kind,
             "status": d.status, "error": d.error or "", "file_name": d.file_name,
             "research_id": row.research_id if row else "",
-            "files": files, "plan": json.loads(d.plan or "{}"), "swaps": swaps,
+            "files": files, "plan": plan, "swaps": swaps,
             "kids": [{"id": c.id, "name": label(c)} for c in kids],
             "now": len(now), "listed": ready_notice._listed(kids)}
 
