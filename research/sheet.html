@@ -976,6 +976,30 @@
     .man-nav button.on{box-shadow:inset 0 -3px 0 var(--teal);}
     .man-main{padding:14px 16px 40px;}
   }
+  /* 1商品だけの表示（LINEの知らせから開く。?only=商品&p=開く所）。
+     シート全体の道具は隠し、読む・直す・進めるだけにする */
+  body.focus>header,body.focus>.toolbar,body.focus>details,
+  body.focus .research-move,body.focus .research-meta,body.focus .legend{display:none!important;}
+  body.focus:not(.focus-all) .table-wrap,body.focus:not(.focus-all) .research-foot{display:none!important;}
+  body.focus{padding:10px 12px 60px;}
+  .fc-bar{display:flex;gap:8px;align-items:center;margin:0 0 10px;font-size:12px;color:var(--ink-2);}
+  .fc-bar #saveStatus{margin-left:auto;}
+  .fc-url{border:2px solid var(--brand);border-radius:var(--r);padding:12px;margin:0 0 12px;
+    display:flex;flex-direction:column;gap:8px;font-size:13px;line-height:1.7;}
+  .fc-url input{width:100%;padding:10px;font-size:16px;border:1px solid var(--line-2);border-radius:var(--r-sm);}
+  @media (max-width:640px){
+    body.focus .research{padding:12px 10px;}
+    body.focus .research-head{flex-wrap:wrap;}
+    body.focus .research-title,body.focus .research-comment{flex:1 1 100%;width:100%;min-width:0;}
+    /* 指で押せる大きさ。16pxより小さい欄は、押すと画面が勝手に拡大される */
+    body.focus button{min-height:38px;}
+    body.focus button.mini{min-height:34px;padding:5px 10px;font-size:12px;}
+    body.focus input:not([type=checkbox]):not([type=radio]):not([type=file]),
+    body.focus textarea,body.focus select{font-size:16px!important;max-width:100%;}
+    body.focus .rv-view{font-size:14px;}
+    body.focus .rv-foot>div{flex-wrap:wrap;}
+    body.focus .rv-foot button.primary,body.focus .rg-next button.primary{width:100%;min-height:46px;font-size:15px;}
+  }
   @media print{
     body{background:#fff;padding:0;font-size:10px;}
     .toolbar,details.help,details.adv,.settings,button.danger,.row-actions,.research-foot,#saveStatus,.man-overlay,#manualBtn,.head-btn{display:none!important;}
@@ -12967,9 +12991,26 @@ if(FIREBASE_CONFIG.databaseURL){
     foot.appendChild(buildSpImportUI(research));
     box.appendChild(foot);
 
+    const pList = buildListingPanel(research), pReg = buildRegisterPanel(research);
     box.appendChild(buildAnalyzePanel(research));
-    box.appendChild(buildListingPanel(research));
-    box.appendChild(buildRegisterPanel(research));
+    box.appendChild(pList);
+    box.appendChild(pReg);
+    if(FOCUS.id){
+      // 目的の所をいちばん上に出して、開いておく
+      const first = FOCUS.panel === 'reg' ? pReg : pList;
+      head.after(first);
+      first.open = true;
+      // ほかの情報は、たたんで下へ
+      const info = el('details', 'analyze');
+      info.appendChild(el('summary', null, 'この商品の情報（ステータス・コメント・画像外注へ渡す情報）'));
+      const ib = el('div', 'an-body');
+      ib.appendChild(stBox); ib.appendChild(comment);
+      const bf = box.querySelector(':scope > .brief');
+      if(bf) ib.appendChild(bf);
+      info.appendChild(ib);
+      box.appendChild(info);
+      if(FOCUS.panel === 'url'){ first.open = false; head.after(buildFocusUrl(research)); }
+    }
 
     const delFoot = el('div', 'research-foot');
     delFoot.appendChild(delRes);
@@ -13525,6 +13566,52 @@ if(FIREBASE_CONFIG.databaseURL){
     const q = new URLSearchParams(location.search).get('filter');
     if(q && FILTER_OK.has(q)) statusFilter = q;
   }catch(e){}
+  // 1商品だけの表示。LINEの知らせから、その商品の目的の所を直接開くため
+  const FOCUS = (() => {
+    try{
+      const q = new URLSearchParams(location.search);
+      return {id: q.get('only') || '', panel: q.get('p') || 'draft'};
+    }catch(e){ return {id: '', panel: ''}; }
+  })();
+  if(FOCUS.id){
+    document.body.classList.add('focus');
+    const bar = el('div', 'fc-bar');
+    const all = el('button', 'mini', '表も出す');
+    all.addEventListener('click', () => {
+      all.textContent = document.body.classList.toggle('focus-all') ? '表をしまう' : '表も出す';
+    });
+    bar.appendChild(all);
+    bar.appendChild(document.getElementById('saveStatus'));
+    document.body.insertBefore(bar, document.body.firstChild);
+  }
+  // 仕入れ先のURLの入れ替え。表は横に長くスマホでは触れないので、欄を1つだけ出す
+  function buildFocusUrl(research){
+    const box = el('div', 'fc-url');
+    box.appendChild(el('b', null, '1688のURLを入れ替える'));
+    const now = stockKey(research).split('|').filter(Boolean);
+    box.appendChild(el('div', null, now.length ? '今の店：' + [...new Set(now)].join('\n') : 'まだ入っていません'))
+      .style.cssText = 'white-space:pre-wrap;word-break:break-all;color:var(--ink-2);font-size:12px;';
+    const inp = document.createElement('input');
+    inp.type = 'url'; inp.placeholder = '在庫のある店のURLを貼る（https://detail.1688.com/offer/…）';
+    const go = el('button', 'primary', 'このURLに入れ替える');
+    go.dataset.writes = '1';
+    const msg = el('div', 'an-note');
+    go.addEventListener('click', async () => {
+      const hit = inp.value.match(/https?:\/\/[^\s　]+/);
+      if(!hit || !/1688\.com/.test(hit[0])){ msg.textContent = '1688のURLを貼ってください'; return; }
+      const row = (research.rows || []).find(r => (r.urls1688 || []).some(u => (u || '').trim())) || (research.rows || [])[0];
+      if(!row){ msg.textContent = '候補の商品がありません'; return; }
+      go.disabled = true;
+      (research.rows || []).forEach(r => { r.urls1688 = r === row ? [hit[0]] : ['']; });
+      if((research.mainUrl || '').trim()) research.mainUrl = hit[0];
+      scheduleSave();
+      try{ await flushSave(); }catch(e){}
+      catchUpAdopted(); catchUpStock();
+      msg.textContent = '入れ替えました。続きは自動で進みます。';
+    });
+    box.appendChild(inp); box.appendChild(go); box.appendChild(msg);
+    return box;
+  }
   function resStatus(r){ return STATUS_LABEL[r.status] ? r.status : 'active'; }
 
   // SKUで探す。40件を超えると目で追えないので、絞り込みを付けた。
@@ -13608,6 +13695,7 @@ if(FIREBASE_CONFIG.databaseURL){
   // 追加した順に埋もれると探しにくい）。採用の中の並びは、
   // 手で動かしてあれば rank、無ければ adoptedAt（新しいほど上）。
   function visibleResearches(){
+    if(FOCUS.id) return state.researches.filter(r => String(r.id) === FOCUS.id);
     const adoptedRank = r => (ADOPTED_STATUSES.indexOf(r.status) >= 0 ? 0 : 1);
     const key = r => (r.rank != null ? r.rank : -(r.adoptedAt || 0));
     return state.researches.filter(matchesFilter).sort((a, b) => {
@@ -13626,7 +13714,7 @@ if(FIREBASE_CONFIG.databaseURL){
     vis.forEach(r => container.appendChild(buildResearch(r)));
     if(!vis.length){
       container.appendChild(el('div', 'filter-empty',
-        skuQuery
+        FOCUS.id ? 'この商品はシートにありません（読み込み中か、消されています）。' : skuQuery
           ? '「' + skuSearchInput.value.trim() + '」に当たるものはありません'
             + (statusFilter === 'all' ? '' : '（' + FILTER_LABELS[statusFilter] + 'の中で）')
             + '。Escで検索を消せます。'
