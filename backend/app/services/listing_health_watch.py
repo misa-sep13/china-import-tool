@@ -5,8 +5,9 @@
 （a015_silver が11/14から検索対象外のまま、12/18まで気づけなかった）。
 
 売れる状態（BUYABLE）なのに検索に出ない（DISCOVERABLE でない）ものを
-いちばん重く見る。出品前の親SKUや作りかけは毎日鳴っても仕方がないので、
-売れる状態のものだけ知らせる。
+いちばん重く見る。出品前の親SKUや作りかけは毎日鳴っても仕方がないので外す。
+ただし、画像の中身などをAmazonに断られたものは、在庫が無くても知らせる。
+在庫が届いてから気づくと、直るまで売れない（a026 がこれで漏れていた 2026-12-24）。
 """
 import json
 import logging
@@ -52,6 +53,12 @@ def _name_of(db: Session, sku: str, fallback: str = "") -> str:
     return (fallback or "")[:24]
 
 
+def _refused(errs: list) -> bool:
+    """直さないと検索に出ない指摘か。画像がまだ無いだけのものは含めない。"""
+    return any("差し止めを解除" in (i.get("message") or "")
+               and "不足している" not in (i.get("message") or "") for i in errs)
+
+
 def find_problems(db: Session) -> list:
     """知らせる値打ちのある出品だけ返す。
 
@@ -75,6 +82,10 @@ def find_problems(db: Session) -> list:
         # 売れる状態で、Amazonが問題として挙げているもの
         elif buyable and errs:
             kind = "出品に問題"
+        # 在庫が無くても、断られた画像は直さないと届いてからも検索に出ない
+        elif not buyable and _refused(errs):
+            kind = "検索に出せません（在庫なし）"
+            errs = [i for i in errs if _refused([i])]
         else:
             # 出品前・作りかけ・親SKUは毎日鳴らさない
             continue
@@ -85,7 +96,9 @@ def find_problems(db: Session) -> list:
             "codes": sorted({str(i.get("code")) for i in errs}),
             "why": (errs[0].get("message") if errs else "")[:120],
         })
-    return out
+    # 色ごとに出ていれば、親は同じことなので省く
+    kids = {r["sku"].split("_")[0] for r in out if "_" in r["sku"]}
+    return [r for r in out if r["sku"] not in kids]
 
 
 def _text(rows: list) -> str:
