@@ -1898,3 +1898,44 @@ def ads_set_bid(body: SetBidIn):
         return out
     finally:
         db.close()
+
+
+class ProductStateIn(BaseModel):
+    sku: str
+    state: str            # PAUSED / ENABLED
+    apply: bool = False
+
+
+@router.post("/set-state")
+def ads_set_state(body: ProductStateIn):
+    """1商品の広告（A/P/G/E）を一時停止・再開する。
+
+    自動運用は ENABLED のキャンペーンだけを触るので、止めたものが
+    勝手に再開されることはない。apply=false（既定）は対象を見せるだけ。
+    """
+    from app.services import ads_sp
+    from app.services.ads_ops import Ctx
+    if body.state not in ("PAUSED", "ENABLED"):
+        raise HTTPException(400, "state は PAUSED か ENABLED です")
+    db = SessionLocal()
+    try:
+        ctx = Ctx(db)
+        hit = [c for cid, c in ctx.campaigns.items()
+               if ctx.cproduct.get(cid) == body.sku and ctx.ctype.get(cid) in ("A", "P", "G", "E")]
+        if not hit:
+            raise HTTPException(404, f"{body.sku} の広告がありません")
+        before = [{"id": str(c["campaignId"]), "名前": c.get("name"), "状態": c.get("state")}
+                  for c in hit]
+        if not body.apply:
+            return {"確認のみ": True, "新しい状態": body.state, "対象": before}
+        res = ads_sp.update_campaigns(ctx.rt, ctx.pid, [
+            {"campaignId": str(c["campaignId"]), "state": body.state} for c in hit])
+        ng = {(e.get("index")) for e in res.get("error") or []}
+        ok = [b["id"] for i, b in enumerate(before) if i not in ng]
+        if ok:
+            db.query(AdsCampaign).filter(AdsCampaign.campaign_id.in_(ok)).update(
+                {"state": body.state}, synchronize_session=False)
+            db.commit()
+        return {"確認のみ": False, "新しい状態": body.state, "対象": before, "結果": res}
+    finally:
+        db.close()
