@@ -305,14 +305,33 @@ function InquiriesTab({ days, setDays, reviewOnly, setReviewOnly, inquiriesMut, 
                 disabled={csvExporting}
                 onClick={async () => {
                   const rows = inquiries.filter(i => selectedInqs.has(i.inquiry_number))
-                  const items = rows.map(r => {
-                    const cam = localCampaigns[r.inquiry_number] || r.detected_campaign || r.reply_campaign || ''
-                    const campObj = campaigns.find(c => c.code === cam)
-                    return {
-                      order_number: r.order_number || '',
-                      campaign_code: cam,
-                      campaign_name: campObj?.name || r.detected_campaign_name || r.reply_campaign_name || '',
+                  // プレゼントを2つご希望の方は、選んだぶんだけ行を出す。
+                  // 同じものを2個なら1行に個数2、中身が別々なら行を分ける。
+                  // 同じ受注番号は隣どうしに並ぶので、受け取るツールが
+                  // 同じ人・同じ住所をまとめて1件の発送にしてくれる
+                  const items = rows.flatMap(r => {
+                    const fallback = localCampaigns[r.inquiry_number] || r.detected_campaign || r.reply_campaign || ''
+                    const n = localQty[r.inquiry_number] ?? 1
+                    const saved = localPicks[r.inquiry_number]
+                    const picks = Array.from({ length: n }, (_, i) =>
+                      saved?.[i] ?? (i === 0 ? fallback : ''))
+                    const counts = {}
+                    for (const code of picks) {
+                      if (code) counts[code] = (counts[code] || 0) + 1
                     }
+                    // 1つも選んでいないときは、今までどおり空のまま1行出す。
+                    // 行が消えるより、空欄で気づけたほうがよい
+                    const pairs = Object.entries(counts)
+                    if (!pairs.length) pairs.push([fallback, 1])
+                    return pairs.map(([code, q]) => {
+                      const campObj = campaigns.find(c => c.code === code)
+                      return {
+                        order_number: r.order_number || '',
+                        campaign_code: code,
+                        campaign_name: campObj?.name || r.detected_campaign_name || r.reply_campaign_name || '',
+                        quantity: q,
+                      }
+                    })
                   }).filter(it => it.order_number)
                   if (!items.length) return
                   setCsvExporting(true)

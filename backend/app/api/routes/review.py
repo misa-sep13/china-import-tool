@@ -64,6 +64,9 @@ class CsvExportItem(BaseModel):
     order_number: str
     campaign_code: str = ""
     campaign_name: str = ""
+    # プレゼントを2つご希望の方。同じものを2個なら1行に個数2、
+    # 中身が別々なら行を分け、同じ受注番号が隣どうしに並ぶように出す
+    quantity: int = 1
 
 
 class CsvExportRequest(BaseModel):
@@ -909,8 +912,9 @@ async def export_inquiries_csv(data: CsvExportRequest, db: Session = Depends(get
         "Content-Type": "application/json; charset=utf-8",
     }
 
-    order_numbers = [it.order_number for it in data.items]
-    item_map = {it.order_number: it for it in data.items}
+    # 同じ受注番号が2行以上来ることがある（プレゼント2種類）。
+    # 住所は1回取れば足りるので、住所を引くときだけ重複を外す
+    order_numbers = list(dict.fromkeys(it.order_number for it in data.items))
     address_map = {}
 
     for i in range(0, len(order_numbers), 100):
@@ -957,8 +961,11 @@ async def export_inquiries_csv(data: CsvExportRequest, db: Session = Depends(get
         "", "", "",
         "個数", "送付先電話番号1", "送付先電話番号2", "送付先電話番号3",
     ])
-    for on in order_numbers:
-        it = item_map[on]
+    # 同じ人の行は隣どうしに並べる。受け取るツールが
+    # 同じ人・同じ住所の行をまとめて1件の発送にしてくれる
+    rows = sorted(data.items, key=lambda it: order_numbers.index(it.order_number))
+    for it in rows:
+        on = it.order_number
         addr = address_map.get(on, {})
         camp = campaigns.get(it.campaign_code)
         camp_name = camp.name if camp else it.campaign_name
@@ -974,7 +981,7 @@ async def export_inquiries_csv(data: CsvExportRequest, db: Session = Depends(get
             camp_name,
             it.campaign_code,
             camp_name,
-            1,
+            max(1, it.quantity),
             addr.get("phone1", ""),
             addr.get("phone2", ""),
             addr.get("phone3", ""),
