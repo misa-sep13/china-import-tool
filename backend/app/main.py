@@ -40,6 +40,7 @@ from app.api.routes import product_drafts as product_draft_routes
 from app.api.routes import import_permits as import_permit_routes
 from app.api.routes import automations as automation_routes
 from app.api.routes import image_intake as image_intake_routes
+from app.api.routes import ship_go as ship_go_routes
 from app.api.routes import chatwork as chatwork_routes
 from app.api.routes import qty_asks as qty_ask_routes
 from app.api.routes import product_plans as product_plan_routes
@@ -2833,7 +2834,7 @@ _AUTH_OWNER_ONLY_PREFIXES = ("/api/settings", "/api/rakuten/settings",
                             "/api/cost-histories")
 # 外注さんには読ませない。秘書には支払い・給与・税理士とのやり取りまで
 # 並ぶので、画面を隠すだけでなくAPIごと止める
-_AUTH_OWNER_ONLY_READ = ("/api/secretary", "/api/image-intake", "/api/automations",
+_AUTH_OWNER_ONLY_READ = ("/api/secretary", "/api/image-intake", "/api/ship-go", "/api/automations",
                          # 会計は帳簿がまるごと見える
                          "/api/accounting")
 
@@ -3046,6 +3047,7 @@ app.include_router(auth_routes.router, prefix="/api")
 app.include_router(activity_log_routes.router, prefix="/api")
 app.include_router(automation_routes.router, prefix="/api")
 app.include_router(image_intake_routes.router, prefix="/api")
+app.include_router(ship_go_routes.router, prefix="/api")
 app.include_router(products.router, prefix="/api")
 app.include_router(orders.router, prefix="/api")
 app.include_router(settings.router, prefix="/api")

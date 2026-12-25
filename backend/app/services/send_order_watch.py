@@ -12,13 +12,12 @@ import logging
 from typing import Optional
 
 from app.models.settings import OrderSettings
-from app.services import chatwork, secretary_line, taotaro
+from app.services import chatwork, ship_go, taotaro
 
 logger = logging.getLogger(__name__)
 
 # 知らせる状態。全部流すと「梱包作業中」まで毎回来て埋もれる。
-# 支払いを自動にしてあるので、7（お支払い待ち）には止まらず
-# 8（出荷待ち）に飛ぶ。インボイスができるのもこのとき
+# 残高から自動で支払われる便は、7（お支払い待ち）に止まらず8（出荷待ち）に飛ぶ
 NOTIFY_STATES = {
     8: "出荷待ち",
     7: "お支払い待ち",
@@ -54,7 +53,7 @@ def check_once(db) -> dict:
     told = [str(v) for v in (before.pop("_inv", None) or [])]
     first_time = not before
 
-    now, notices = {}, []
+    now, notices, fba = {}, [], []
     try:
         d = taotaro.list_send_orders(page=1, limit=50)
     except Exception as e:
@@ -90,6 +89,11 @@ def check_once(db) -> dict:
             if sid in told:
                 ready = True
 
+        if state in (7, 8) and taotaro.destination(x) == "fba":
+            fba.append({"sid": sid, "sn": x.get("sn") or sid, "state": state,
+                        "total": x.get("total_send_fee"), "weight": x.get("count_weight"),
+                        "boxes_ready": ready})
+
         key = f"{state}R" if ready else str(state)
         now[sid] = key
         if first_time:
@@ -122,14 +126,14 @@ def check_once(db) -> dict:
             "consignee": x.get("consignee") or "",
         })
 
-    lined = 0
     for n in notices:
         _send(n)
-        lined += 1 if _line(n) else 0
 
     now["_inv"] = told[-200:]
     row.send_order_states = json.dumps(now, ensure_ascii=False)
     db.commit()
+    # LINE（支払いのお願い・Amazonへ送る準備ができた）。送れなかった便は次の回にまた送る
+    lined = ship_go.notify(db, fba)["lined"]
     return {"watched": len(now), "notified": len(notices),
             "lined": lined, "first_time": first_time}
 
@@ -165,71 +169,16 @@ def _send(n: dict) -> None:
             lines.append(f"追跡番号: {n['sn']}")
             lines.append("追跡番号はツールが自動でAmazonへ入れます。")
         if n.get("boxes_ready"):
-            lines.append("インボイスができています。"
-                         "納品プランの④（箱の中身）まで進められます。")
+            lines.append("インボイスができています。")
         elif n["state"] == 8:
-            lines.append("インボイスはまだできていません。"
-                         "できたら④（箱の中身）に進めます。")
+            lines.append("インボイスはまだできていません。")
         elif n["state"] == 7:
-            lines.append("支払うとインボイスができます。"
-                         "そのあと納品プランの④（箱の中身）まで進めます。")
+            lines.append("支払いをお願いします。")
         lines.append(SITE_URL)
         title = "インボイス作成" if n.get("boxes_ready") else n["label"]
         body = "\n".join([f"[info][title]タオタロウ {title}[/title]"]
                          + lines + ["[/info]"])
         chatwork.send_message(room, body)
-
-        # メッセージは自分の発言なので自分には通知が出ない。
-        # 動く必要がある知らせはタスクにする（自分あてでも通知される）。
-        # 立てるのはFBA宛だけ。楽天の便には納品プランが無いので、
-        # 立てても毎回「完了」を押して消すだけになっていた
-        if n.get("boxes_ready") and n.get("dest") == "fba":
-            try:
-                chatwork.create_task(
-                    room,
-                    f"配送依頼 {n['sn']} インボイス作成。"
-                    f"納品プランの④（箱の中身）まで進める")
-            except Exception as e:
-                logger.warning(f"[send-order-watch] タスクを作れません: {e}")
     except Exception as e:
         # 知らせはおまけ。落ちても巡回そのものは止めない
         logger.warning(f"[send-order-watch] 送れませんでした: {e}")
-
-
-def _line(n: dict) -> bool:
-    """FBA宛で、自分が納品プランを進める番になったらLINEへ。送ったら True。
-
-    知らせるのはインボイスができたときだけ（→ ③〜⑤ 箱の中身まで）。
-
-    出荷済みの知らせは止めた。追跡番号は fba_tracking_watch が自動で
-    入れ、入れ終わったときにLINEが届くので、同じことを2回知らせていた。
-
-    チャットワークのタスクは自分あてでも通知が出るが、チャットワークを
-    開いていないと気づかない。納品プランは自分しか進められないので、
-    手元に届くようにする。
-
-    送るのはFBA宛だけ。楽天の便は作業所へ届いて自動で入荷するので、
-    こちらが動く必要がない。鳴りすぎると見なくなる。
-    """
-    if n.get("dest") != "fba":
-        return False
-    # 出荷済みは知らせない（追跡番号は自動で入り、そのときLINEが届く）
-    if not n.get("boxes_ready"):
-        return False
-    if not secretary_line.is_configured():
-        logger.info(f"[send-order-watch] LINE未設定のため送れません: {n['sn']}")
-        return False
-    lines = ["🧾 インボイスができました（FBA）", f"配送依頼 {n['sn']}"]
-    if n.get("total"):
-        lines.append(f"金額: {n['total']} 元")
-    if n.get("weight"):
-        lines.append(f"重量: {n['weight']} kg")
-    lines.append("")
-    lines.append("納品プランの④（箱の中身）まで進めてください。")
-    from app.services import line_links
-    lines += ["", "▼納品プランを進める", line_links.app("fba-plan"),
-              "", "▼タオタロウの配送依頼", SITE_URL]
-    try:
-        secretary_line.push("\n".join(lines))
-    except Exception as e:
-        logger.warning(f"[send-order-watch] LINEに送れませんでした: {e}")

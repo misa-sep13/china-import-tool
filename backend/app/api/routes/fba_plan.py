@@ -1920,6 +1920,7 @@ def _ship_all_items(sid: int, db: Session, qty_override: Optional[dict] = None,
     return {"boxes": boxes, "items": items,
             "unknown": unknown, "no_fnsku": no_fnsku,
             "override_problems": override_problems,
+            "unassigned": packed.get("unassigned") or [],
             "box_count": len(boxes),
             "missing_size": [b.get("box_no") for b in boxes
                              if not all([b.get("length_cm"), b.get("width_cm"),
@@ -1949,7 +1950,8 @@ def _already_sent_plan(sid: int) -> Optional[dict]:
         want = f"便{sid} "
         for pl in amz.list_inbound_plans(30):
             st = (pl.get("status") or "").upper()
-            if want in (pl.get("name") or "") and st and st != "ACTIVE":
+            # 取り消したプラン（VOIDED）は送っていない。数えると、作り直しが止まる
+            if want in (pl.get("name") or "") and st and st not in ("ACTIVE", "VOIDED"):
                 return {"plan_id": pl.get("inboundPlanId") or "",
                         "name": pl.get("name") or "", "status": st}
     except Exception as e:
@@ -2063,6 +2065,7 @@ def ship_all_preview(req: ShipAllIn, db: Session = Depends(get_db)):
                                  for it in (b.get("items") or [])]}
                       for b in d["boxes"]],
             "box_count": d["box_count"], "problems": problems,
+            "unassigned": d.get("unassigned") or [],
             "existing_plan": existing, "sent_plan": sent, "running_job": running,
             "ready_date": req.ready_date}
 
