@@ -43,7 +43,10 @@ def _variant_text(draft: dict) -> str:
 
 # 写真は1回に何枚まで渡すか。外注さんから届くのは9枚ほどだが、
 # メイン・全体・使用例が分かれば書ける。多く渡すほど高く・遅くなる
-MAX_PHOTOS = 5
+MAX_PHOTOS = 8
+# そのうち実物写真は何枚まで。残りを仕入先ページの写真で埋める。
+# 実物が5枚そろっていれば、宣伝写真を見せる必要はない
+REAL_PHOTOS = 5
 # 渡す前に縮める大きさ。長辺これだけあれば、素材の質感や
 # ファスナー・ポケットの有無は読み取れる
 PHOTO_PX = 1200
@@ -61,10 +64,11 @@ def shrink(blob: bytes, px: int = PHOTO_PX) -> str:
     return base64.b64encode(b.getvalue()).decode()
 
 
-def build_prompt(draft: dict, kind: str, photos: int = 0) -> str:
+def build_prompt(draft: dict, kind: str, real: int = 0, supplier: int = 0) -> str:
     """生成用のプロンプトを組み立てる。履歴に残すので関数として分けている。
 
-    photos は一緒に渡す写真の枚数。0 なら今までどおり文字だけ。
+    real は実物写真、supplier は仕入先ページの写真の枚数。
+    どちらも0なら今までどおり文字だけ。
     """
     own = [
         f"SKU: {draft.get('sku') or '(未設定)'}",
@@ -124,15 +128,25 @@ def build_prompt(draft: dict, kind: str, photos: int = 0) -> str:
         )
 
     # 写真を渡すときだけ、見て書いてよいと伝える。渡していないのに
-    # この文を入れると、見えていないものを書き始める
-    eyes = (
-        f"この依頼には実物の写真を{photos}枚添えています。"
-        "写真に写っているものを一番確かな情報として扱ってください。\n"
-        "写真から読み取れること（形・色味・質感・ファスナーやポケットの"
-        "有無・付属品・自立するかなど）は、具体的に書いてかまいません。\n"
-        "ただし写真から確実に分からない素材名・寸法・重さ・容量は、"
-        "ほかの情報で確認できないかぎり書かないでください。\n\n"
-    ) if photos else ""
+    # この文を入れると、見えていないものを書き始める。
+    # 実物と仕入先の写真は、どちらがどこまで信じられるかが違うので
+    # 必ず分けて伝える。混ぜると、仕入先の宣伝写真を実物として書く
+    lines = []
+    if real:
+        lines.append(f"最初の{real}枚は、実際に届いた商品の写真です。"
+                     "一番確かな情報として扱ってください。")
+    if supplier:
+        lines.append(
+            f"続く{supplier}枚は、仕入先（1688）の商品ページの写真です。"
+            "仕入先が作った宣伝用の画像なので、色味や付属品が実物と"
+            "違うことがあります。形や構造の参考にとどめ、"
+            "実物の写真と食い違うときは実物を正としてください。")
+    eyes = ("\n".join(lines) + "\n"
+            "写真から読み取れること（形・色味・質感・ファスナーやポケットの"
+            "有無・付属品・自立するかなど）は、具体的に書いてかまいません。\n"
+            "ただし写真から確実に分からない素材名・寸法・重さ・容量は、"
+            "ほかの情報で確認できないかぎり書かないでください。\n\n"
+            ) if lines else ""
 
     return (
         "あなたは楽天市場の店舗運営者向けに商品ページの文章を書くアシスタントです。\n"
@@ -160,8 +174,13 @@ async def generate(draft: dict, kind: str = "both", photos: list | None = None) 
     # 写真は {"mime": "image/jpeg", "b64": "..."} の並び。
     # 外注さんの写真は説明文より必ずあとに届くので、最初に作るときは
     # 空のことが多い。届いてからもう一度作れば、実物を見た文章になる
-    pics = [x for x in (photos or []) if x.get("b64")][:MAX_PHOTOS]
-    prompt = build_prompt(draft, kind, photos=len(pics))
+    # 実物を先に、仕入先の写真をあとに。順番は but し書きと合わせる
+    pics = [x for x in (photos or []) if x.get("b64")]
+    pics = ([x for x in pics if x.get("kind") != "supplier"]
+            + [x for x in pics if x.get("kind") == "supplier"])[:MAX_PHOTOS]
+    n_real = len([x for x in pics if x.get("kind") != "supplier"])
+    n_sup = len(pics) - n_real
+    prompt = build_prompt(draft, kind, real=n_real, supplier=n_sup)
     content = [{"type": "image",
                 "source": {"type": "base64",
                            "media_type": x.get("mime") or "image/jpeg",
@@ -191,7 +210,7 @@ async def generate(draft: dict, kind: str = "both", photos: list | None = None) 
         raise RuntimeError("文章が長く、途中で切れました。もう一度お試しください")
     text = "".join(b.get("text", "") for b in data.get("content", []) if b.get("type") == "text").strip()
     return {"prompt": prompt, "output": text, "model": payload["model"],
-            "photos": len(pics)}
+            "photos": len(pics), "real": n_real, "supplier": n_sup}
 
 
 # 情報が足りないとAIが断ることがある。その文をそのまま商品名として

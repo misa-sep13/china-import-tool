@@ -130,7 +130,8 @@ function DraftRow({ draft, open, onToggle, onChanged, genEnabled }) {
       // 何枚の写真を見て書いたかを残す。外注さんの写真は説明文より
       // あとに届くので、最初は0枚のことが多い。届いてからもう一度
       // 押せば実物を見た文章になる、と気づけるようにする
-      setGenPhotos(res.data.photos ?? 0)
+      setGenPhotos({ real: res.data.real_photos ?? 0,
+                     supplier: res.data.supplier_photos ?? 0 })
       setForm(p => ({
         ...p,
         rakuten_title: g.title ?? p.rakuten_title,
@@ -226,14 +227,23 @@ function DraftRow({ draft, open, onToggle, onChanged, genEnabled }) {
             onGenerate={() => generate('material')} />
           {genError && <div style={{ color: '#dc2626', fontSize: 12, marginTop: 6 }}>{genError}</div>}
           {genPhotos !== null && !genError && (
-            genPhotos > 0 ? (
-              <div style={{ color: '#16a34a', fontSize: 12, marginTop: 6 }}>
-                📷 実物の写真{genPhotos}枚を見て書きました
+            (genPhotos.real + genPhotos.supplier) > 0 ? (
+              <div style={{ color: genPhotos.real ? '#16a34a' : '#0f766e',
+                fontSize: 12, marginTop: 6 }}>
+                📷 {[genPhotos.real ? `実物の写真${genPhotos.real}枚` : '',
+                     genPhotos.supplier ? `1688の写真${genPhotos.supplier}枚` : '']
+                    .filter(Boolean).join('と')}を見て書きました
+                {!genPhotos.real && (
+                  <div style={{ color: '#b45309', marginTop: 2 }}>
+                    実物写真はまだありません。届いたらもう一度押すと、
+                    実物を見た文章に書き直せます
+                  </div>
+                )}
               </div>
             ) : (
               <div style={{ color: '#b45309', fontSize: 12, marginTop: 6 }}>
-                写真がまだ無いので、文字だけで書きました。
-                外注さんの写真が届いたらもう一度押すと、実物を見た文章になります
+                写真を1枚も見ずに、文字だけで書きました。
+                1688のURLが商品マスタにもドラフトにも無いようです
               </div>
             )
           )}

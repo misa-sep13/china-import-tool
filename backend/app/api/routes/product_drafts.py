@@ -255,6 +255,62 @@ def delete_draft(draft_id: int, db: Session = Depends(get_db)):
     return {"ok": True}
 
 
+def _supplier_url(db: Session, d) -> str:
+    """この商品の1688のURL。ドラフトに入っていなければ商品マスタから。
+
+    ドラフトはライバル商品から作るので、1688のURLは最初は空のまま。
+    手で貼らないと埋まらない。ただ、説明文を書くころには発注が
+    済んでいて、同じSKUが商品マスタにある。そちらのURLを使えば
+    打ち直さずに済む（楽天 → Amazon の順に探す）。
+    """
+    u = (getattr(d, "supplier_url", "") or "").strip()
+    if u:
+        return u
+    sku = (getattr(d, "sku", "") or "").strip()
+    if not sku:
+        return ""
+    from app.models.rakuten_product import RakutenProduct
+    from app.models.product import Product
+    for model in (RakutenProduct, Product):
+        row = db.query(model).filter(model.sku == sku).first()
+        if row and (row.buy_url or "").strip():
+            return row.buy_url.strip()
+    return ""
+
+
+def _supplier_photos(db: Session, d, room: int) -> list:
+    """仕入先（1688）の商品ページの写真。実物写真が足りないぶんを埋める。
+
+    実物写真は外注さん待ちで、説明文を書くときはまだ無いことが多い。
+    仕入先の写真なら最初からあるので、形や構造だけでも見て書ける。
+    読めなくても黙って諦める（生成そのものは止めない）。
+    """
+    if room <= 0:
+        return []
+    url = _supplier_url(db, d)
+    if not url:
+        return []
+    try:
+        from app.services import page_facts, taotaro
+        import httpx as _httpx
+        detail = taotaro.goods_detail(url)
+        urls = page_facts.image_urls(detail)[:room]
+        out = []
+        with _httpx.Client(timeout=15, follow_redirects=True) as c:
+            for u in urls:
+                try:
+                    r = c.get(u)
+                    if r.status_code != 200 or len(r.content) > 3_500_000:
+                        continue
+                    out.append({"mime": "image/jpeg", "kind": "supplier",
+                                "b64": copywriter.shrink(r.content)})
+                except Exception:
+                    continue
+        return out
+    except Exception:
+        return []
+
+
 def _photos_for_ai(db: Session, draft_id: int) -> list:
     """生成に渡す写真。並び順の先頭から数枚だけ、縮めて渡す。
 
@@ -266,13 +322,13 @@ def _photos_for_ai(db: Session, draft_id: int) -> list:
     rows = (db.query(ProductDraftImage)
             .filter(ProductDraftImage.draft_id == draft_id)
             .order_by(ProductDraftImage.sort_order, ProductDraftImage.id)
-            .limit(copywriter.MAX_PHOTOS).all())
+            .limit(copywriter.REAL_PHOTOS).all())
     out = []
     for r in rows:
         if not r.data:
             continue
         try:
-            out.append({"mime": "image/jpeg",
+            out.append({"mime": "image/jpeg", "kind": "real",
                         "b64": copywriter.shrink(base64.b64decode(r.data))})
         except Exception:
             continue
@@ -299,6 +355,9 @@ async def generate_copy(draft_id: int, data: GenerateIn, db: Session = Depends(g
     # あとに届くので、最初に作るときは空のことが多い。届いてから
     # もう一度作ると、写真を見た文章になる
     photos = _photos_for_ai(db, d.id)
+    # 実物写真が少ないときだけ、仕入先ページの写真で埋める。
+    # 実物があるならそちらで足りるので、わざわざ宣伝写真は見せない
+    photos += _supplier_photos(db, d, copywriter.MAX_PHOTOS - len(photos))
 
     try:
         res = await copywriter.generate(_dict(d), data.kind, photos=photos)
@@ -357,6 +416,8 @@ async def generate_copy(draft_id: int, data: GenerateIn, db: Session = Depends(g
             # 何枚の写真を見て書いたか。0なら文字だけで書いている。
             # 画面に出さないと、写真が効いているのか分からない
             "photos": res.get("photos", 0),
+            "real_photos": res.get("real", 0),
+            "supplier_photos": res.get("supplier", 0),
             "applied": data.apply, "draft": _dict(d)}
 
 
