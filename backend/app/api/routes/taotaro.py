@@ -671,8 +671,15 @@ def order_preview(req: PreviewRequest, db: Session = Depends(get_db)):
                     "リサーチシートの付属品欄から消してください。"
                     "別に頼むものなら、付属品にURLと仕様を入れてください")
             else:
-                row["error"] = ("色・サイズがどれに当たるか決められませんでした。"
-                                "選んでください")
+                # なぜ決められなかったかも出す。たいていは仕入先のページが
+                # 色とサイズの2本立てで、マスタに片方しか入っていない
+                why = taotaro.unmatched_reason(
+                    d["skus"], it.color or (product.color if product else ""),
+                    it.size or (product.size if product else ""),
+                    it.spec or (product.spec if product else ""))
+                row["error"] = why or (
+                    "色・サイズがどれに当たるか決められませんでした。"
+                    "選んでください")
             out.append(row); continue
 
         row["chosen"] = chosen

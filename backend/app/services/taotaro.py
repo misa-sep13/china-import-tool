@@ -880,6 +880,41 @@ def match_sku(skus: list, color: str, size: str, spec: str = "") -> dict:
     return None
 
 
+def unmatched_reason(skus: list, color: str, size: str, spec: str = "") -> str:
+    """決められなかった理由を、人が読める一文にする。
+
+    「色・サイズがどれに当たるか決められませんでした」だけだと、
+    毎回いちいち選ぶ理由が分からない。たいていは仕入先のページが
+    色とサイズの2本立てで、商品マスタに片方しか書いていない、という形。
+    当たった候補を並べて出せば、マスタに何を足せばよいか分かる。
+    """
+    wants = []
+    for x in (spec, color, size):
+        for w in _parts(x):
+            if w not in wants:
+                wants.append(w)
+    if not wants or not skus:
+        return ""
+
+    labels = []
+    for sk in skus:
+        parts = _label_parts(sk.get("label")) + _label_parts(sk.get("label_raw"))
+        if parts:
+            labels.append((sk, parts))
+
+    hit = [sk for sk, parts in labels if all(_fits(w, parts) for w in wants)]
+    if len(hit) < 2:
+        return ""
+    names = [str(sk.get("label") or sk.get("label_raw") or "").strip()
+             for sk in hit[:4]]
+    more = f"ほか{len(hit) - 4}件" if len(hit) > 4 else ""
+    return ("マスタの仕様「" + str(spec or color or size).strip() + "」は"
+            f"{len(hit)}つに当てはまります（"
+            + " ／ ".join(x for x in names + [more] if x) + "）。"
+            "仕入先のページが色とサイズの2本立てで、マスタに片方しか"
+            "入っていません。下で選んで発注すれば、その組み合わせを覚えます")
+
+
 def inspect_options(raw) -> dict:
     """商品マスタに覚えた検品オプションを、リクエストに載せる形にする。"""
     import json as _json

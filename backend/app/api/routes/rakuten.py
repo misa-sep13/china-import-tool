@@ -6114,7 +6114,11 @@ def rakuten_taotaro_preview(body: dict, db: Session = Depends(get_db)):
             chosen = taotaro.match_sku(d["skus"], r["spec"], "", "")
 
         if not chosen:
-            row["error"] = "色・サイズがどれに当たるか決められませんでした。選んでください"
+            # なぜ決められなかったかも出す。たいていは仕入先のページが
+            # 色とサイズの2本立てで、マスタに片方しか入っていない
+            why = taotaro.unmatched_reason(d["skus"], r["spec"], "", "")
+            row["error"] = why or (
+                "色・サイズがどれに当たるか決められませんでした。選んでください")
             out.append(row)
             continue
 
