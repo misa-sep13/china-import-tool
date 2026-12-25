@@ -1103,8 +1103,15 @@ async def image_text(asin: str):
         "・あなたの感想や説明は要りません")})
 
     payload = {
-        "model": "claude-haiku-4-5-20251001",   # 画像の読み取りは軽いモデルで足りる
-        "max_tokens": 2000,
+        # 画像の読み取りは軽いモデルで足りる。4.5のままだったが、
+        # 5.5のほうが読み取りが良く、しかも料金は10分の1だった
+        "model": "claude-haiku-5-5",
+        # 5.5は既定で考えてから答える。文字を写すだけの作業に考える
+        # 時間は要らないので、いちばん浅くする（遅くなるのを防ぐ）
+        "output_config": {"effort": "low"},
+        # 考えたぶんも枠を食う。2000のままだと、画像が多いときに
+        # 写し終える前に切れる
+        "max_tokens": 4000,
         "messages": [{"role": "user", "content": content}],
     }
     headers = {"x-api-key": os.environ.get("ANTHROPIC_API_KEY", ""),
@@ -1116,7 +1123,13 @@ async def image_text(asin: str):
     if res.status_code != 200:
         return {"ok": False, "error": f"読み取りに失敗しました（{res.status_code}）: "
                                       f"{res.text[:200]}"}
-    text = "".join(b.get("text", "") for b in res.json().get("content", [])
+    body = res.json()
+    # 枠を使い切って途中で切れたものを、読み終えたことにしない。
+    # 黙って返すと、写し漏れた文字が「無かった」ことになる
+    if body.get("stop_reason") == "max_tokens":
+        return {"ok": False,
+                "error": "文字が多く、途中で切れました。画像を減らしてお試しください"}
+    text = "".join(b.get("text", "") for b in body.get("content", [])
                    if b.get("type") == "text").strip()
     return {"ok": True, "asin": asin, "images": len(content) - 1, "text": text}
 
