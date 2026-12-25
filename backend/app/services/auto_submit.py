@@ -74,7 +74,7 @@ def _one(db: Session, k: str, w: dict) -> bool:
         if not amazon_api.fetch_listing(w["sku"]).get("asin"):
             if age > PARENT_LIMIT:
                 _put(db, k, None)
-                _notify(db, row, "⚠️ Amazonの出品が止まりました",
+                _notify(db, row, "🔧 この商品の出品が途中です（やり直しが必要）",
                         [f"親 {w['sku']} が1日たってもAmazonにできません。色ごとの出品はまだ送っていません。",
                          "下のリンクから、もう一度出品してください。"])
             return False

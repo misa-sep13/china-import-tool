@@ -100,9 +100,19 @@ def find_problems(db: Session) -> list:
     kids = {r["sku"].split("_")[0] for r in out if "_" in r["sku"]}
     out = [r for r in out if r["sku"] not in kids]
     for r in out:
-        if "メイン画像" in r["why"] and "テキスト" in r["why"]:
+        if _is_image(r["why"]):
             r["fix"] = _box_link(db, r["sku"])
     return out
+
+
+# LINEでの見せ方。kind は「知らせ済み」の控えに使うので、変えると全部鳴り直す
+SHOW = {"検索対象外": "検索に出ていません",
+        "出品に問題": "Amazonから指摘あり",
+        "検索に出せません（在庫なし）": "このままだと検索に出ません（在庫はまだなし）"}
+
+
+def _is_image(why: str) -> bool:
+    return "メイン画像" in why and "テキスト" in why
 
 
 def _box_link(db: Session, sku: str) -> str:
@@ -117,18 +127,25 @@ def _box_link(db: Session, sku: str) -> str:
 
 
 def _text(rows: list) -> str:
+    # 「出品が止まっています」「差し止め」は、アカウントが止まったように読めて
+    # 心臓に悪いので使わない（2026-12-25）。何を直すのかを見出しに書く
     from app.services import line_links
-    lines = ["⚠️ Amazonの出品が止まっています", ""]
+    img = all(_is_image(r["why"]) for r in rows)
+    head = "メイン画像の直しが必要な商品" if img else "Amazonで直しが必要な商品"
+    lines = [f"🔧 {head}（{len(rows)}件）",
+             "商品ごとの指摘です。アカウント停止のお知らせではありません。", ""]
     for r in rows[:8]:
-        lines.append(f"・{r['name']}（{r['sku']}）　{r['kind']}")
-        if r["why"]:
-            lines.append(f"　{r['why'][:70]}")
+        lines.append(f"・{r['name']}（{r['sku']}）　{SHOW.get(r['kind'], r['kind'])}")
+        if _is_image(r["why"]):
+            lines.append("　メイン画像に文字やロゴがある、という指摘です")
+        elif r["why"]:
+            lines.append(f"　{r['why'].replace('差し止め', '検索対象外')[:70]}")
         lines.append("　" + line_links.seller(r["sku"]))
         if r.get("fix"):
             lines.append("　▼画像の作り直しを頼む　" + r["fix"])
     if len(rows) > 8:
         lines.append(f"・ほか{len(rows) - 8}件")
-    lines += ["", "検索対象外になると検索に出ず、広告も出せません。",
+    lines += ["", "直るまで、この商品は検索に出ず、広告も出せないことがあります。",
               "セラーセントラルの「出品情報の検索対象外に関する問題を修正する」"
               "から直してください。"]
     return "\n".join(lines)
