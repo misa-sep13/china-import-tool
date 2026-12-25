@@ -107,6 +107,42 @@ def _mains(db: Session, row: AmazonListing) -> dict:
     return {ii.base_of(i.file_name or ""): i for i in use}
 
 
+def is_reply(db: Session, f: dict) -> bool:
+    """箱型や白抜きを頼んだあとに届いた、1枚だけの画像か。
+
+    直しの番号が付かない新しい名前（a025_c.jpg）で届くことがある（2026-12-25）。
+    """
+    from app.services import image_intake as ii
+    n = f.get("filename") or ""
+    if not ii.mark_of(n).isalpha():
+        return False
+    for sku, v in _load(db).items():
+        if ii.norm(sku) == ii.norm(n):
+            return int(f.get("upload_time") or 0) >= float(v.get("at") or 0)
+    return False
+
+
+def as_main(db: Session, sku: str, files: list) -> list:
+    """1色の商品に新しい名前で届いた1枚は、メイン画像の直し版として扱う。
+
+    色が複数あると、どの色のものか名前では決められないので触らない。
+    """
+    from app.services import image_intake as ii
+    row = ii.find_listing(db, sku)
+    if (row is None or len(files) != 1 or not state(db, row.parent_sku)
+            or not ii.mark_of(files[0][0]).isalpha() or len(ii._kids(db, row.id)) != 1):
+        return files
+    name, blob = files[0]
+    have = {ii.base_of(x or "") for (x,) in db.query(AmazonListingImage.file_name)
+            .filter(AmazonListingImage.listing_id == row.id).all()}
+    mains = _mains(db, row)
+    if ii.base_of(name) in have or len(mains) != 1:
+        return files
+    stem = (row.parent_sku or sku).lower()
+    mark = ii.mark_of(next(iter(mains.values())).file_name or "")
+    return [(f"{stem}_{mark}-2.{name.rsplit('.', 1)[-1]}", blob)]
+
+
 def auto(db: Session, d: ImageDelivery) -> bool:
     """頼んでいた箱型なら、差し替えて送る。迷うものは送らず False（人が見る）。"""
     from app.services import image_intake as ii, secretary_line

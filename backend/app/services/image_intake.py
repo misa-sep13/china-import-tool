@@ -298,7 +298,7 @@ def _notify(d: ImageDelivery, n: int, name: str, warn: list) -> None:
 
 def scan(db: Session) -> int:
     """新しく届いたものを取り込む。取り込んだ件数を返す。"""
-    from app.services import chatwork
+    from app.services import box_image, chatwork
     if not chatwork.is_configured():
         return 0
     known = set()
@@ -319,7 +319,7 @@ def scan(db: Session) -> int:
             sku = _SKU.match(name).group(1)
             if name.lower().endswith(".zip"):
                 jobs.append((sku, name, [f], "full"))
-            elif _is_fix(name):
+            elif _is_fix(name) or box_image.is_reply(db, f):
                 fixes.setdefault(norm(sku), (sku, []))[1].append(f)
         jobs += [(sku, "、".join(f["filename"] for f in fs), fs, "fix")
                  for sku, fs in fixes.values()]
@@ -332,9 +332,10 @@ def scan(db: Session) -> int:
                     files += unzip(b) if kind == "full" else [(f["filename"], b)]
                 if not files:
                     raise ValueError("画像が入っていません")
+                if kind == "fix":
+                    files = box_image.as_main(db, sku, files)
                 d = take(db, sku, name, ids, files, kind)
                 n += 1
-                from app.services import box_image
                 try:
                     if box_image.auto(db, d):
                         continue
