@@ -22,7 +22,10 @@ import re
 import httpx
 
 ANTHROPIC_URL = "https://api.anthropic.com/v1/messages"
-DEFAULT_MODEL = "claude-sonnet-5"
+# 5.6は既定の考える深さが medium。5は high だったので、
+# 黙って上げ替えると読み落としが増えかねない。high を明示する
+DEFAULT_MODEL = "claude-sonnet-5-6"
+EFFORT = "high"
 
 # 画像の長辺の目安。これ以上大きくしても読みは良くならず、送る量と
 # Renderのメモリ（512MB）だけが増える
@@ -141,7 +144,9 @@ async def read_permit(pdf: bytes) -> dict:
     jpeg = page_image(pdf)
     payload = {
         "model": _model(),
-        "max_tokens": 1000,
+        "output_config": {"effort": EFFORT},
+        # 考えたぶんも枠を食う。1000だと数字を書き出す前に切れることがある
+        "max_tokens": 3000,
         "messages": [{"role": "user", "content": [
             {"type": "image", "source": {
                 "type": "base64", "media_type": "image/jpeg",
@@ -157,7 +162,12 @@ async def read_permit(pdf: bytes) -> dict:
         raise RuntimeError(f"読み取りに失敗しました（{res.status_code}）: "
                            f"{res.text[:300]}")
 
-    text = "".join(b.get("text", "") for b in res.json().get("content", [])
+    body = res.json()
+    # 枠を使い切って切れたものを読めたことにしない。
+    # 途中で切れたJSONを読むと、税額が0のまま通ってしまう
+    if body.get("stop_reason") == "max_tokens":
+        raise RuntimeError("読み取りが途中で終わりました。もう一度お試しください")
+    text = "".join(b.get("text", "") for b in body.get("content", [])
                    if b.get("type") == "text")
     raw = _json_block(text)
 

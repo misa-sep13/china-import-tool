@@ -14,7 +14,10 @@ from typing import Optional
 import httpx
 
 ANTHROPIC_URL = "https://api.anthropic.com/v1/messages"
-DEFAULT_MODEL = "claude-sonnet-5"
+# 5.6は既定の考える深さが medium。5は high だったので、
+# 黙って上げ替えると文章の質が落ちる。high を明示して今までどおりにする
+DEFAULT_MODEL = "claude-sonnet-5-6"
+EFFORT = "high"
 # 楽天の商品名は255文字まで。余裕を持たせて上限を指示する
 TITLE_MAX = 120
 
@@ -166,6 +169,7 @@ async def generate(draft: dict, kind: str = "both", photos: list | None = None) 
     content.append({"type": "text", "text": prompt})
     payload = {
         "model": _model(),
+        "output_config": {"effort": EFFORT},
         # 写真を見て書くぶん、文章が長くなる。狭いままだと途中で切れる
         "max_tokens": 3000 if pics else 2000,
         "messages": [{"role": "user", "content": content}],
@@ -181,6 +185,10 @@ async def generate(draft: dict, kind: str = "both", photos: list | None = None) 
         raise RuntimeError(f"生成に失敗しました（{res.status_code}）: {res.text[:300]}")
 
     data = res.json()
+    # 枠を使い切って切れたものを、書けたことにしない。
+    # 途中で切れた説明文がそのまま商品ページに入ってしまう
+    if data.get("stop_reason") == "max_tokens":
+        raise RuntimeError("文章が長く、途中で切れました。もう一度お試しください")
     text = "".join(b.get("text", "") for b in data.get("content", []) if b.get("type") == "text").strip()
     return {"prompt": prompt, "output": text, "model": payload["model"],
             "photos": len(pics)}

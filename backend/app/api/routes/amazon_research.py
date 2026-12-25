@@ -1233,10 +1233,14 @@ async def keywords_ai(body: KwGenIn):
     )
 
     payload = {
-        "model": "claude-sonnet-5",   # 語選びは質が効くので軽量モデルにしない
+        # 語選びは質が効くので軽量モデルにしない。
+        # 5.6は既定の考える深さが medium。5は high だったので明示する
+        "model": "claude-sonnet-5-6",
+        "output_config": {"effort": "high"},
         # 500バイトぶんの語＋説明用15語。途中で切れると
-        # JSONが閉じず「読めませんでした」になるので余裕を持たせる
-        "max_tokens": 4000,
+        # JSONが閉じず「読めませんでした」になるので余裕を持たせる。
+        # 考えたぶんもこの枠を食うので、effort high なら広めに要る
+        "max_tokens": 8000,
         "messages": [{"role": "user", "content": prompt}],
     }
     headers = {"x-api-key": os.environ.get("ANTHROPIC_API_KEY", ""),
@@ -1250,6 +1254,11 @@ async def keywords_ai(body: KwGenIn):
                 "error": f"AIの呼び出しに失敗しました（{res.status_code}）: {res.text[:200]}"}
 
     body_json = res.json()
+    # 枠を使い切って切れたものを読まない。閉じていないJSONを
+    # 読むと「読めませんでした」としか出ず、理由が分からない
+    if body_json.get("stop_reason") == "max_tokens":
+        return {"ok": False,
+                "error": "語が多く、途中で切れました。もう一度お試しください"}
     text = "".join(b.get("text", "") for b in body_json.get("content", [])
                    if b.get("type") == "text").strip()
     if not text:
