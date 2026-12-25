@@ -86,6 +86,8 @@ function DraftRow({ draft, open, onToggle, onChanged, genEnabled }) {
   const [saving, setSaving] = useState(false)
   const [generating, setGenerating] = useState('')
   const [genError, setGenError] = useState('')
+  // 直前の生成が、写真を何枚見て書いたか。null＝まだ生成していない
+  const [genPhotos, setGenPhotos] = useState(null)
   const [history, setHistory] = useState(null)
 
   useEffect(() => { setForm(draft) }, [draft])
@@ -117,6 +119,7 @@ function DraftRow({ draft, open, onToggle, onChanged, genEnabled }) {
   const generate = async (kind) => {
     setGenerating(kind)
     setGenError('')
+    setGenPhotos(null)
     try {
       // 入力したものを先に保存する。生成はサーバー側のドラフトを材料に
       // するので、保存しないまま押すと空の状態で作られてしまう
@@ -124,6 +127,10 @@ function DraftRow({ draft, open, onToggle, onChanged, genEnabled }) {
 
       const res = await api.post(`/product-drafts/${draft.id}/generate`, { kind, apply: true })
       const g = res.data.generated || {}
+      // 何枚の写真を見て書いたかを残す。外注さんの写真は説明文より
+      // あとに届くので、最初は0枚のことが多い。届いてからもう一度
+      // 押せば実物を見た文章になる、と気づけるようにする
+      setGenPhotos(res.data.photos ?? 0)
       setForm(p => ({
         ...p,
         rakuten_title: g.title ?? p.rakuten_title,
@@ -218,6 +225,18 @@ function DraftRow({ draft, open, onToggle, onChanged, genEnabled }) {
             genEnabled={genEnabled} generating={generating}
             onGenerate={() => generate('material')} />
           {genError && <div style={{ color: '#dc2626', fontSize: 12, marginTop: 6 }}>{genError}</div>}
+          {genPhotos !== null && !genError && (
+            genPhotos > 0 ? (
+              <div style={{ color: '#16a34a', fontSize: 12, marginTop: 6 }}>
+                📷 実物の写真{genPhotos}枚を見て書きました
+              </div>
+            ) : (
+              <div style={{ color: '#b45309', fontSize: 12, marginTop: 6 }}>
+                写真がまだ無いので、文字だけで書きました。
+                外注さんの写真が届いたらもう一度押すと、実物を見た文章になります
+              </div>
+            )
+          )}
 
           <ImageEditor draftId={draft.id} label={label} btnSmall={btnSmall} />
 

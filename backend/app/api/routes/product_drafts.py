@@ -255,6 +255,30 @@ def delete_draft(draft_id: int, db: Session = Depends(get_db)):
     return {"ok": True}
 
 
+def _photos_for_ai(db: Session, draft_id: int) -> list:
+    """生成に渡す写真。並び順の先頭から数枚だけ、縮めて渡す。
+
+    1枚目がメインなので、先頭から取れば商品の全体が入る。
+    大きいまま渡すと重く、高くつくので縮める。
+    読めない画像は黙って飛ばす（生成そのものは止めない）。
+    """
+    import base64
+    rows = (db.query(ProductDraftImage)
+            .filter(ProductDraftImage.draft_id == draft_id)
+            .order_by(ProductDraftImage.sort_order, ProductDraftImage.id)
+            .limit(copywriter.MAX_PHOTOS).all())
+    out = []
+    for r in rows:
+        if not r.data:
+            continue
+        try:
+            out.append({"mime": "image/jpeg",
+                        "b64": copywriter.shrink(base64.b64decode(r.data))})
+        except Exception:
+            continue
+    return out
+
+
 class GenerateIn(BaseModel):
     kind: str = "both"          # title / description / both
     apply: bool = False          # 生成結果をそのままドラフトへ反映するか
@@ -271,8 +295,13 @@ async def generate_copy(draft_id: int, data: GenerateIn, db: Session = Depends(g
         raise HTTPException(
             400, "kind は title / description / both / material のいずれかです")
 
+    # 届いている実物写真を一緒に渡す。外注さんの写真は説明文より
+    # あとに届くので、最初に作るときは空のことが多い。届いてから
+    # もう一度作ると、写真を見た文章になる
+    photos = _photos_for_ai(db, d.id)
+
     try:
-        res = await copywriter.generate(_dict(d), data.kind)
+        res = await copywriter.generate(_dict(d), data.kind, photos=photos)
     except RuntimeError as e:
         raise HTTPException(502, str(e))
 
@@ -325,6 +354,9 @@ async def generate_copy(draft_id: int, data: GenerateIn, db: Session = Depends(g
     db.commit()
     db.refresh(d)
     return {"generated": parts, "raw": res["output"], "model": res["model"],
+            # 何枚の写真を見て書いたか。0なら文字だけで書いている。
+            # 画面に出さないと、写真が効いているのか分からない
+            "photos": res.get("photos", 0),
             "applied": data.apply, "draft": _dict(d)}
 
 

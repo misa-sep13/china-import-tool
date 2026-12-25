@@ -38,8 +38,31 @@ def _variant_text(draft: dict) -> str:
     return f"{axis}: " + "、".join(labels)
 
 
-def build_prompt(draft: dict, kind: str) -> str:
-    """生成用のプロンプトを組み立てる。履歴に残すので関数として分けている。"""
+# 写真は1回に何枚まで渡すか。外注さんから届くのは9枚ほどだが、
+# メイン・全体・使用例が分かれば書ける。多く渡すほど高く・遅くなる
+MAX_PHOTOS = 5
+# 渡す前に縮める大きさ。長辺これだけあれば、素材の質感や
+# ファスナー・ポケットの有無は読み取れる
+PHOTO_PX = 1200
+
+
+def shrink(blob: bytes, px: int = PHOTO_PX) -> str:
+    """写真をJPEGに縮めてbase64にする。大きいまま送ると重く、高くなる。"""
+    import base64
+    import io as _io
+    from PIL import Image
+    im = Image.open(_io.BytesIO(blob)).convert("RGB")
+    im.thumbnail((px, px))
+    b = _io.BytesIO()
+    im.save(b, format="JPEG", quality=80)
+    return base64.b64encode(b.getvalue()).decode()
+
+
+def build_prompt(draft: dict, kind: str, photos: int = 0) -> str:
+    """生成用のプロンプトを組み立てる。履歴に残すので関数として分けている。
+
+    photos は一緒に渡す写真の枚数。0 なら今までどおり文字だけ。
+    """
     own = [
         f"SKU: {draft.get('sku') or '(未設定)'}",
         f"自社で付けたい商品名の案: {draft.get('rakuten_title') or '(未設定)'}",
@@ -97,6 +120,17 @@ def build_prompt(draft: dict, kind: str) -> str:
             'JSONで {"title": "...", "description": "..."} の形式のみ出力してください。'
         )
 
+    # 写真を渡すときだけ、見て書いてよいと伝える。渡していないのに
+    # この文を入れると、見えていないものを書き始める
+    eyes = (
+        f"この依頼には実物の写真を{photos}枚添えています。"
+        "写真に写っているものを一番確かな情報として扱ってください。\n"
+        "写真から読み取れること（形・色味・質感・ファスナーやポケットの"
+        "有無・付属品・自立するかなど）は、具体的に書いてかまいません。\n"
+        "ただし写真から確実に分からない素材名・寸法・重さ・容量は、"
+        "ほかの情報で確認できないかぎり書かないでください。\n\n"
+    ) if photos else ""
+
     return (
         "あなたは楽天市場の店舗運営者向けに商品ページの文章を書くアシスタントです。\n"
         "ライバル商品の説明文は参考情報です。表現をそのまま書き写さず、"
@@ -105,13 +139,14 @@ def build_prompt(draft: dict, kind: str) -> str:
         "とくに「この商品について（自分で書いたもの）」は、実際に商品を"
         "見ている人が書いた一番確かな情報です。ライバルの説明と食い違う"
         "ときは、こちらを正としてください。\n\n"
+        + eyes +
         "## 自社の商品情報\n" + "\n".join(own) + "\n\n"
         "## 参考（ライバル商品）\n" + "\n".join(rival) + "\n\n"
         "## 依頼\n" + task
     )
 
 
-async def generate(draft: dict, kind: str = "both") -> dict:
+async def generate(draft: dict, kind: str = "both", photos: list | None = None) -> dict:
     """生成して {"prompt", "output", "model"} を返す。"""
     api_key = os.environ.get("ANTHROPIC_API_KEY")
     if not api_key:
@@ -119,11 +154,21 @@ async def generate(draft: dict, kind: str = "both") -> dict:
             "ANTHROPIC_API_KEY が未設定です。Renderの環境変数に設定してください。"
         )
 
-    prompt = build_prompt(draft, kind)
+    # 写真は {"mime": "image/jpeg", "b64": "..."} の並び。
+    # 外注さんの写真は説明文より必ずあとに届くので、最初に作るときは
+    # 空のことが多い。届いてからもう一度作れば、実物を見た文章になる
+    pics = [x for x in (photos or []) if x.get("b64")][:MAX_PHOTOS]
+    prompt = build_prompt(draft, kind, photos=len(pics))
+    content = [{"type": "image",
+                "source": {"type": "base64",
+                           "media_type": x.get("mime") or "image/jpeg",
+                           "data": x["b64"]}} for x in pics]
+    content.append({"type": "text", "text": prompt})
     payload = {
         "model": _model(),
-        "max_tokens": 2000,
-        "messages": [{"role": "user", "content": prompt}],
+        # 写真を見て書くぶん、文章が長くなる。狭いままだと途中で切れる
+        "max_tokens": 3000 if pics else 2000,
+        "messages": [{"role": "user", "content": content}],
     }
     headers = {
         "x-api-key": api_key,
@@ -137,7 +182,8 @@ async def generate(draft: dict, kind: str = "both") -> dict:
 
     data = res.json()
     text = "".join(b.get("text", "") for b in data.get("content", []) if b.get("type") == "text").strip()
-    return {"prompt": prompt, "output": text, "model": payload["model"]}
+    return {"prompt": prompt, "output": text, "model": payload["model"],
+            "photos": len(pics)}
 
 
 # 情報が足りないとAIが断ることがある。その文をそのまま商品名として
