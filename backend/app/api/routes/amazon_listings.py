@@ -4378,6 +4378,7 @@ def set_price(body: PriceIn, db: Session = Depends(get_db)):
 class BulletsIn(BaseModel):
     sku: str
     bullets: list
+    description: str = ""      # 入れたときだけ商品説明文も差し替える
     validate_only: bool = True
 
 
@@ -4389,7 +4390,8 @@ def set_bullets(body: BulletsIn):
     if not sku:
         raise HTTPException(400, "SKUがありません")
     return patch_listing_bullets(sku, body.bullets,
-                                 validate_only=body.validate_only)
+                                 validate_only=body.validate_only,
+                                 description=(body.description or "").strip())
 
 
 @router.get("/variation-check")

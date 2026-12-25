@@ -2870,8 +2870,9 @@ def patch_listing_price(sku: str, price: int, validate_only: bool = False) -> di
 
 
 def patch_listing_bullets(sku: str, bullets: list,
-                          validate_only: bool = False) -> dict:
-    """出品中の箇条書きだけを差し替える。
+                          validate_only: bool = False,
+                          description: str = "") -> dict:
+    """出品中の箇条書きだけを差し替える。description を渡すと商品説明文も一緒に。
 
     PATCH なので、名前・価格・画像は触らない。
     Amazonは箇条書き5つまで。1つ500文字までを目安にする。
@@ -2899,7 +2900,11 @@ def patch_listing_bullets(sku: str, bullets: list,
         "productType": ptype,
         "patches": [{"op": "replace",
                      "path": "/attributes/bullet_point",
-                     "value": vals}],
+                     "value": vals}]
+        + ([{"op": "replace",
+             "path": "/attributes/product_description",
+             "value": [{"value": description, "language_tag": "ja_JP",
+                        "marketplace_id": _RESEARCH_MP}]}] if description else []),
     }, ensure_ascii=False).encode()
     req = urllib.request.Request(url, data=body, method="PATCH", headers={
         "x-amz-access-token": token,
