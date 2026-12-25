@@ -1,5 +1,6 @@
 """FBA宛の便を、LINEのリンクからAmazonへ送る画面の口。"""
 from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException
+from pydantic import BaseModel
 from sqlalchemy.orm import Session
 
 from app.core.database import get_db
@@ -16,12 +17,26 @@ def get_(sid: int, db: Session = Depends(get_db)):
         raise HTTPException(400, str(e))
 
 
-@router.post("/{sid:int}")
-def start(sid: int, tasks: BackgroundTasks, sn: str = "", db: Session = Depends(get_db)):
+class BoxIn(BaseModel):
+    box_of: dict = {}          # 画面で直した {SKU: {箱番号: 個数}}
+    sn: str = ""
+
+
+@router.post("/{sid:int}/check")
+def check(sid: int, body: BoxIn, db: Session = Depends(get_db)):
+    """箱ごとの数を直して、中身を確かめ直す（Amazonには何もしない）。"""
     try:
-        jid = ship_go.start(db, sid)
+        return ship_go.view(db, sid, body.box_of)
+    except (ValueError, TypeError) as e:
+        raise HTTPException(400, str(e))
+
+
+@router.post("/{sid:int}")
+def start(sid: int, body: BoxIn, tasks: BackgroundTasks, db: Session = Depends(get_db)):
+    try:
+        jid = ship_go.start(db, sid, body.box_of)
     except ValueError as e:
         raise HTTPException(400, str(e))
     if jid:
-        tasks.add_task(ship_go.run, jid, sid, sn)
+        tasks.add_task(ship_go.run, jid, sid, body.sn)
     return {"ok": True}

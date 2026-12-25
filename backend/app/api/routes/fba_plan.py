@@ -1820,7 +1820,8 @@ def _ship_all_items(sid: int, db: Session, qty_override: Optional[dict] = None,
     box_override は {SKU: 箱番号}。タオタロウが箱番号を入れ忘れると、
     2箱あるのに全部が箱1に入った形で出てくる（便729102）。そのまま送ると
     1箱ぶんのラベルしか出ず、もう1箱が受領されない。どの箱に入っているかを
-    こちらで指定して直す。
+    こちらで指定して直す。{SKU: {箱番号: 個数}} なら、箱ごとの数をそのまま入れる
+    （同じ商品が2箱に分かれている便・数を減らしてもらった便）。
     """
     import copy
     packed = packing(sid, "auto", db)
@@ -1830,6 +1831,22 @@ def _ship_all_items(sid: int, db: Session, qty_override: Optional[dict] = None,
     # 箱の入れ替えを先にする（数を直すのは、どの箱に何があるかが
     # 決まってからのほうが素直）
     for sku, bno in (box_override or {}).items():
+        if isinstance(bno, dict):
+            rows = [it for b in boxes for it in (b.get("items") or [])
+                    if (it.get("sku") or "") == sku]
+            nums = {str(k): int(v or 0) for k, v in bno.items()}
+            lost = [k for k, v in nums.items() if v > 0
+                    and not any(str(b.get("box_no")) == k for b in boxes)]
+            if not rows or lost or min(nums.values(), default=0) < 0:
+                override_problems.append(f"{sku} の箱ごとの数を入れられません")
+                continue
+            for b in boxes:
+                b["items"] = [it for it in (b.get("items") or [])
+                              if (it.get("sku") or "") != sku]
+                n = nums.get(str(b.get("box_no")), 0)
+                if n:
+                    b["items"].append({**rows[0], "units": n, "qty": n})
+            continue
         try:
             bno = int(bno)
         except (TypeError, ValueError):

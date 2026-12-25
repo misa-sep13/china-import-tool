@@ -45,20 +45,25 @@ def link(sid) -> str:
     return line_links.app(f"ship-go?sid={sid}")
 
 
-def contents(db: Session, sid: int) -> dict:
+def contents(db: Session, sid: int, box_of: dict = None) -> dict:
     """何をいくつ・何箱で送るかと、見つかった問題。Amazonには何もしない。"""
     from app.api.routes import fba_plan as fp
-    p = fp.ship_all_preview(fp.ShipAllIn(sid=sid, ready_date=_tomorrow()), db)
+    p = fp.ship_all_preview(fp.ShipAllIn(sid=sid, ready_date=_tomorrow(), box_of=box_of), db)
     problems = list(p["problems"])
-    # 箱が2つあるのに片方が空＝タオタロウが箱番号を入れ忘れた便（729102）。
-    # そのまま送ると、1箱ぶんが受領されない
+    # 箱が2つあるのに片方が空＝OCSの便（729102）。タオタロウのシステムに箱分けが
+    # 入らず、全部が箱1で来る。そのまま送ると、1箱ぶんが受領されない
     empty = [str(b["box_no"]) for b in p["boxes"] if not b["items"]]
     if empty:
-        problems.append(f"箱{'・'.join(empty)}の中身が空です（タオタロウが箱番号を入れ忘れた"
-                        "ときに起きます）。どの箱に入っているかを、納品プランの画面で直してください")
+        problems.append(f"箱{'・'.join(empty)}の中身が空です（OCSの便は、全部が箱1に入った形で"
+                        "届きます）。インボイスの写真を見て、箱ごとの数を入れてください")
     notes = [f"{u.get('out_id') or u.get('name_cn') or '名前なし'}（{u.get('qty')}個）は"
              "どの箱に入っているか分かりません。この数はAmazonに送る数に入っていません"
              for u in p.get("unassigned") or []]
+    # 「○○は30個にしてください」と頼んでも、タオタロウの数は注文のまま変わらない
+    remark = taotaro._remark_of(taotaro.get_send_order(sid, raw=True))
+    if remark:
+        notes.append(f"備考：{str(remark).strip()}\n"
+                     "数を変えてもらった商品があれば、実際に入っている数に直してください")
     return {"items": p["items"], "units": p["units"], "box_count": p["box_count"],
             "boxes": p["boxes"], "problems": problems, "notes": notes, "sent": p["sent_plan"]}
 
@@ -182,7 +187,8 @@ def _labels(plan_id: str) -> list:
     return out
 
 
-def view(db: Session, sid: int) -> dict:
+def view(db: Session, sid: int, box_of: dict = None) -> dict:
+    """box_of は画面で直した {SKU: {箱番号: 個数}}。無ければ、前に送ろうとしたときのもの。"""
     from app.api.routes import fba_plan as fp
     x = taotaro.get_send_order(sid, raw=True)
     if taotaro.destination(x) != "fba":
@@ -201,7 +207,8 @@ def view(db: Session, sid: int) -> dict:
         return {**out, "phase": "void"}
     ready = bool(taotaro.send_order_boxes(sid).get("boxes_ready"))
     if ready:
-        out.update(contents(db, sid))
+        box_of = run.get("box_of") if box_of is None else box_of
+        out.update(contents(db, sid, box_of), box_of=box_of or {})
     if state == 7:
         money, shown = _money()
         return {**out, "phase": "pay", "balance": shown, "short": _short(out["total"], money)}
@@ -210,10 +217,10 @@ def view(db: Session, sid: int) -> dict:
     return {**out, "phase": "ready"}
 
 
-def start(db: Session, sid: int) -> str:
+def start(db: Session, sid: int, box_of: dict = None) -> str:
     """押されたら始める。始める直前に、支払いと中身をもう一度確かめる。"""
     from app.api.routes import fba_plan as fp
-    v = view(db, sid)
+    v = view(db, sid, box_of)
     if v["phase"] == "running":
         return ""
     if v["phase"] != "ready":
@@ -228,14 +235,16 @@ def start(db: Session, sid: int) -> str:
             return ""
         fp._jobs[jid] = {"status": "running", "result": None, "error": None, "steps": [],
                          "started_at": time.time(), "sid": sid}
-    _save_run(db, sid)
+    _save_run(db, sid, box_of=v["box_of"])
     return jid
 
 
 def run(jid: str, sid: int, sn: str = "") -> None:
     from app.api.routes import fba_plan as fp
     from app.core.database import SessionLocal
-    fp._run_ship_all(jid, sid, _tomorrow())
+    with SessionLocal() as db:
+        box_of = (_state(db)["run"].get(str(sid)) or {}).get("box_of")
+    fp._run_ship_all(jid, sid, _tomorrow(), None, box_of)
     j = fp.ship_all_status(jid)
     with SessionLocal() as db:
         if j["status"] == "done":
@@ -248,7 +257,7 @@ def run(jid: str, sid: int, sn: str = "") -> None:
             lines += ["", "輸送箱ラベルを開いて、WeChatでタオタロウへ送ってください。",
                       "", "▼輸送箱ラベルを開く", link(sid)]
         else:
-            _save_run(db, sid, error=j["error"] or "途中で止まりました")
+            _save_run(db, sid, error=j["error"] or "途中で止まりました", box_of=box_of)
             lines = ["⚠️ Amazonへ送る途中で止まりました", f"配送依頼 {sn or sid}",
                      f"{j['error'] or '理由は分かりません'}"[:600]]
             if j["steps"]:
