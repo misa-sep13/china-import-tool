@@ -3103,6 +3103,55 @@ if(FIREBASE_CONFIG.databaseURL){
     if(pulled) render();
   }
 
+  // ---- クロコの下調べ（候補に付いていた、選んだ理由・レビューの声・差別化の案） ----
+  // シートに入れたときに消えていた（2026-12-26）。商品備考に写すと画像外注の
+  // 指示書や商品マスタの備考にまで流れるので、シートには書かず、表の下に出すだけにする。
+  const crocoFound = {};          // ASIN → 候補
+  let crocoFoundReady = null;
+  function loadCrocoFound(){
+    if(crocoFoundReady) return crocoFoundReady;
+    if(!API_BASE) return Promise.resolve();
+    crocoFoundReady = fetch(API_BASE + '/amazon-research/candidates?status=taken&limit=2000',
+      {cache:'no-store', headers: apiHeaders()})
+      .then(r => { if(!r.ok) throw new Error(r.status); return r.json(); })
+      .then(j => (j.items || []).forEach(c => { crocoFound[c.asin] = c; }))
+      .catch(() => { crocoFoundReady = null; });   // 読めなくてもシートは使える
+    return crocoFoundReady;
+  }
+  function crocoFoundOf(row){
+    return crocoFound[((row && row.asin) || '').trim().toUpperCase()] || null;
+  }
+  function crocoFoundPanel(research){
+    const box = el('div');
+    const draw = () => {
+      box.textContent = '';
+      (research.rows || []).forEach(row => {
+        const c = crocoFoundOf(row);
+        if(!c || (!c.summary && !(c.notes || []).length)) return;
+        const d = document.createElement('details');
+        // 仕入れ先を探している間だけ開いておく。単価が入ったら精査の結果のほうを見る
+        d.open = !(row.parts || []).some(p => p && has(p.price));
+        d.style.cssText = 'border:1px solid #dbe3f0;background:#f8fafc;border-radius:8px;padding:8px 12px;margin:8px 0;font-size:13px;line-height:1.8';
+        const sm = document.createElement('summary');
+        sm.style.cssText = 'cursor:pointer;font-weight:700';
+        sm.textContent = '🤖 クロコの下調べ' + ((research.rows || []).length > 1 ? '（' + c.asin + '）' : '');
+        d.appendChild(sm);
+        if(c.summary) d.appendChild(el('div', null, c.summary));
+        (c.notes || []).forEach(n => d.appendChild(el('div', null, '・' + n)));
+        const foot = el('div', null, '検索語「' + (c.keyword || '—') + '」'
+          + (c.volume ? '（週' + c.volume.toLocaleString('ja-JP') + '回）' : '')
+          + (c.same_count != null ? '　1ページ目の同じ形 ' + c.same_count + '件' : '')
+          + (has(row.monthlySales) ? '' : '　月間販売個数：検索ページで確認できなかったため空欄です'));
+        foot.style.cssText = 'font-size:12px;color:#64748b';
+        d.appendChild(foot);
+        box.appendChild(d);
+      });
+    };
+    draw();
+    loadCrocoFound().then(draw);
+    return box;
+  }
+
   // 表の1行ぶん（販売数・寸法・原価試算・勝てる要素など）をプロンプト用の文章にする。
   // 数字の丸め方はシートの表示に合わせる。空欄の項目は載せない。
   function sheetInfoText(row){
@@ -3144,6 +3193,8 @@ if(FIREBASE_CONFIG.databaseURL){
     if(row.winningFactorsCustom) factors.push(row.winningFactorsCustom);
     if(factors.length) lines.push('勝てる要素（リサーチ担当の見立て）: ' + factors.join('、'));
     if(row.note) lines.push('商品備考: ' + row.note);
+    const cf = crocoFoundOf(row);
+    if(cf && (cf.notes || []).length) lines.push('クロコの下調べ: ' + cf.notes.join(' ／ '));
     return lines.join('\n');
   }
 
@@ -13193,6 +13244,7 @@ if(FIREBASE_CONFIG.databaseURL){
     foot.appendChild(addRow);
     foot.appendChild(buildSpImportUI(research));
     box.appendChild(foot);
+    box.appendChild(crocoFoundPanel(research));
 
     const pList = buildListingPanel(research), pReg = buildRegisterPanel(research);
     box.appendChild(buildAnalyzePanel(research));
@@ -14130,6 +14182,7 @@ if(FIREBASE_CONFIG.databaseURL){
       if(c.reviews != null) dst.reviewCount = c.reviews;
       if(c.rating != null) dst.reviewRate = c.rating;
       if(c.price != null) dst.price = c.price;
+      crocoFound[c.asin] = c;
       const res = defaultResearch();
       res.title = (c.title || '').slice(0, 40) || 'クロコの候補';
       res.rows = [dst];
