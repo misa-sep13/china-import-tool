@@ -1535,6 +1535,32 @@ def ads_auto_launch(asin: str, body: AdsLaunchIn):
         db.close()
 
 
+class AdsStartByIn(BaseModel):
+    on: str       # この日までにレビューが付かなければ始める（YYYY-MM-DD）
+    until: str    # うまくいかないとき、この日までやり直す
+    why: str = ""
+
+
+@router.post("/auto/{asin}/start-by")
+def ads_auto_start_by(asin: str, body: AdsStartByIn):
+    from datetime import date
+    from app.models.ads_auto import AdsLaunch
+    from app.services.ads_auto_launch import DONE, reserve
+    try:
+        if date.fromisoformat(body.on) > date.fromisoformat(body.until):
+            raise ValueError
+    except ValueError:
+        raise HTTPException(400, "日付が正しくありません")
+    db = SessionLocal()
+    try:
+        row = db.get(AdsLaunch, asin)
+        if not row or row.status in DONE:
+            raise HTTPException(400, "レビュー待ちの商品ではありません")
+        return {"ok": True, "sku": row.sku, **reserve(db, row, body.on, body.until, body.why)}
+    finally:
+        db.close()
+
+
 @router.post("/auto/{asin}/status")
 def ads_auto_set_status(asin: str, status: str = Query(...)):
     """手で状態を変える（レビューが付いた・広告を出さない・待ちに戻す）。"""

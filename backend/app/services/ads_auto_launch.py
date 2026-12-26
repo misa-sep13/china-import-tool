@@ -354,6 +354,50 @@ def _lines(db, rows: list) -> str:
     return "\n".join(out)
 
 
+# ── 「この日までにレビューが付かなければ始める」予約 ──────────
+# Amazon広告の特典（新しい商品を広告に出すと○円分もらえる）のように、
+# レビューを待っていると期限に間に合わない商品のためのもの。
+# {ASIN: {"on": "2027-01-05", "until": "2027-01-08", "why": "…"}}
+START_BY = "ads_start_by"
+
+
+def reserve(db, row: AdsLaunch, on: str, until: str, why: str = "") -> dict:
+    from app.services.reconcile_watch import _get, _set
+    d = _get(db, START_BY, {}) or {}
+    d[row.asin] = {"on": on, "until": until, "why": why}
+    _set(db, START_BY, d)
+    m, day = int(on[5:7]), int(on[8:10])
+    row.note = f"{m}月{day}日までにレビューが付かなければ、広告を始めます" + (f"（{why}）" if why else "")
+    db.commit()
+    return d[row.asin]
+
+
+def start_reserved(db, today: str) -> tuple:
+    """予約の日が来た商品の広告を始める。（始めた行, 失敗の文）を返す。
+
+    失敗したら、期限の日まで翌日の見回りでもう一度やる
+    （launch が今ある広告を先に見るので、二重には作らない）。
+    """
+    from app.services.reconcile_watch import _get, _set
+    d = _get(db, START_BY, {}) or {}
+    started, errors = [], []
+    for asin, v in list(d.items()):
+        row = db.get(AdsLaunch, asin)
+        if row is None or row.status in DONE or today > v["until"]:
+            d.pop(asin)          # もう始まった・やめた・期限切れ
+            continue
+        if today < v["on"]:
+            continue
+        try:
+            if launch(db, row, dry_run=False).get("launched"):
+                started.append((row, v))
+            d.pop(asin)
+        except Exception as e:
+            errors.append(f"・{row.sku}（{(row.name or '')[:15]}）：{e}")
+    _set(db, START_BY, d)
+    return started, errors
+
+
 def daily_tick(db, force: bool = False) -> dict:
     """1日1回。前回から20時間たっていなければ何もしない。"""
     conn = get_conn(db)
@@ -398,6 +442,14 @@ def daily_tick(db, force: bool = False) -> dict:
             row.notified_at = now
     db.commit()
 
+    reserved, errs = start_reserved(db, now.date().isoformat())
+    errors += [e for e in errs if e.split("（")[0] not in "\n".join(errors)]
+    if reserved:
+        _line("📣 Amazon広告を始めました（予約の日になったため。レビューはまだ0件です）\n"
+              + "\n".join(f"・{r.sku} {(r.name or '')[:25]}" + (f"\n　{v['why']}" if v.get("why") else "")
+                          for r, v in reserved)
+              + f"\n\nオート・1日{conn.daily_budget}円・入札{conn.default_bid}円・ダウンのみ")
+
     if launched:
         _line("📣 Amazon広告を始めました（レビューが付いたため）\n"
               + _lines(db, launched)
@@ -410,5 +462,5 @@ def daily_tick(db, force: bool = False) -> dict:
     if errors:
         _line("⚠️ Amazon広告を始められませんでした\n" + "\n".join(errors)
               + "\n\n広告の画面の「Vineのあとの広告」で「開始…」から、もう一度できます。")
-    return {"added": added, "reviewed": len(found), "launched": len(launched),
+    return {"added": added, "reviewed": len(found), "launched": len(launched), "reserved": len(reserved),
             "proposed": len(proposed), "errors": errors}
