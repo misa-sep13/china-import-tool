@@ -160,6 +160,15 @@
     });
     return out;
   }
+  // 商品名の下の「過去1か月で○点以上購入」。関連商品の欄にも同じ文が出るので、
+  // この商品の欄だけを見る。出ていなければ null
+  function readBought(doc) {
+    for (const e of doc.querySelectorAll('#socialProofingAsinFaceout_feature_div, [id^="social-proofing-faceout"]')) {
+      const m = txt(e).match(/過去\s*1\s*か月で\s*([\d,.]+)\s*(万|千)?\s*点以上購入/);
+      if (m) return Math.round(Number(m[1].replace(/,/g, "")) * (m[2] === "万" ? 10000 : m[2] === "千" ? 1000 : 1));
+    }
+    return null;
+  }
   async function readDp(asin) {
     await sleep(3000);
     // レビュー欄は下の方で後から出てくるので、少しずつ下へ
@@ -175,6 +184,7 @@
       histogram: readHistogram(document),
       summary: readSummary(document),
       critical_note: "",
+      bought: readBought(document), bought_checked: true,
     };
     let items = readReviews(document, false);
     // 画面の形を確かめる手がかり（レビュー関係の部品名だけ）
@@ -249,14 +259,17 @@
     if (!cfg.token) return;
     const here = kwOf(location.href);
     if (here.startsWith("dp:") && /^\/(.*\/)?dp\//.test(location.pathname)) {
+      let got = null;
       try {
-        const { items, meta } = await readDp(here.slice(3));
+        const { items, meta } = got = await readDp(here.slice(3));
         if (!items.length && !meta.summary) {
           throw new Error("レビューが読めませんでした（レビューが無いか、画面の形が変わったかもしれません）");
         }
         await post(cfg, "/api/amazon-serp/result", { keyword: here, items, total: meta.count, debug: [meta] });
       } catch (e) {
-        await post(cfg, "/api/amazon-serp/result", { keyword: here, items: [], error: String(e).slice(0, 300) });
+        // レビューが無い商品でも、月間販売個数は送る
+        await post(cfg, "/api/amazon-serp/result", { keyword: here, items: [], error: String(e).slice(0, 300),
+          debug: got && got.meta.title ? [got.meta] : null });
       }
     } else if (here && location.pathname === "/s") {
       await sleep(3500);   // あとから出てくる部分を待つ

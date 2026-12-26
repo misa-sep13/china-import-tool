@@ -203,6 +203,71 @@ def result(req: ResultIn, db: Session = Depends(get_db)):
     return {"ok": True, "count": len(req.items)}
 
 
+def _bought_of(db: Session, asin: str, now: datetime) -> dict:
+    """そのASINの「過去1か月で○点以上購入」。今まで読んだ検索ページと商品ページから探す。
+
+    state: found（数が分かった）/ none（商品ページを見たが、Amazonが数を出していない）
+           / waiting（読むのを待っている）/ unknown（まだ商品ページを見ていない）
+    """
+    since = now - timedelta(days=BOUGHT_DAYS)
+    dps = (db.query(AmazonSerp).filter(AmazonSerp.keyword == "dp:" + asin)
+           .order_by(AmazonSerp.id.desc()).limit(5).all())
+    aware = lambda t: t.replace(tzinfo=t.tzinfo or timezone.utc) if t else None
+    checked = None
+    for r in dps:
+        if not r.debug or not r.fetched_at or aware(r.fetched_at) < since:
+            continue
+        meta = (json.loads(r.debug) or [{}])[0] or {}
+        if meta.get("bought_checked"):
+            checked = r
+            if meta.get("bought"):
+                return {"state": "found", "bought": meta["bought"], "from": "商品ページ"}
+            break
+    rows = (db.query(AmazonSerp.items).filter(
+                AmazonSerp.status == "done", AmazonSerp.fetched_at >= since,
+                AmazonSerp.items.contains(asin), ~AmazonSerp.keyword.startswith("dp:"))
+            .order_by(AmazonSerp.id.desc()).limit(5).all())
+    for (items,) in rows:
+        for it in json.loads(items):
+            if (it or {}).get("asin") == asin and it.get("bought"):
+                return {"state": "found", "bought": it["bought"], "from": "検索ページ"}
+    if checked:
+        return {"state": "none", "bought": None}
+    if any(r.status == "pending" for r in dps):
+        return {"state": "waiting", "bought": None}
+    # 読めなかった・古い拡張だったときも、1日は頼み直さない（続けて読むと弾かれるため）
+    last = aware(dps[0].fetched_at) if dps else None
+    return {"state": "unknown", "bought": None,
+            "ask": not last or now - last > timedelta(hours=24)}
+
+
+BOUGHT_DAYS = 30
+BOUGHT_ASK_MAX = 5    # 1回に頼む数
+
+
+class BoughtIn(BaseModel):
+    asins: list[str]
+
+
+@router.post("/bought")
+def bought(req: BoughtIn, db: Session = Depends(get_db)):
+    """月間販売個数の空欄を埋める用。分からない商品は、商品ページを読むよう頼んでおく。"""
+    import re
+    now = datetime.now(timezone.utc)
+    asins = list(dict.fromkeys(a.strip().upper() for a in req.asins if a))
+    out, asked = {}, 0
+    for a in [x for x in asins if re.fullmatch(r"[A-Z0-9]{10}", x)][:50]:
+        d = _bought_of(db, a, now)
+        if d.pop("ask", False) and asked < BOUGHT_ASK_MAX:
+            db.add(AmazonSerp(keyword="dp:" + a, status="pending"))
+            asked += 1
+            d["state"] = "waiting"
+        out[a] = d
+    if asked:
+        db.commit()
+    return {"items": out}
+
+
 @router.get("/reviews")
 def get_reviews(asin: str, db: Session = Depends(get_db)):
     """ライバル品のレビュー（拡張機能が商品ページから読んだもの）。
