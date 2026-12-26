@@ -692,7 +692,7 @@ def facts_draft(body: FactsDraftIn, request: Request):
             seen.add(lab)
             lst.append({"cn": lab, "image": s.get("image") or "",
                         "size": image_facts.size_hint(lab)})
-        cands[url] = {"items": lst[:80], "error": pg.get("error") or ""}
+        cands[url] = {"items": lst[:200], "error": pg.get("error") or ""}
     return {"items": out, "candidates": cands}
 
 
