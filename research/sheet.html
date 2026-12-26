@@ -7544,7 +7544,7 @@ if(FIREBASE_CONFIG.databaseURL){
       // 1688リンクとカラー別SKUは頭書きに入れたので、ここでは触らない
       const facts = await factLines(research);
       const top = facts.length ? [head.shift(), ''].concat(facts) : [];
-      const lines = top.concat(head).concat(bodyText ? ['', ''].concat(bodyText.split('\n')) : []);
+      const lines = top.concat(head).concat(bodyText ? ['', ''].concat(factReminders(bodyText, research)) : []);
       // ファイル名は「日付_SKU_商品名」。チャットに並んだときに
       // どれがどの商品か一目で分かる形にする
       const d = new Date();
@@ -10581,11 +10581,18 @@ if(FIREBASE_CONFIG.databaseURL){
   function docxBlob(lines){
     const esc = s => String(s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
     const pics = [];      // 指示書に貼る写真
-    const body = lines.map(line => {
+    const para = line => {
+      // {photo, side}＝左に写真、右に説明
+      if(line && line.photo){
+        const cell = (w, x) => '<w:tc><w:tcPr><w:tcW w:w="' + w + '" w:type="dxa"/><w:vAlign w:val="center"/></w:tcPr>' + x + '</w:tc>';
+        return '<w:tbl><w:tblPr><w:tblW w:w="9600" w:type="dxa"/><w:tblLayout w:type="fixed"/></w:tblPr>'
+          + '<w:tblGrid><w:gridCol w:w="3100"/><w:gridCol w:w="6500"/></w:tblGrid><w:tr><w:trPr><w:cantSplit/></w:trPr>'
+          + cell(3100, para(line.photo)) + cell(6500, line.side.map(para).join('')) + '</w:tr></w:tbl>';
+      }
       // {page:true}＝改ページ、{pic:バイト列, w, h}＝写真、{text, warn}＝目立たせる行
       if(line && line.page) return '<w:p><w:r><w:br w:type="page"/></w:r></w:p>';
       if(line && line.pic){
-        const n = pics.push(line.pic), k = 9525 * Math.min(1, 190 / Math.max(line.w, line.h));
+        const n = pics.push(line.pic), k = 9525 * Math.min(1, (line.max || 190) / Math.max(line.w, line.h));
         const cx = Math.round(line.w * k), cy = Math.round(line.h * k);
         return '<w:p><w:r><w:drawing><wp:inline distT="0" distB="0" distL="0" distR="0">'
           + '<wp:extent cx="' + cx + '" cy="' + cy + '"/><wp:docPr id="' + n + '" name="pic' + n + '"/>'
@@ -10596,7 +10603,7 @@ if(FIREBASE_CONFIG.databaseURL){
           + '<a:prstGeom prst="rect"><a:avLst/></a:prstGeom></pic:spPr></pic:pic></a:graphicData></a:graphic>'
           + '</wp:inline></w:drawing></w:r></w:p>';
       }
-      const warn = !!(line && line.warn);
+      const warn = !!(line && line.warn), small = !!(line && line.small);
       if(line && line.text !== undefined) line = line.text;
       // 見出しの種類で大きさと太さを決める。行の中身は変えない。
       let sz = 21, bold = false, before = 0, after = 40, color = '';
@@ -10604,13 +10611,14 @@ if(FIREBASE_CONFIG.databaseURL){
       else if(/^■/.test(line)){ sz = 24; bold = true; before = 220; after = 60; }
       else if(/^【画像/.test(line)){ sz = 24; bold = true; before = 280; after = 80; color = '0F766E'; }
       else if(/^【/.test(line)){ sz = 22; bold = true; before = 160; after = 60; }
-      if(warn){ sz = 24; bold = true; color = 'B91C1C'; }
+      if(warn){ sz = small ? 20 : 24; bold = true; color = 'B91C1C'; }
       const rpr = '<w:rPr>' + (bold ? '<w:b/>' : '')
         + '<w:sz w:val="' + sz + '"/><w:szCs w:val="' + sz + '"/>'
         + (color ? '<w:color w:val="' + color + '"/>' : '') + '</w:rPr>';
       return '<w:p><w:pPr><w:spacing w:before="' + before + '" w:after="' + after + '"/></w:pPr>'
         + '<w:r>' + rpr + '<w:t xml:space="preserve">' + esc(line) + '</w:t></w:r></w:p>';
-    }).join('');
+    };
+    const body = lines.map(para).join('');
     const doc = '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>'
       + '<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"'
       + ' xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"'
@@ -10673,26 +10681,47 @@ if(FIREBASE_CONFIG.databaseURL){
   async function factLines(research){
     const f = research.imageFacts;
     if(!f || !window.FactCard || FactCard.missing(f).length) return [];
+    // 「ないもの」は写真より先に置く。色が多いと2ページ目へ流れて見落とされる
     const now = factItems(research), out = ['■この実物で作ってください',
-      {warn: true, text: '下の写真が、実際に売る商品です。形・部品・色は、この写真に合わせてください。'}];
+      {warn: true, text: '下の写真が、実際に売る商品です。形・部品・色は、この写真に合わせてください。'},
+      {warn: true, text: '後ろの文章と違うところがあれば、この「実物」の説明が正しいです。'},
+      '■ないもの（画像にも文字にも入れないでください）'];
+    f.hasnot.split('\n').forEach(t => out.push({warn: true, text: t}));
+    if((f.ng || '').trim()){ out.push('■注意'); f.ng.split('\n').forEach(t => out.push(t)); }
+    out.push('■実物の写真');
     const pics = await Promise.all(f.items.map(x => factPic(x.image)));
+    const max = f.items.length > 3 ? 130 : f.items.length > 1 ? 150 : 190;
     f.items.forEach((x, i) => {
       const cur = now.filter(y => y.color === x.color)[0] || {};
-      out.push('', '【' + ([x.color, cur.sku || x.sku].filter(Boolean).join('　') || '商品') + '】', pics[i],
-        '型の名前：' + x.cn, 'サイズ：' + x.size, 'セット数・付属品：' + x.set);
-      if(x.url) out.push('仕入先：' + x.url.split('?')[0]);
+      // 1つの商品に型が2つ以上入るとき、見出しが同じだと別の商品に見えない
+      const same = f.items.filter(y => y.color === x.color);
+      const nth = same.length > 1 ? '　' + same.length + 'つのうち' + (same.indexOf(x) + 1) + 'つ目' : '';
+      out.push({photo: Object.assign({max: max}, pics[i]), side: [
+        '【' + ([x.color, cur.sku || x.sku].filter(Boolean).join('　') || '商品') + nth + '】',
+        '型の名前：' + x.cn, 'サイズ：' + x.size, 'セット数・付属品：' + x.set]
+        .concat(x.url ? ['仕入先：' + x.url.split('?')[0]] : [])});
     });
-    out.push('', '■あるもの');
+    out.push('■あるもの');
     f.has.split('\n').forEach(t => out.push(t));
-    out.push('', '■ないもの（画像にも文字にも入れないでください）');
-    f.hasnot.split('\n').forEach(t => out.push({warn: true, text: t}));
-    if((f.ng || '').trim()){ out.push('', '■注意'); f.ng.split('\n').forEach(t => out.push(t)); }
-    out.push('', '■作る前に',
+    out.push('■作る前に',
       '・仕入先のページには別の型もあります。上の型以外の写真は使わないでください。',
       '・ライバル画像は見せ方の参考だけに。形・サイズ・数字は写さないでください。',
       '・書いていない部品・機能・数字は足さず、分からないときは先に聞いてください。',
       '・AIで作った画像は、上の写真と見比べて、形が変わっていないか確かめてください。',
       {page: true});
+    return out;
+  }
+
+  // 1ページ目を飛ばされても目に入るよう、各画像の見出しの下でも繰り返す
+  function factReminders(bodyText, research){
+    const f = research.imageFacts, out = [];
+    const ok = f && window.FactCard && !FactCard.missing(f).length;
+    bodyText.split('\n').forEach(t => {
+      out.push(t);
+      if(ok && /^【画像\s*[0-9０-９]+】/.test(t)) out.push({warn: true, small: true,
+        text: '※形・部品・色は、最初にある実物の写真どおりに。ないもの：'
+          + f.hasnot.split('\n').map(x => x.trim()).filter(Boolean).join('／')});
+    });
     return out;
   }
 
@@ -10751,7 +10780,7 @@ if(FIREBASE_CONFIG.databaseURL){
     const wt = pick(/(?:約)?\d+(?:\.\d+)?\s*(?:kg|g)\b/i, 2);
     const cnt = pick(/\d+\s*(?:枚|個|本|組|点|双|足|パック)(?:入り?|セット)?/, 3);
     // 素材は区切りが人によって違う。読点・中黒・スラッシュ・縦棒どれでも切る
-    const mat = (text.match(/(?:素材|材質)\s*[:：]?\s*([^\n。、,，・／\/|｜【】]{2,20})/) || [])[1];
+    const mat = (text.match(/(?:素材|材質)\s*[:：]\s*([^\n。、,，・／\/|｜【】]{2,20})/) || [])[1];
 
     if(size.length) out.push('サイズ：' + size.join(' / '));
     else if(one.length) out.push('サイズ：' + one.join(' / '));
@@ -10764,7 +10793,7 @@ if(FIREBASE_CONFIG.databaseURL){
     const row = (research.rows || []).find(r =>
       num(r.lenA) && num(r.lenB) && num(r.lenC));
     if(row){
-      out.push('三辺・重量（表の値）：'
+      out.push('梱包したときの三辺・重量（商品のサイズではないので、画像に入れないでください）：'
         + [num(row.lenA), num(row.lenB), num(row.lenC)].join(' × ') + 'cm'
         + (num(row.weight) ? '　' + num(row.weight) + 'kg' : ''));
     }
