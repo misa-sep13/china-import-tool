@@ -3121,6 +3121,47 @@ if(FIREBASE_CONFIG.databaseURL){
   function crocoFoundOf(row){
     return crocoFound[((row && row.asin) || '').trim().toUpperCase()] || null;
   }
+  // ---- 月間販売個数の空欄を自動で埋める ----
+  // 拡張が読んだ検索ページ・商品ページの「過去1か月で○点以上購入」を入れる。
+  // 手で入れた数は触らない。見送り・出品済みは対象外。
+  const boughtState = {};         // ASIN → found / none / waiting / unknown
+  const BOUGHT_TEXT = {none: 'Amazonが個数を出していない商品です（売れ行きが少ないときに出ません）',
+    waiting: '商品ページを読むのを待っています（Chrome拡張の入ったPCが開いているときに読みます）',
+    unknown: 'まだ商品ページを読めていません（1日おいて自動で読み直します）'};
+  async function fillBought(){
+    if(!API_BASE || document.hidden || isEditing()) return;
+    const asinOf = w => ((w && w.asin) || '').trim().toUpperCase();
+    const isTarget = r => r && !['rejected', 'listed'].includes(r.status);
+    const empty = [];
+    (state.researches || []).filter(isTarget).forEach(r => (r.rows || []).forEach(w => {
+      if(/^[A-Z0-9]{10}$/.test(asinOf(w)) && !has(w.monthlySales)) empty.push(asinOf(w));
+    }));
+    if(!empty.length) return;
+    let items;
+    try{
+      const res = await fetch(API_BASE + '/amazon-serp/bought', {method: 'POST',
+        headers: Object.assign({'Content-Type': 'application/json'}, apiHeaders()),
+        body: JSON.stringify({asins: empty.slice(0, 50)})});
+      if(!res.ok) return;
+      items = (await res.json()).items || {};
+    }catch(e){ return; }
+    let saved = false;
+    // 返事を待つ間に画面が読み直されることがあるので、行は取り直す
+    (state.researches || []).filter(isTarget).forEach(r => {
+      let changed = false;
+      (r.rows || []).forEach(w => {
+        const a = asinOf(w), d = items[a];
+        if(!d || has(w.monthlySales)) return;
+        if(boughtState[a] !== d.state){ boughtState[a] = d.state; changed = true; }
+        if(d.bought){ w.monthlySales = d.bought; changed = saved = true; }
+      });
+      if(changed){ try{ redrawResearch(String(r.id)); }catch(e){} }
+    });
+    if(saved) scheduleSave();
+  }
+  setTimeout(fillBought, 15000);
+  setInterval(fillBought, 5 * 60000);
+
   function crocoFoundPanel(research){
     const box = el('div');
     const draw = () => {
@@ -3141,7 +3182,7 @@ if(FIREBASE_CONFIG.databaseURL){
         const foot = el('div', null, '検索語「' + (c.keyword || '—') + '」'
           + (c.volume ? '（週' + c.volume.toLocaleString('ja-JP') + '回）' : '')
           + (c.same_count != null ? '　1ページ目の同じ形 ' + c.same_count + '件' : '')
-          + (has(row.monthlySales) ? '' : '　月間販売個数：検索ページで確認できなかったため空欄です'));
+          + (has(row.monthlySales) ? '' : '　月間販売個数：' + (BOUGHT_TEXT[boughtState[c.asin]] || '確認しています')));
         foot.style.cssText = 'font-size:12px;color:#64748b';
         d.appendChild(foot);
         box.appendChild(d);
@@ -4375,6 +4416,10 @@ if(FIREBASE_CONFIG.databaseURL){
       if(c.type !== 'textarea') input.type = (c.type === 'number') ? 'number' : 'text';
       input.placeholder = c.label;
       input.value = row[c.key] || '';
+      if(c.key === 'monthlySales' && !has(row[c.key])){
+        const bs = boughtState[(row.asin || '').trim().toUpperCase()];
+        if(BOUGHT_TEXT[bs]){ input.placeholder = bs === 'none' ? '表示なし' : '確認待ち'; input.title = BOUGHT_TEXT[bs]; }
+      }
       // SP-APIで取り込んだ手数料は、内訳をカーソルで見られるようにしておく
       if(c.key === 'fee' && row.spMemo) input.title = row.spMemo;
       input.addEventListener('input', () => {
@@ -14193,6 +14238,7 @@ if(FIREBASE_CONFIG.databaseURL){
       }
       await setStatus(c.id, 'taken');
       render(); scheduleSave();
+      setTimeout(fillBought, 3000);
       if(document.body.classList.contains('sp-usable')){
         try{
           await spFetchRow(dst, false);
