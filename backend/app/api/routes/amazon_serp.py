@@ -31,6 +31,10 @@ STALE_HOURS_DP = 24 * 7   # レビューはそう変わらないので1週間
 # 空で返し、1回につき1語だけ読ませる。急がないかわりに弾かれない。
 SERP_GAP_SEC = 4 * 60
 
+# 直近の2回が続けて読めなかったら、Amazonに弾かれているとみて休む時間。
+# 頼みは残しておき、休みが明けたら1語だけ試す（また読めなければ、また休む）。
+BLOCK_REST_SEC = 6 * 3600
+
 
 PRIME_DAYS = 4   # 読んだ日からこの日数以内に届く案内があれば「早く届く」（FBA＝primeと同じ扱い）
 
@@ -141,9 +145,30 @@ def queue(db: Session = Depends(get_db)):
             # 次の見回り（5分後）で読む
             return {"keywords": [], "pending": pending,
                     "wait_sec": int(SERP_GAP_SEC - waited)}
+        last2 = (db.query(AmazonSerp.status).filter(AmazonSerp.fetched_at.isnot(None))
+                 .order_by(AmazonSerp.fetched_at.desc()).limit(2).all())
+        if (len(last2) == 2 and all(x[0] == "error" for x in last2)
+                and waited < BLOCK_REST_SEC):
+            return {"keywords": [], "pending": pending, "blocked": True,
+                    "wait_sec": int(BLOCK_REST_SEC - waited)}
+    # レビュー（dp:）は候補の最後の確認なので、検索語の列に並ばせず先に読む
     row = (db.query(AmazonSerp).filter(AmazonSerp.status == "pending")
-           .order_by(AmazonSerp.id).first())
+           .order_by(AmazonSerp.keyword.startswith("dp:").desc(), AmazonSerp.id).first())
     return {"keywords": [row.keyword] if row else [], "pending": pending}
+
+
+@router.get("/recent")
+def recent(minutes: int = 70, db: Session = Depends(get_db)):
+    """最近読めた（読めなかった）言葉と、まだ待っている言葉。中身は返さない。"""
+    since = datetime.now(timezone.utc) - timedelta(minutes=max(1, min(minutes, 4320)))
+    cols = (AmazonSerp.keyword, AmazonSerp.status, AmazonSerp.error, AmazonSerp.fetched_at)
+    rows = (db.query(*cols).filter(AmazonSerp.fetched_at >= since)
+            .order_by(AmazonSerp.fetched_at).all())
+    wait = (db.query(AmazonSerp.keyword).filter(AmazonSerp.status == "pending")
+            .order_by(AmazonSerp.id).all())
+    return {"items": [{"keyword": r[0], "status": r[1], "error": r[2],
+                       "fetched_at": r[3].isoformat() if r[3] else None} for r in rows],
+            "pending": [r[0] for r in wait]}
 
 
 class ResultIn(BaseModel):
