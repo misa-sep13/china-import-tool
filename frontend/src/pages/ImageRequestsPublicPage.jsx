@@ -42,7 +42,7 @@ export default function ImageRequestsPublicPage() {
         borderBottom: '1px solid #e5e7eb' }}>
         <b style={{ fontSize: 16, color: '#0f172a' }}>🎨 画像作成の依頼</b>
         <span style={{ fontSize: 12, color: '#64748b', marginLeft: 10 }}>
-          進み具合を選んでください。完了にすると一覧から消えます
+          まず「実物を見る」を開いてください。画像ができたら「確認待ち」にしてください
         </span>
       </div>
       <div style={{ padding: 14, maxWidth: 1300, margin: '0 auto' }}>

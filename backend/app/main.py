@@ -295,6 +295,9 @@ def _migrate():
         ("work_statuses","step_image",   "ALTER TABLE work_statuses ADD COLUMN step_image BOOLEAN DEFAULT FALSE"),
         ("work_statuses","step_listing", "ALTER TABLE work_statuses ADD COLUMN step_listing BOOLEAN DEFAULT FALSE"),
         ("image_requests","sort_order",        "ALTER TABLE image_requests ADD COLUMN sort_order INTEGER"),
+        # 画像依頼：実物の情報と、届いた画像を見比べた印
+        ("image_requests","facts",             "ALTER TABLE image_requests ADD COLUMN facts TEXT"),
+        ("image_requests","checks",            "ALTER TABLE image_requests ADD COLUMN checks TEXT"),
         ("products","is_component",          "ALTER TABLE products ADD COLUMN is_component BOOLEAN DEFAULT FALSE"),
         # 発送用の梱包資材フラグ（宅配袋等）。商品原価には計上せず資材費として集計する
         ("products","is_material",           "ALTER TABLE products ADD COLUMN is_material BOOLEAN DEFAULT FALSE"),

@@ -8,6 +8,7 @@
 変えてもらう（毎回こちらへ連絡してもらわなくて済む）。合言葉で通るのは
 このAPIだけで、他の画面には一切届かない。
 """
+import json
 from datetime import datetime, timezone
 from typing import Optional
 
@@ -18,6 +19,7 @@ from sqlalchemy.orm import Session
 
 from app.core.database import get_db
 from app.models.image_request import ImageRequest
+from app.services import image_facts
 
 router = APIRouter(prefix="/image-requests", tags=["image-requests"])
 
@@ -36,8 +38,16 @@ STATUS_LABEL = {
 }
 
 
+# ここより先は「画像ができた」扱い。入るには見比べが要る
+_BEFORE_DONE = {"requested", "working", "review"}
+
+
 def _out(r: ImageRequest) -> dict:
+    facts = image_facts.loads(r.facts)
     return {
+        "facts": facts or None,
+        "facts_missing": image_facts.missing(facts),
+        "checks": image_facts.loads(r.checks),
         "id": r.id,
         "source": r.source or "amazon",
         "research_id": r.research_id,
@@ -118,6 +128,7 @@ def list_requests(include_done: int = 0, db: Session = Depends(get_db)):
         d["has_cover"] = bool(_cover_image(db, r))
         items.append(d)
     return {"items": items, "done_count": done,
+            "checks": [{"key": k, "label": v} for k, v in image_facts.CHECKS],
             "statuses": [{"value": v, "label": STATUS_LABEL[v]} for v in STATUSES]}
 
 
@@ -136,6 +147,7 @@ class ImageRequestIn(BaseModel):
     due_date: str = ""
     # チャットワークへ送った直後に作る場合は True。送信時刻が入る
     sent: bool = False
+    facts: Optional[dict] = None      # この実物で作ってください
 
 
 @router.post("")
@@ -157,6 +169,8 @@ def create_request(data: ImageRequestIn, db: Session = Depends(get_db)):
         assignee=(data.assignee or "").strip(),
         due_date=(data.due_date or "").strip(),
         status="requested",
+        facts=(json.dumps(image_facts.clean(data.facts), ensure_ascii=False)
+               if data.facts else None),
         sent_at=datetime.now(timezone.utc) if data.sent else None,
     )
     db.add(row)
@@ -213,6 +227,20 @@ def update_request(req_id: int, data: ImageRequestPatch, request: Request,
         if field == "status":
             if value not in STATUSES:
                 raise HTTPException(400, "その進み具合は選べません")
+            # 実物と見比べずに完成にすると、実物に無いものが写った画像が
+            # そのまま出品される（a07の天窓）。ここで必ず止める
+            if (row.status or "requested") in _BEFORE_DONE and value not in _BEFORE_DONE:
+                if guest:
+                    raise HTTPException(400, "画像ができたら「確認待ち」にしてください。"
+                                             "こちらで実物と見比べてから完了にします")
+                lack = image_facts.missing(image_facts.loads(row.facts))
+                if lack:
+                    raise HTTPException(400, "実物の情報が足りないので完成にできません。"
+                                             "「実物」の欄から入れてください（" + "・".join(lack[:6]) + "）")
+                left = image_facts.unchecked(image_facts.loads(row.checks))
+                if left:
+                    raise HTTPException(400, "実物との見比べが終わっていません。"
+                                             "「見比べる」から確認してください（残り" + str(len(left)) + "項目）")
             # 完了にした時刻を残す。戻したら消す（やり直しがあるため）
             row.done_at = datetime.now(timezone.utc) if value == "done" else None
             # 完了＝商品登録まで終わったということ。納品データも参考画像も
@@ -572,6 +600,9 @@ async def add_files(req_id: int, request: Request,
         db.add(row)
         db.flush()
         saved.append(_file_out(row))
+    # 画像が差し替わったら、前に付けた印は当てにならない。見比べ直してもらう
+    if saved:
+        req.checks = None
     db.commit()
     return {"items": saved}
 
@@ -609,3 +640,179 @@ def delete_file(file_id: int, request: Request, db: Session = Depends(get_db)):
     db.delete(f)
     db.commit()
     return {"ok": True}
+
+
+# ============================================================
+# 実物の情報と、届いた画像の見比べ
+# ============================================================
+
+class FactsDraftIn(BaseModel):
+    # [{color, sku, cn, url}]。cn は仕入先のページでの型の名前
+    items: list[dict] = []
+
+
+@router.post("/facts-draft")
+def facts_draft(body: FactsDraftIn, request: Request):
+    """仕入先のページから、色ごとの型の写真と名前を引く。読むだけ。
+
+    1つに決まらないときは空で返す。近いものを当てずっぽうで入れると、
+    別の型の写真を「実物」として渡してしまう。
+    """
+    if _is_share(request):
+        raise HTTPException(403, "この画面からは使えません")
+    from app.services import taotaro
+    pages, out = {}, []
+    for x in (body.items or [])[:40]:
+        url = str(x.get("url") or "").strip()
+        cn = str(x.get("cn") or "").strip()
+        it = {k: str(x.get(k) or "").strip() for k in ("color", "sku", "cn", "url")}
+        it.update({"image": "", "size": "", "matched": False})
+        if url and url not in pages:
+            try:
+                pages[url] = {"skus": taotaro.goods_detail(url).get("skus") or []}
+            except Exception as e:
+                pages[url] = {"skus": [], "error": str(e)[:200]}
+        skus = (pages.get(url) or {}).get("skus") or []
+        hit = taotaro.match_sku(skus, "", "", cn) if (skus and cn) else None
+        if not hit and len(skus) == 1:
+            hit = skus[0]
+        if hit:
+            it["matched"] = True
+            it["image"] = hit.get("image") or ""
+            it["cn"] = image_facts.sku_label(hit) or cn
+        it["size"] = image_facts.size_hint(it["cn"])
+        out.append(it)
+    cands = {}
+    for url, pg in pages.items():
+        seen, lst = set(), []
+        for s in pg["skus"]:
+            lab = image_facts.sku_label(s)
+            if lab in seen:
+                continue
+            seen.add(lab)
+            lst.append({"cn": lab, "image": s.get("image") or "",
+                        "size": image_facts.size_hint(lab)})
+        cands[url] = {"items": lst[:80], "error": pg.get("error") or ""}
+    return {"items": out, "candidates": cands}
+
+
+@router.get("/facts-image")
+def facts_image(url: str, request: Request):
+    """仕入先の写真をJPEGで返す。Wordの指示書に貼るために使う。"""
+    if _is_share(request):
+        raise HTTPException(403, "この画面からは使えません")
+    from urllib.parse import urlparse
+    import httpx
+    u = urlparse(url)
+    host = (u.hostname or "").lower()
+    if u.scheme != "https" or not host.endswith((".alicdn.com", ".media-amazon.com")):
+        raise HTTPException(400, "仕入先の写真ではありません")
+    try:
+        r = httpx.get(url, timeout=30, follow_redirects=False)
+        r.raise_for_status()
+        if len(r.content) > _MAX_UPLOAD:
+            raise ValueError("大きすぎます")
+        body = _shrink(r.content, 700)
+    except Exception:
+        raise HTTPException(502, "写真を読めませんでした")
+    return Response(content=body, media_type="image/jpeg",
+                    headers={"Cache-Control": "private, max-age=86400"})
+
+
+class FactsIn(BaseModel):
+    facts: dict
+
+
+@router.put("/{req_id:int}/facts")
+def save_facts(req_id: int, body: FactsIn, request: Request,
+               db: Session = Depends(get_db)):
+    if _is_share(request):
+        raise HTTPException(403, "この画面からは変えられません")
+    row = db.query(ImageRequest).filter(ImageRequest.id == req_id).first()
+    if not row:
+        raise HTTPException(404, "見つかりません")
+    raw = json.dumps(image_facts.clean(body.facts), ensure_ascii=False)
+    if len(raw) > image_facts.MAX_JSON:
+        raise HTTPException(400, "写真が大きすぎます")
+    if raw != (row.facts or ""):
+        row.checks = None       # 実物の情報が変われば、見比べもやり直し
+    row.facts = raw
+    db.commit()
+    db.refresh(row)
+    return _out(row)
+
+
+class ChecksIn(BaseModel):
+    checks: dict
+
+
+@router.put("/{req_id:int}/checks")
+def save_checks(req_id: int, body: ChecksIn, request: Request,
+                db: Session = Depends(get_db)):
+    """見比べた印。外注さんの画面からは付けられない（作った人とは別の目で見る）。"""
+    if _is_share(request):
+        raise HTTPException(403, "この画面からは付けられません")
+    row = db.query(ImageRequest).filter(ImageRequest.id == req_id).first()
+    if not row:
+        raise HTTPException(404, "見つかりません")
+    row.checks = json.dumps({k: bool(body.checks.get(k)) for k in image_facts.CHECK_KEYS})
+    db.commit()
+    db.refresh(row)
+    return _out(row)
+
+
+_PIC = (".jpg", ".jpeg", ".png", ".webp")
+
+
+@router.get("/{req_id:int}/delivered")
+def delivered(req_id: int, request: Request, db: Session = Depends(get_db)):
+    """届いた画像を、ZIPの中身もほどいて縮小で返す（見比べる画面用）。
+
+    1枚ずつ別の呼び出しにすると、同じZIPを何度もメモリに載せて
+    サーバーが落ちるので、1回でまとめて返す。
+    """
+    if _is_share(request):
+        raise HTTPException(403, "この画面からは使えません")
+    import zipfile
+    items, skipped = [], 0
+
+    def add(name, raw):
+        nonlocal skipped
+        if len(items) >= 60:
+            skipped += 1
+            return
+        try:
+            b = _shrink(raw, 1000)
+        except Exception:
+            skipped += 1
+            return
+        items.append({"name": name, "data": "data:image/jpeg;base64,"
+                      + _base64.b64encode(b).decode()})
+
+    ids = [i for (i,) in db.query(ImageRequestFile.id)
+           .filter(ImageRequestFile.request_id == req_id)
+           .order_by(ImageRequestFile.id).all()]
+    for fid in ids:
+        name, raw = (db.query(ImageRequestFile.name, ImageRequestFile.data)
+                     .filter(ImageRequestFile.id == fid).first())
+        low = (name or "").lower()
+        if low.endswith(_PIC):
+            add(name, raw or b"")
+        elif low.endswith(".zip"):
+            try:
+                with zipfile.ZipFile(_io.BytesIO(raw or b"")) as z:
+                    infos = sorted((i for i in z.infolist()
+                                    if i.filename.lower().endswith(_PIC)
+                                    and "__MACOSX" not in i.filename),
+                                   key=lambda i: i.filename)
+                    for i in infos:
+                        if i.file_size > 40 * 1024 * 1024 or i.flag_bits & 1:
+                            skipped += 1
+                            continue
+                        add(i.filename, z.read(i))
+            except zipfile.BadZipFile:
+                skipped += 1
+        else:
+            continue
+        raw = None
+    return {"items": items, "skipped": skipped}

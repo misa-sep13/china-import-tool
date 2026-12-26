@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import api, { mediaUrl } from '../api/client'
 import { matchesQuery } from '../searchUtil'
+import { FactsCell } from '../components/ImageFacts'
 
 /**
  * 画像作成の依頼一覧。
@@ -47,6 +48,7 @@ export default function ImageRequestsPage({ share = '' }) {
   const [rows, setRows] = useState([])
   const [statuses, setStatuses] = useState([])
   const [doneCount, setDoneCount] = useState(0)
+  const [checkList, setCheckList] = useState([])
   const [includeDone, setIncludeDone] = useState(false)
   const [q, setQ] = useState('')
   const [err, setErr] = useState('')
@@ -71,6 +73,7 @@ export default function ImageRequestsPage({ share = '' }) {
       setRows(r.data.items || [])
       setStatuses(r.data.statuses || [])
       setDoneCount(r.data.done_count || 0)
+      setCheckList(r.data.checks || [])
     } catch (e) {
       setErr(e.response?.data?.detail || e.message)
     }
@@ -212,7 +215,7 @@ export default function ImageRequestsPage({ share = '' }) {
           <thead>
             <tr>
               {[...(share ? [] : ['並び']), '依頼日', '', '写真', 'SKU', '商品名',
-                '参考画像', '納品データ', '商品補足', '担当者', '進み具合',
+                '実物', '参考画像', '納品データ', '商品補足', '担当者', '進み具合',
                 '連絡', ''].map((h, i) => (
                   <th key={i} style={th}>{h}</th>
                 ))}
@@ -221,7 +224,7 @@ export default function ImageRequestsPage({ share = '' }) {
           <tbody>
             {shown.length === 0 && (
               <tr><td style={{ ...td, color: C.sub, padding: 20 }}
-                colSpan={share ? 12 : 13}>
+                colSpan={share ? 13 : 14}>
                 {q ? `「${q}」に当てはまる依頼はありません。`
                   : '作業中の依頼はありません。'}
               </td></tr>
@@ -299,6 +302,11 @@ export default function ImageRequestsPage({ share = '' }) {
                       )}
                     </div>
                   </td>
+                  {/* 仕入れる型の写真と、届いた画像の見比べ */}
+                  <td style={td}>
+                    <FactsCell r={r} share={share} cfg={cfg} reload={load}
+                      checkList={checkList} onOpen={setBig} />
+                  </td>
                   {/* デザイナーに伝えたいこと。シートの「商品補足」がそのまま入る */}
                   <td style={{ ...td, width: 150 }}>
                     <Photos r={r} share={share} cfg={cfg} reload={load}
@@ -343,7 +351,11 @@ export default function ImageRequestsPage({ share = '' }) {
                       onChange={e => patch(r.id, { status: e.target.value })}
                       style={{ background: c.bg, color: c.fg, fontWeight: 700,
                         fontSize: 12, padding: '3px 6px', width: 108 }}>
-                      {statuses.map(s => (
+                      {/* 外注さんは「確認待ち」まで。完成にするのは見比べてから */}
+                      {statuses.filter(s => !share || s.value === r.status
+                        || ['requested', 'working', 'review'].includes(s.value)
+                        || !['requested', 'working', 'review'].includes(r.status)
+                      ).map(s => (
                         <option key={s.value} value={s.value}>{s.label}</option>
                       ))}
                     </select>
@@ -386,6 +398,9 @@ export default function ImageRequestsPage({ share = '' }) {
       <div style={{ fontSize: 11, color: C.sub, marginTop: 8, lineHeight: 1.8 }}>
         新しく足したものが上に並びます。▲▼ で順番を入れ替えられます。
         進み具合を「完了」にすると、この一覧から消えます（「完了したものも出す」で戻せます）。
+        <br />
+        <b>「実物」は、実際に仕入れる型の写真です。画像はこの形・部品・色に合わせてください。</b>
+        「画像制作完了」にするには、届いた画像を実物と見比べる確認が要ります。
         <br />
         「写真」はリサーチシートに貼ってあるライバルの画像です。
         参考画像ともどもクリックで拡大できます。

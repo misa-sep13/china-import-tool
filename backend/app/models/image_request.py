@@ -43,6 +43,12 @@ class ImageRequest(Base):
     reply = Column(Text)                      # 外注さんからの連絡
     deliverable_url = Column(Text)            # 納品先（ギガファイル等）
 
+    # 「この実物で作ってください」（型の写真・型の名前・サイズ・あるもの/ないもの）。
+    # 中身の形と決まりは services/image_facts.py
+    facts = Column(Text)
+    # 届いた画像を実物と見比べた印（JSON）。全部付くまで完成にできない
+    checks = Column(Text)
+
     # 並び順。画面で上下に動かせるようにするためのもの。
     # 新しく足したものが下に来るよう、作った順（id）を初期値にする
     sort_order = Column(Integer, index=True, nullable=True)

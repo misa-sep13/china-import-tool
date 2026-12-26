@@ -1277,6 +1277,25 @@ def _problems(row: AmazonListing, db: Session) -> list:
     if not imgs:
         p.append("商品画像がありません。Amazonは画像が無いと公開されないことがあります")
 
+    # 画像と説明が実物どおりか。実物に無い天窓が写った画像のまま
+    # 出品して低評価になったことがある（a07）
+    from app.models.image_request import ImageRequest
+    from app.services import image_facts
+    req = (db.query(ImageRequest)
+           .filter(ImageRequest.research_id == row.research_id,
+                   ImageRequest.is_deleted == False)  # noqa: E712
+           .order_by(ImageRequest.id.desc()).first()) if row.research_id else None
+    if req:
+        if (req.status or "requested") in ("requested", "working", "review"):
+            p.append("商品画像と実物の見比べが終わっていません。「画像作成の依頼」で"
+                     "見比べて「画像制作完了」にしてください")
+        bad = image_facts.size_conflict(
+            image_facts.loads(req.facts),
+            "\n".join([row.title or "", *map(str, _loads(row.bullets, [])),
+                       row.description or ""]))
+        if bad:
+            p.append(bad)
+
     kids = (db.query(AmazonListingChild)
             .filter(AmazonListingChild.listing_id == row.id).all())
     if not kids:
