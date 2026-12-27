@@ -52,6 +52,7 @@ import ImageInPage from './pages/ImageInPage'
 import VideoInPage from './pages/VideoInPage'
 import ImageBoxPage from './pages/ImageBoxPage'
 import ShipGoPage from './pages/ShipGoPage'
+import ShipTrackPage from './pages/ShipTrackPage'
 import LoginPage from './pages/LoginPage'
 import ActivityHistoryPanel from './components/ActivityHistoryPanel'
 import './App.css'
@@ -212,6 +213,10 @@ function App() {
         >
           🇨🇳 中国輸入管理
         </div>
+        {/* Amazonも楽天も同じ便の話なので、共通としていちばん上に置く */}
+        <NavLink to="/ship-track" className={({ isActive }) => isActive ? 'nav-item active' : 'nav-item'}>
+          🚚 便の追跡
+        </NavLink>
         {/* 毎日ここから始める。建設も物販も混ざるので一番上に置く。
             月次管理表はいちばん見る画面なので先頭に出す（外注も見る） */}
         <NavLink to="/accounting" className={({ isActive }) => isActive ? 'nav-item active' : 'nav-item'}>
@@ -416,6 +421,7 @@ function App() {
           <Route path="/video-in" element={<VideoInPage />} />
           <Route path="/image-box" element={<ImageBoxPage />} />
           <Route path="/ship-go" element={<ShipGoPage />} />
+          <Route path="/ship-track" element={<ShipTrackPage />} />
           <Route path="/rakuten/research" element={<RakutenResearchPage />} />
           <Route path="/welfare/inventory" element={<WelfareInventoryPage />} />
           <Route path="/mercari-convert" element={<MercariConvertPage />} />

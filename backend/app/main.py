@@ -41,6 +41,7 @@ from app.api.routes import import_permits as import_permit_routes
 from app.api.routes import automations as automation_routes
 from app.api.routes import image_intake as image_intake_routes
 from app.api.routes import ship_go as ship_go_routes
+from app.api.routes import ship_track as ship_track_routes
 from app.api.routes import chatwork as chatwork_routes
 from app.api.routes import qty_asks as qty_ask_routes
 from app.api.routes import product_plans as product_plan_routes
@@ -2239,6 +2240,14 @@ async def _fba_receipt_watch():
         logger.warning(f"[scheduler] FBAの受領差異の見張りでエラー: {e}")
 
 
+async def _ship_track():
+    """配送依頼が今どこにあるか（「便の追跡」の画面）を集め直す。"""
+    from app.services import ship_track
+    out = await asyncio.to_thread(ship_track.refresh)
+    if out.get("error"):
+        logger.warning(f"[scheduler] 便の追跡: {out['error']}")
+
+
 async def _listing_health_watch():
     """Amazonの出品が検索対象外や差し止めになっていないか見張る。
 
@@ -2736,6 +2745,9 @@ async def _scheduler_loop():
         # 気づけるようにする（差異に気づいたのは納品から1か月後だった）
         if tick % 60 == 50:
             await _job("FBA納品の経過と受領差異", _fba_receipt_watch())
+        # 1時間ごと: 配送依頼が今どこにあるか（便の追跡の画面）
+        if tick % 60 == 42:
+            await _job("便の追跡", _ship_track())
         # 1時間ごとに見に行き、前回から20時間経っていたら走る。
         # タオタロウ側で数を増やされると発注済がずれ、付属品だけ足りなくなる
         if tick % 60 == 52:
@@ -3051,6 +3063,7 @@ app.include_router(activity_log_routes.router, prefix="/api")
 app.include_router(automation_routes.router, prefix="/api")
 app.include_router(image_intake_routes.router, prefix="/api")
 app.include_router(ship_go_routes.router, prefix="/api")
+app.include_router(ship_track_routes.router, prefix="/api")
 app.include_router(products.router, prefix="/api")
 app.include_router(orders.router, prefix="/api")
 app.include_router(settings.router, prefix="/api")

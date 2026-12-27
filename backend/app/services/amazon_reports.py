@@ -481,3 +481,33 @@ def fetch_storage_fees(year: int, month: int) -> List[dict]:
     for a in agg.values():
         a.pop("_top", None)
     return list(agg.values())
+
+
+def fetch_receipts(start: date, end: date) -> List[dict]:
+    """Amazonが納品を受領した日。在庫台帳の明細（受領）から拾う。
+
+    戻り: [{ref: FBA番号, sku, day: "2026-12-10", qty}]
+    納品のAPIは受領の「数」しか返さず、いつ受領したかが分からないため。
+    """
+    rid = _create_report("GET_LEDGER_DETAIL_VIEW_DATA", start, end,
+                         {"eventType": "Receipts"})
+    doc = _wait_report(rid)
+    if not doc:
+        return []
+    out = []
+    for r in _rows(_download(doc)):
+        r = {str(k or "").strip().strip('"').lower(): v for k, v in r.items()}
+        ref = _pick(r, "reference id").upper()
+        if not ref.startswith("FBA") or "receipt" not in _pick(r, "event type").lower():
+            continue
+        raw, day = _pick(r, "date"), None
+        for fmt in ("%Y-%m-%d", "%m/%d/%Y", "%Y/%m/%d"):
+            try:
+                day = datetime.strptime(raw[:10], fmt).date()
+                break
+            except ValueError:
+                continue
+        if day:
+            out.append({"ref": ref, "sku": _pick(r, "msku"), "day": day.isoformat(),
+                        "qty": int(_num(_pick(r, "quantity")))})
+    return out
