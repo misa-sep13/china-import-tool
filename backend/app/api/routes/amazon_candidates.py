@@ -4,7 +4,7 @@
   1. クロコ（クラウドの定期タスク）が、うちの商品の関連語（own）と
      ブランド分析で伸びている言葉（aba）から検索語を選ぶ
   2. 拡張で1ページ目を読み、値段・レビュー数・月の販売数・同じ形の数・
-     レビューの不満で絞って、ここへ入れる（1日20件まで）
+     レビューの不満で絞って、ここへ入れる（1日の上限なし）
   3. 外注さんがシートの「🤖クロコの候補」から選んでシートに入れ、1688を探す
   4. 単価が入ったら、いつものクロコ精査が走る
 """
@@ -21,10 +21,10 @@ from app.models.amazon_candidate import AmazonCandidate
 
 router = APIRouter(prefix="/amazon-research", tags=["amazon-research"])
 
-# 1日に入れてよい候補の数。1ページ目を5分に1語ずつ読む形にして（amazon_serp.py の
-# SERP_GAP_SEC）、PCを開けている間に100語近く見られるようになったので、
-# 2026-12-16に社長の指示で10→20に上げた。
-DAILY_LIMIT = 20
+# 1日に入れてよい候補の数。2026-12-27に社長の指示で上限なしにした。
+# 読む速さは amazon_serp.py の SERP_GAP_SEC（約5分に1語）が決めるので、そちらが実際の歯止め。
+# また上限を付けるときは数字を入れる（None＝上限なし）。
+DAILY_LIMIT: Optional[int] = None
 
 
 def _out(c: AmazonCandidate) -> dict:
@@ -144,7 +144,7 @@ class CandsIn(BaseModel):
 def add_candidates(body: CandsIn, db: Session = Depends(get_db)):
     """クロコが候補を入れる。同じASINは中身だけ更新（状態は変えない）。
 
-    新しく入れるのは、その日（日本時間）合わせて DAILY_LIMIT 件まで。
+    DAILY_LIMIT に数字があれば、その日（日本時間）合わせてその件数まで。None なら上限なし。
     """
     jst = timezone(timedelta(hours=9))
     start = datetime.now(jst).replace(hour=0, minute=0, second=0, microsecond=0)
@@ -156,7 +156,7 @@ def add_candidates(body: CandsIn, db: Session = Depends(get_db)):
             continue
         c = db.query(AmazonCandidate).filter(AmazonCandidate.asin == asin).first()
         if not c:
-            if today >= DAILY_LIMIT:
+            if DAILY_LIMIT is not None and today >= DAILY_LIMIT:
                 over.append(asin)
                 continue
             c = AmazonCandidate(asin=asin, status="new")
