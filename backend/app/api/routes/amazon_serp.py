@@ -30,12 +30,31 @@ STALE_HOURS_DP = 24 * 7   # レビューはそう変わらないので1週間
 # 拡張は5分ごとに queue を見に来るので、直前に読んでからこの秒数が経つまでは
 # 空で返し、1回につき1語だけ読ませる。急がないかわりに弾かれない。
 # 2026-12-28：5分おきに夜通し（19時間で191回）読ませたらロボット確認を出された。
-# 15分に1語にする（拡張は5分ごとに見に来るので、少し短い14分で区切る）。
-SERP_GAP_SEC = 14 * 60
+# 16分以上空けて1語にし、読めなければ間隔を広げる（社長の案）。
+#   直近24時間に読めなかった回数 0回→16分、1回→30分、2回以上→60分
+# 拡張は5分ごとに見に来るので、16分は実際には20分前後になる。
+SERP_GAPS_MIN = (16, 30, 60)
 
-# 直近の2回が続けて読めなかったら、Amazonに弾かれているとみて休む時間。
+# 広げても3回続けて読めなければ、Amazonに弾かれているとみて休む時間。
 # 頼みは残しておき、休みが明けたら1語だけ試す（また読めなければ、また休む）。
+BLOCK_ERRORS = 3
 BLOCK_REST_SEC = 6 * 3600
+
+# これより前の失敗は5分おきに読んでいた頃のものなので数えない
+PACE_FROM = datetime(2026, 12, 27, 23, 30, tzinfo=timezone.utc)
+
+
+def _pace(statuses: list) -> tuple:
+    """直近24時間の結果（新しい順の done / error）から（空ける秒数, 休み中か）を決める。"""
+    streak = 0
+    for st in statuses:
+        if st != "error":
+            break
+        streak += 1
+    if streak >= BLOCK_ERRORS:
+        return BLOCK_REST_SEC, True
+    errors = sum(1 for st in statuses if st == "error")
+    return SERP_GAPS_MIN[min(errors, len(SERP_GAPS_MIN) - 1)] * 60, False
 
 
 PRIME_DAYS = 4   # 読んだ日からこの日数以内に届く案内があれば「早く届く」（FBA＝primeと同じ扱い）
@@ -141,7 +160,7 @@ def queue(db: Session = Depends(get_db)):
 
     拡張は1語読むたびにここを見て、返ってきたら続けて読む作りなので、
     間を空けるのはここでやる（拡張を入れ直さなくてよい）。
-    直前に読んでから SERP_GAP_SEC 経っていなければ空で返す。
+    空ける長さは _pace が決め、経っていなければ空で返す。
     """
     now = datetime.now(timezone.utc)
     pending = db.query(AmazonSerp).filter(AmazonSerp.status == "pending").count()
@@ -152,16 +171,18 @@ def queue(db: Session = Depends(get_db)):
         if last.tzinfo is None:
             last = last.replace(tzinfo=timezone.utc)
         waited = (now - last).total_seconds()
-        if waited < SERP_GAP_SEC:
+        since = max(now - timedelta(hours=24), PACE_FROM)
+        recent_st = [x[0] for x in db.query(AmazonSerp.status)
+                     .filter(AmazonSerp.fetched_at >= since)
+                     .order_by(AmazonSerp.fetched_at.desc()).all()]
+        gap, resting = _pace(recent_st)
+        if waited < gap:
             # 間が空いてからの見回りで読む
-            return {"keywords": [], "pending": pending,
-                    "wait_sec": int(SERP_GAP_SEC - waited)}
-        last2 = (db.query(AmazonSerp.status).filter(AmazonSerp.fetched_at.isnot(None))
-                 .order_by(AmazonSerp.fetched_at.desc()).limit(2).all())
-        if (len(last2) == 2 and all(x[0] == "error" for x in last2)
-                and waited < BLOCK_REST_SEC):
-            return {"keywords": [], "pending": pending, "blocked": True,
-                    "wait_sec": int(BLOCK_REST_SEC - waited)}
+            out = {"keywords": [], "pending": pending, "wait_sec": int(gap - waited),
+                   "gap_min": gap // 60}
+            if resting:
+                out["blocked"] = True
+            return out
     # レビュー（dp:）は候補の最後の確認なので、検索語の列に並ばせず先に読む
     row = (db.query(AmazonSerp).filter(AmazonSerp.status == "pending")
            .order_by(AmazonSerp.keyword.startswith("dp:").desc(),

@@ -22,7 +22,7 @@ from app.models.amazon_candidate import AmazonCandidate
 router = APIRouter(prefix="/amazon-research", tags=["amazon-research"])
 
 # 1日に入れてよい候補の数。2026-12-27に社長の指示で上限なしにした。
-# 読む速さは amazon_serp.py の SERP_GAP_SEC（約5分に1語）が決めるので、そちらが実際の歯止め。
+# 読む速さは amazon_serp.py の _pace（16分以上に1語）が決めるので、そちらが実際の歯止め。
 # また上限を付けるときは数字を入れる（None＝上限なし）。
 DAILY_LIMIT: Optional[int] = None
 
