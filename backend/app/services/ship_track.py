@@ -32,6 +32,7 @@ SHOW_DAYS = 90          # 終わった便を画面に残す日数
 RECEIPT_DAYS = 120
 NO_TRACE_DAYS = 30      # 追跡の出ない便（EMS）を「移動中」に置いておく日数
 FBA_GIVEUP_DAYS = 60    # 配達から何日で「受領待ち」をやめるか
+STUCK_DAYS = 45          # 追跡がこれだけ動かない便は、もう追わない
 RK_WAIT_DAYS = 14       # 楽天の便を、配達後に「入荷待ち」に置いておく日数
 
 STEPS_FBA = ["ordered", "shipped", "departed", "arrived", "cleared",
@@ -53,7 +54,8 @@ _WORDS = [
 _PLAN_CLEAR = re.compile(r"通関(?:手続)?(?:開始)?予定日\s*(\d{1,2})/(\d{1,2})")
 _PLAN_SAIL = re.compile(r"(?:出港予定日|船期は)\s*(\d{1,2})/(\d{1,2})")
 _JA = [("快件は出港済み", "船が出港しました"), ("输出许可", "輸出許可"),
-       ("返港遅延、", "船の遅れ。"), ("义乌", "義烏"), (" Delivery Completed", " ")]
+       ("返港遅延、", "船の遅れ。"), ("义乌", "義烏"), (" Delivery Completed", " "),
+       ("配送委託業者ステータス更新 ", "国内の配送業者：")]
 
 _LOCK = threading.Lock()
 _RUNNING = {"on": False, "error": ""}
@@ -78,7 +80,9 @@ def _ja(text: str) -> str:
     for a, b in _JA:
         t = t.replace(a, b)
     t = re.sub(r"\d{9,}, Delivered", "", t)
-    return re.sub(r"\s+\)", ")", t).strip()
+    t = re.sub(r"\s+\)", ")", t).strip()
+    # 場所が無く「(輸入許可)」だけのときは、かっこを外す
+    return t[1:-1].strip() if t.startswith("(") and t.endswith(")") else t
 
 
 def _events(x: dict) -> list:
@@ -307,7 +311,10 @@ def _send(x: dict, idx, names) -> dict:
         "consignee": x.get("consignee") or "",
         "mode": _mode_of(x.get("delivery_name")), "carrier": x.get("delivery_name") or "",
         "weight": x.get("count_weight"), "url": x.get("shipping_website_url") or "",
-        "bundle_with": taotaro.bundle_target(x), "bundled": [],
+        # 「721710に同梱」は、備考でなく番号の欄に書かれていることもある
+        "bundle_with": (taotaro.bundle_target(x)
+                        or taotaro.bundle_target({"sid": x.get("sid"), "remark": x.get("sn")})),
+        "bundled": [],
         "events": ev, "dates": dates, "items": _items(x, idx, names),
     }
 
@@ -344,6 +351,9 @@ def finish(r: dict, stats: dict, today: date) -> dict:
         group = "done"
     elif since is not None and since > (FBA_GIVEUP_DAYS if r["dest"] == "fba" else RK_WAIT_DAYS):
         group = "done"
+    elif not d.get("delivered") and r["events"] and (
+            today - (_day(r["events"][-1]["time"]) or today)).days > STUCK_DAYS:
+        group = "done"
     elif r["state"] == 3 and r["dest"] != "fba":
         group = "done"
     else:
@@ -366,6 +376,8 @@ def finish(r: dict, stats: dict, today: date) -> dict:
                else "配達が終わりました。入荷の処理がまだです")
     elif last:
         now = _ja(last["text"])
+        if group == "done":
+            now += "（ここで追跡が止まっています）"
     elif r["state"] == 2:
         now = "出荷済み（追跡の情報が出ない便です）"
     else:

@@ -127,7 +127,8 @@ function Detail({ r }) {
 function Card({ r }) {
   const [open, setOpen] = useState(false)
   const d = DEST[r.dest]
-  const names = [...new Set(r.items.map(i => i.name))]
+  const names = [...new Set((r.items.length ? r.items : r.fba.flatMap(f => f.skus))
+    .map(i => i.name).filter(Boolean))]
   return (
     <div className="card" style={{ marginBottom: 14, borderLeft: `4px solid ${r.late ? C.bad : 'transparent'}` }}>
       <div style={{ display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap' }}>
