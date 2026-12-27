@@ -57,7 +57,7 @@ function Steps({ steps, now }) {
                 }} />
               )}
               <div style={{
-                position: 'relative', width: 19, height: 19, borderRadius: '50%', margin: '0 auto',
+                position: 'relative', zIndex: 1, width: 19, height: 19, borderRadius: '50%', margin: '0 auto',
                 background: here ? C.blue : s.done ? C.good : '#fff',
                 border: s.done ? 'none' : `2px solid ${C.line}`,
                 boxShadow: here ? '0 0 0 4px #dbeafe' : 'none',
