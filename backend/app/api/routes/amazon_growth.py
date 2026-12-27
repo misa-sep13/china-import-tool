@@ -137,10 +137,16 @@ def daily_brief(db: Session = Depends(get_db)):
     # 出品が止まっていないか（検索対象外・差し止め）
     health = {}
     try:
-        from app.services.listing_health_watch import find_problems
-        for x in find_problems(db):
+        from app.services.listing_health_watch import close_fixed, find_problems
+        problems = find_problems(db)
+        for x in problems:
             health[x["sku"]] = {"kind": x["kind"], "why": x.get("why") or "",
                                 "codes": x.get("codes") or []}
+        # 直ったものの提案は自分で閉じる。画像の差し止めは売上施策では
+        # なく必須事項なので、直れば用が済む。人が「やった」を押さない
+        # かぎり残り続け、直った商品を毎日「検索に出ない」と言っていた。
+        # Amazonから読めたときだけ閉じる（読めないと全部閉じてしまう）
+        close_fixed(db, problems)
     except Exception:
         pass
 

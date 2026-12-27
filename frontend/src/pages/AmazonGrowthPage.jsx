@@ -124,7 +124,7 @@ export default function AmazonGrowthPage() {
                   <td style={{ padding: 4 }}>{a.start_date?.slice(5)}</td>
                   <td>{a.end_date?.slice(5) || ''}</td>
                   <td><b>{a.sku || '店全体'}</b></td>
-                  <td>{KIND[a.kind] || a.kind}{a.source === 'claude' ? ' 🤖' : ''}{a.status === 'rejected' ? '（見送り）' : ''}</td>
+                  <td>{KIND[a.kind] || a.kind}{a.source === 'claude' ? ' 🤖' : ''}{a.status === 'rejected' ? '（見送り）' : ''}{a.status === 'resolved' ? '（直ったので自動で終了）' : ''}</td>
                   <td>{a.detail}{a.note && <div style={{ fontSize: 12, color: '#64748b', whiteSpace: 'pre-wrap' }}>{a.note}</div>}</td>
                   <td style={{ textAlign: 'right' }}>{e.before_per_day ?? ''}</td>
                   <td style={{ textAlign: 'right' }}>{e.waiting ? 'まだ' : (e.after_per_day ?? '')}</td>

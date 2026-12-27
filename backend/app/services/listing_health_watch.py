@@ -167,6 +167,8 @@ def watch_tick(db: Session, force: bool = False) -> dict:
     _set(db, RUN_KEY, now.isoformat())
 
     rows = find_problems(db)
+    # 直った出品の提案を閉じる。人が「やった」を押さなくても消える
+    close_fixed(db, rows)
     seen = _get(db, STATE_KEY, {}) or {}
     fresh = [r for r in rows if force or seen.get(r["sku"]) != r["kind"]]
     if not fresh:
@@ -194,3 +196,46 @@ def watch_tick(db: Session, force: bool = False) -> dict:
 
     return {"problems": len(rows), "new": len(fresh), "sent": sent,
             "error": err, "items": fresh}
+
+
+def close_fixed(db: Session, problems: list) -> list:
+    """Amazonのエラーが消えた出品の提案を、自分で閉じる。
+
+    画像の差し止めは「売上を伸ばす案」ではなく、直さないと売れない
+    必須事項。直ったら用が済むので、人が「やった」を押さなくても
+    消えるようにする。押し忘れた提案がいつまでも残り、朝の見回りが
+    直った商品を毎日「検索に出ない」と言い続けていた。
+
+    problems は find_problems の結果。Amazonから読めなかったときに
+    空リストを渡すと全部閉じてしまうので、呼ぶ側で必ず確かめること。
+
+    「やった（done）」ではなく resolved にする。done は7日後・14日後に
+    効き目を数え始めるが、これは売上施策ではないので数える意味がない。
+    """
+    from app.models.amazon_action import AmazonAction
+
+    # 親SKUと色違いは同じ商品として扱う。a026_4040 が止まっていれば
+    # a026 の提案もまだ用がある（親を直さないと子は戻らない）
+    bad = set()
+    for r in problems:
+        sku = (r.get("sku") or "").strip()
+        if sku:
+            bad.add(sku)
+            bad.add(sku.split("_")[0])
+
+    today = datetime.now(JST).date().isoformat()
+    closed = []
+    rows = (db.query(AmazonAction)
+            .filter(AmazonAction.kind == "listing",
+                    AmazonAction.status.in_(["proposed", "approved"])).all())
+    for a in rows:
+        sku = (a.sku or "").strip()
+        if not sku or sku in bad or sku.split("_")[0] in bad:
+            continue
+        a.status = "resolved"
+        a.note = ((a.note or "")
+                  + f"\n【自動】{today} Amazonのエラーが消えたので閉じました").strip()
+        closed.append(sku)
+    if closed:
+        db.commit()
+    return closed

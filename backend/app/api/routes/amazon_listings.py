@@ -3918,7 +3918,7 @@ def to_master(listing_id: int, body: ToMasterIn, db: Session = Depends(get_db)):
 
 
 @router.get("/health")
-def listings_health_check():
+def listings_health_check(db: Session = Depends(get_db)):
     """Amazonの全出品の状態と問題（検索対象外・出品停止など）。"""
     from app.services.amazon_api import listings_health
     try:
@@ -3928,6 +3928,13 @@ def listings_health_check():
     bad = [x for x in items
            if any(i["severity"] == "ERROR" for i in x["issues"])
            or "DISCOVERABLE" not in x["status"]]
+    # ついでに、直った出品の提案を閉じる。ここはAmazonから読めた
+    # あとなので、取りこぼしの心配なく片付けられる
+    try:
+        from app.services.listing_health_watch import close_fixed, find_problems
+        close_fixed(db, find_problems(db))
+    except Exception:
+        pass
     return {"count": len(items), "problems": len(bad), "items": items}
 
 
