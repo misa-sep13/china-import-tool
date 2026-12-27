@@ -98,6 +98,11 @@ def _bad_dp(r: AmazonSerp) -> bool:
 class RequestIn(BaseModel):
     keywords: list[str]
     force: bool = False
+    front: bool = False         # 候補探しの長い列を飛ばして先に読む（精査で使う）
+
+
+# 先に読む印。列を足さず、頼んだ日時を昔の日付にして見分ける
+FRONT_AT = datetime(2000, 1, 1, tzinfo=timezone.utc)
 
 
 @router.post("/request")
@@ -112,13 +117,17 @@ def request_serp(req: RequestIn, db: Session = Depends(get_db)):
                 .order_by(AmazonSerp.id.desc()).first())
         if last and not req.force:
             if last.status == "pending":
+                if req.front:
+                    last.requested_at = FRONT_AT
+                    added.append(kw)
                 continue
             if (last.status == "done" and last.fetched_at and not _bad_dp(last)
                     and now - last.fetched_at.replace(tzinfo=last.fetched_at.tzinfo or timezone.utc)
                     < timedelta(hours=STALE_HOURS_DP if kw.startswith("dp:") else STALE_HOURS)):
                 fresh.append(kw)
                 continue
-        db.add(AmazonSerp(keyword=kw, status="pending"))
+        db.add(AmazonSerp(keyword=kw, status="pending",
+                          requested_at=FRONT_AT if req.front else now))
         added.append(kw)
     db.commit()
     return {"added": added, "already_fresh": fresh}
@@ -153,7 +162,8 @@ def queue(db: Session = Depends(get_db)):
                     "wait_sec": int(BLOCK_REST_SEC - waited)}
     # レビュー（dp:）は候補の最後の確認なので、検索語の列に並ばせず先に読む
     row = (db.query(AmazonSerp).filter(AmazonSerp.status == "pending")
-           .order_by(AmazonSerp.keyword.startswith("dp:").desc(), AmazonSerp.id).first())
+           .order_by(AmazonSerp.keyword.startswith("dp:").desc(),
+                     (AmazonSerp.requested_at == FRONT_AT).desc(), AmazonSerp.id).first())
     return {"keywords": [row.keyword] if row else [], "pending": pending}
 
 
