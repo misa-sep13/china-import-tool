@@ -29,7 +29,9 @@ STALE_HOURS_DP = 24 * 7   # レビューはそう変わらないので1週間
 # 読ませて、後半10語が丸ごと「検索結果が読めませんでした」になった）。
 # 拡張は5分ごとに queue を見に来るので、直前に読んでからこの秒数が経つまでは
 # 空で返し、1回につき1語だけ読ませる。急がないかわりに弾かれない。
-SERP_GAP_SEC = 4 * 60
+# 2026-12-28：5分おきに夜通し（19時間で191回）読ませたらロボット確認を出された。
+# 15分に1語にする（拡張は5分ごとに見に来るので、少し短い14分で区切る）。
+SERP_GAP_SEC = 14 * 60
 
 # 直近の2回が続けて読めなかったら、Amazonに弾かれているとみて休む時間。
 # 頼みは残しておき、休みが明けたら1語だけ試す（また読めなければ、また休む）。
@@ -151,7 +153,7 @@ def queue(db: Session = Depends(get_db)):
             last = last.replace(tzinfo=timezone.utc)
         waited = (now - last).total_seconds()
         if waited < SERP_GAP_SEC:
-            # 次の見回り（5分後）で読む
+            # 間が空いてからの見回りで読む
             return {"keywords": [], "pending": pending,
                     "wait_sec": int(SERP_GAP_SEC - waited)}
         last2 = (db.query(AmazonSerp.status).filter(AmazonSerp.fetched_at.isnot(None))
