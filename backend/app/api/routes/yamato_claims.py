@@ -15,6 +15,7 @@ from sqlalchemy.orm import Session
 from app.core.database import get_db
 from app.models.yamato_claim import YamatoClaim, YamatoClaimSetting
 from app.services import mailer
+from app.services import rakuten_inquiry as rinq
 from app.services import yamato_claim as svc
 
 router = APIRouter(prefix="/yamato-claims", tags=["yamato-claims"])
@@ -160,6 +161,77 @@ async def order(number: str, db: Session = Depends(get_db)):
             ships.append({"tracking": t, "date": sh["shipping_date"]})
     return {"order_number": number, "order_date": str(o.get("orderDatetime") or "")[:10],
             "items": items, "shipments": ships}
+
+
+def _keys(db) -> tuple:
+    from app.api.routes.rakuten import _get_or_create_settings
+    st = _get_or_create_settings(db)
+    if not st.rms_service_secret or not st.rms_license_key:
+        raise HTTPException(400, "楽天のAPIキーが設定されていません")
+    return st.rms_service_secret, st.rms_license_key
+
+
+@router.get("/inquiries")
+async def inquiries(days: int = 30, db: Session = Depends(get_db)):
+    """楽天の問い合わせ。レビュープレゼントの応募は除く。"""
+    try:
+        raw = await rinq.fetch_list(*_keys(db), days=max(1, min(days, 90)))
+    except HTTPException:
+        raise
+    except Exception as e:
+        raise HTTPException(502, f"楽天の問い合わせを読めませんでした（{type(e).__name__}）")
+    claimed = {c[0] for c in db.query(YamatoClaim.order_number).filter(
+        YamatoClaim.status == "sent", YamatoClaim.order_number.isnot(None))}
+    out = []
+    for x in raw:
+        r = rinq.summarize(x)
+        if r["review"] and not r["guess"]:
+            continue
+        out.append({k: r[k] for k in ("number", "order_number", "user_name", "category",
+                                      "date", "completed", "message", "guess")}
+                   | {"photos": len(r["photos"]), "claimed": r["order_number"] in claimed})
+    out.sort(key=lambda r: r["date"], reverse=True)
+    return {"items": out}
+
+
+@router.get("/inquiries/{number}")
+async def inquiry(number: str, db: Session = Depends(get_db)):
+    try:
+        d = await rinq.fetch_one(*_keys(db), number=number)
+    except HTTPException:
+        raise
+    except Exception as e:
+        raise HTTPException(502, f"楽天の問い合わせを読めませんでした（{type(e).__name__}）")
+    if not d:
+        raise HTTPException(404, "この問い合わせは見つかりませんでした")
+    return rinq.summarize(d)
+
+
+@router.get("/inquiry-photo")
+async def inquiry_photo(path: str, db: Session = Depends(get_db)):
+    try:
+        raw = await rinq.fetch_photo(*_keys(db), path=path)
+    except rinq.PhotoNotAllowed:
+        raise HTTPException(409, "楽天の写真を読む許可がまだありません")
+    except HTTPException:
+        raise
+    except Exception as e:
+        raise HTTPException(502, f"写真を読めませんでした（{type(e).__name__}）")
+    kind = ("image/jpeg" if raw.startswith(b"\xff\xd8") else
+            "image/png" if raw.startswith(b"\x89PNG") else "application/octet-stream")
+    return Response(raw, media_type=kind, headers={"X-Content-Type-Options": "nosniff"})
+
+
+@router.get("/debug-mail")
+def debug_mail(days: int = 60):
+    """調べ用：お客様からのメールが受信箱にあるか。件数だけ返す。あとで消す。"""
+    from collections import Counter
+    from app.services import permit_mail
+    c = Counter()
+    for m in permit_mail.scan_new_from(["rakuten"], [], [], days=days, cap=300, headers_only=True):
+        a = m["mail_from"].rsplit("@", 1)[-1].strip("> ")
+        c[a] += 1
+    return dict(c)
 
 
 class LineIn(BaseModel):
@@ -318,29 +390,3 @@ def paid(cid: int, data: PaidIn, db: Session = Depends(get_db)):
     db.commit()
     return _dict(c)
 
-
-@router.get("/debug-inquiry")
-async def debug_inquiry(number: str, url: Optional[str] = None, db: Session = Depends(get_db)):
-    """調べ用：問い合わせに付いた写真の項目を見る（本文と名前は返さない）。あとで消す。"""
-    import httpx
-    from app.api.routes.rakuten import _get_or_create_settings
-    from app.api.routes.review import _fetch_inquiry_detail
-    from app.services import rakuten_rms
-    st = _get_or_create_settings(db)
-    h = rakuten_rms._auth_header(st.rms_service_secret, st.rms_license_key)
-    d = await _fetch_inquiry_detail(number, h)
-
-    def shape(o, key=""):
-        if isinstance(o, dict):
-            return {k: shape(v, key + "." + k) for k, v in o.items()}
-        if isinstance(o, list):
-            return [shape(x, key) for x in o[:5]]
-        return o if "attach" in key.lower() else type(o).__name__
-    out = {"shape": shape(d)}
-    if url and url.startswith("/1.0/inquirymng-api/"):
-        async with httpx.AsyncClient(timeout=30) as client:
-            r = await client.get(rakuten_rms.RMS_BASE + url, headers=h)
-        out["try"] = {"status": r.status_code, "type": r.headers.get("content-type"),
-                      "len": len(r.content), "head": r.content[:12].hex(),
-                      "text": "" if r.is_success else r.text[:200]}
-    return out

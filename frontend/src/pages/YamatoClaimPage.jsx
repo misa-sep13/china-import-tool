@@ -4,11 +4,13 @@ import api from '../api/client'
 /**
  * ヤマトの破損・紛失で、代品の代金を請求する。
  *
- * 楽天の注文番号を入れると伝票番号と商品が入り、角印つきの請求書PDFと
- * メールができる。メールは取り消せないので、確認してから自分で送る。
+ * 楽天の問い合わせを選ぶと、注文・伝票番号・商品・お客様の写真が入り、
+ * 角印つきの請求書PDFとメールができる。電話などで受けたときは手で入れる。
+ * メールは取り消せないので、確認してから自分で送る。
  */
 const C = { line: '#e5e7eb', sub: '#64748b', bad: '#dc2626', good: '#16a34a' }
 const EMPTY = { kind: 'damage', order_number: '', tracking: '', lines: [{ name: '', qty: 1, unit_price: '' }] }
+const GUESS = { damage: '破損かも', lost: '届いていないかも' }
 const yen = (n) => `¥${Number(n || 0).toLocaleString()}`
 const digits = (v) => String(v).normalize('NFKC').replace(/\D/g, '')
 
@@ -45,6 +47,58 @@ function Label({ children, hint }) {
   )
 }
 
+function Inquiries({ picked, busy, onPick }) {
+  const [list, setList] = useState(null)
+  const [all, setAll] = useState(false)
+  const [err, setErr] = useState('')
+  const load = useCallback(async () => {
+    setList(null); setErr('')
+    try {
+      setList((await api.get('/yamato-claims/inquiries')).data.items)
+    } catch (e) { setErr(detail(e, '問い合わせを読めませんでした')) }
+  }, [])
+  useEffect(() => { load() }, [load])
+  const rows = (list || []).filter(x => all || x.guess)
+
+  return (
+    <div className="card" style={{ marginBottom: 16, maxWidth: 860 }}>
+      <div style={{ display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap', marginBottom: 10 }}>
+        <h2 style={{ margin: 0 }}>問い合わせから選ぶ</h2>
+        <span style={{ color: C.sub, fontSize: 13 }}>30日分</span>
+        <span style={{ marginLeft: 'auto', display: 'flex', gap: 6 }}>
+          <button className={`btn btn-sm ${all ? 'btn-secondary' : 'btn-primary'}`} onClick={() => setAll(false)}>破損・未着らしいもの</button>
+          <button className={`btn btn-sm ${all ? 'btn-primary' : 'btn-secondary'}`} onClick={() => setAll(true)}>すべて</button>
+          <button className="btn btn-sm btn-secondary" disabled={!list && !err} onClick={load}>更新</button>
+        </span>
+      </div>
+      {err && <div style={{ color: C.bad }}>{err}</div>}
+      {!list && !err && <div style={{ color: C.sub }}>楽天から読み込み中…</div>}
+      {list && !rows.length && <div style={{ color: C.sub }}>ありません</div>}
+      <div style={{ maxHeight: 380, overflowY: 'auto' }}>
+        {rows.map(x => (
+          <button
+            key={x.number} type="button" disabled={busy} onClick={() => onPick(x)} aria-pressed={picked === x.number}
+            style={{
+              display: 'block', width: '100%', textAlign: 'left', padding: '10px 12px', cursor: 'pointer', font: 'inherit',
+              color: 'inherit', border: 'none', borderTop: `1px solid ${C.line}`, background: picked === x.number ? '#dbeafe' : 'transparent',
+            }}
+          >
+            <span style={{ display: 'flex', gap: 10, flexWrap: 'wrap', alignItems: 'baseline' }}>
+              <span style={{ color: C.sub, fontSize: 13 }}>{x.date.slice(5, 10).replace('-', '/')}</span>
+              <b>{x.user_name || '（名前なし）'}</b>
+              {x.guess && <span style={{ color: C.bad, fontSize: 13 }}>{GUESS[x.guess]}</span>}
+              {x.photos > 0 && <span style={{ fontSize: 13 }}>📷{x.photos}枚</span>}
+              {x.claimed && <span style={{ color: C.good, fontSize: 13 }}>請求済み</span>}
+              {!x.order_number && <span style={{ color: C.sub, fontSize: 13 }}>注文番号なし</span>}
+            </span>
+            <span style={{ display: 'block', fontSize: 14, marginTop: 3, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{x.message}</span>
+          </button>
+        ))}
+      </div>
+    </div>
+  )
+}
+
 export default function YamatoClaimPage() {
   const [data, setData] = useState(null)
   const [f, setF] = useState(EMPTY)
@@ -54,7 +108,10 @@ export default function YamatoClaimPage() {
   const [busy, setBusy] = useState('')
   const [err, setErr] = useState('')
   const [done, setDone] = useState('')
+  const [inq, setInq] = useState(null)        // 選んだ問い合わせ
+  const [photoNote, setPhotoNote] = useState('')
   const fileRef = useRef(null)
+  const formRef = useRef(null)
 
   const load = useCallback(async () => {
     try {
@@ -68,10 +125,48 @@ export default function YamatoClaimPage() {
   const edit = (patch) => { setF(v => ({ ...v, ...patch })); setMail(null); setDone('') }
   const editLine = (i, patch) => edit({ lines: f.lines.map((x, j) => (j === i ? { ...x, ...patch } : x)) })
 
-  const lookup = async () => {
-    setBusy('order'); setErr(''); setDone('')
+  const pick = async (x) => {
+    setBusy('inquiry'); setErr(''); setDone(''); setPhotoNote('')
+    setOrder(null); setPhotos([]); setMail(null); setInq(null); setF(EMPTY)
+    formRef.current?.scrollIntoView({ behavior: 'smooth' })
     try {
-      const o = (await api.get('/yamato-claims/order', { params: { number: f.order_number.trim() } })).data
+      const d = (await api.get(`/yamato-claims/inquiries/${x.number}`)).data
+      setInq(d)
+      edit({ ...EMPTY, kind: d.guess || 'damage', order_number: d.order_number })
+      await Promise.all([
+        d.order_number ? lookup(d.order_number, true) : null,
+        loadPhotos(d.photos),
+      ])
+    } catch (e) {
+      setErr(detail(e, '問い合わせを読めませんでした'))
+    } finally { setBusy('') }
+  }
+
+  const loadPhotos = async (list) => {
+    const got = []
+    let note = ''
+    for (const p of list.slice(0, 6)) {
+      try {
+        const r = await api.get('/yamato-claims/inquiry-photo', { params: { path: p.path }, responseType: 'blob' })
+        got.push(await shrink(new File([r.data], p.label || '写真')))
+      } catch (e) {
+        note = e.response?.status === 409
+          ? '楽天の写真を自動で読む許可がまだありません。'
+          : '自動で読めなかった写真があります。'
+        if (e.response?.status === 409) break
+      }
+    }
+    setPhotos(got)
+    if (note) setPhotoNote(`${note}お客様の写真は${list.length}枚です。R-Messeで保存して、ここに入れてください`)
+    else if (list.length > 6) setPhotoNote(`お客様の写真は${list.length}枚あり、最初の6枚を入れました`)
+  }
+
+  // 問い合わせを選んだときは、写真も読み終わるまで pick の側で待たせる
+  const lookup = async (number, inPick = false) => {
+    if (!inPick) setBusy('order')
+    setErr(''); setDone('')
+    try {
+      const o = (await api.get('/yamato-claims/order', { params: { number: number.trim() } })).data
       setOrder(o)
       // 商品が1つなら選ぶまでもない。複数のときは、だめになった商品だけ選ぶ
       edit({
@@ -81,7 +176,7 @@ export default function YamatoClaimPage() {
     } catch (e) {
       setOrder(null)
       setErr(detail(e, '注文を読めませんでした'))
-    } finally { setBusy('') }
+    } finally { if (!inPick) setBusy('') }
   }
   const toLine = (it) => ({
     name: it.name, qty: it.units, unit_price: it.price, manage_number: it.manage_number,
@@ -138,7 +233,7 @@ export default function YamatoClaimPage() {
     try {
       const r = (await api.post('/yamato-claims/send', fd)).data
       setDone(`送りました（${r.file_name}・${yen(r.total)}）${r.note ? `。${r.note}` : ''}`)
-      setF(EMPTY); setOrder(null); setPhotos([]); setMail(null)
+      setF(EMPTY); setOrder(null); setPhotos([]); setMail(null); setInq(null); setPhotoNote('')
     } catch (e) {
       setErr(detail(e, '送れたかどうか確認できませんでした。下の一覧と送信済みトレイを見てから、やり直してください'))
     } finally { setBusy(''); load() }
@@ -165,7 +260,23 @@ export default function YamatoClaimPage() {
       {data && !data.mail_configured && <div className="card" style={{ color: C.bad, marginBottom: 14 }}>メールの送信設定が入っていません</div>}
       {done && <div className="card" style={{ color: C.good, fontWeight: 700, marginBottom: 14 }}>✅ {done}</div>}
 
-      <div className="card" style={{ marginBottom: 16, maxWidth: 860 }}>
+      <Inquiries picked={inq?.number} busy={!!busy} onPick={pick} />
+
+      <div ref={formRef} className="card" style={{ marginBottom: 16, maxWidth: 860 }}>
+        {busy === 'inquiry' && <div style={{ color: C.sub, marginBottom: 12 }}>問い合わせを読み込み中…</div>}
+        {inq && (
+          <details open style={{ marginBottom: 16, padding: 12, background: '#f8fafc', borderRadius: 8 }}>
+            <summary style={{ cursor: 'pointer', fontWeight: 700 }}>{inq.user_name || '（名前なし）'}さんとのやり取り</summary>
+            <div style={{ maxHeight: 260, overflowY: 'auto', marginTop: 8 }}>
+              {inq.messages.filter(m => m.text).map((m, i) => (
+                <div key={i} style={{ marginBottom: 10 }}>
+                  <div style={{ fontSize: 13, color: C.sub }}>{m.from === 'merchant' ? '店' : 'お客様'}　{m.date.slice(5).replace('-', '/').replace('T', ' ')}</div>
+                  <div style={{ whiteSpace: 'pre-wrap', overflowWrap: 'anywhere' }}>{m.text}</div>
+                </div>
+              ))}
+            </div>
+          </details>
+        )}
         <div style={{ display: 'flex', gap: 8 }}>
           {[['damage', '破損（写真＋請求書）'], ['lost', '紛失（請求書のみ）']].map(([k, l]) => (
             <button key={k} className={`btn ${f.kind === k ? 'btn-primary' : 'btn-secondary'}`} onClick={() => edit({ kind: k })}>{l}</button>
@@ -173,7 +284,7 @@ export default function YamatoClaimPage() {
         </div>
 
         <Label hint="入れると、伝票番号と商品が自動で入ります">楽天の注文番号</Label>
-        <form style={{ display: 'flex', gap: 8 }} onSubmit={e => { e.preventDefault(); lookup() }}>
+        <form style={{ display: 'flex', gap: 8 }} onSubmit={e => { e.preventDefault(); lookup(f.order_number) }}>
           <input style={{ flex: 1, maxWidth: 340 }} aria-label="楽天の注文番号" value={f.order_number} onChange={e => edit({ order_number: e.target.value })} />
           <button className="btn btn-secondary" disabled={!f.order_number.trim() || !!busy}>{busy === 'order' ? '読み込み中…' : '読み込む'}</button>
         </form>
@@ -226,6 +337,7 @@ export default function YamatoClaimPage() {
         {f.kind === 'damage' && (
           <>
             <Label hint="6枚まで">破損の写真</Label>
+            {photoNote && <div style={{ color: C.bad, marginBottom: 6 }}>{photoNote}</div>}
             <div
               onDragOver={e => e.preventDefault()}
               onDrop={e => { e.preventDefault(); addPhotos([...e.dataTransfer.files]) }}
