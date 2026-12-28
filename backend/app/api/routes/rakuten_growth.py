@@ -1068,6 +1068,95 @@ def _excluded_now(db, inv: dict) -> dict:
     }
 
 
+def _pack_variants(prods: list, sold: dict, y: date) -> dict:
+    """商品ページごとの、色・サイズ別の在庫と売れ方（2種類以上あるページだけ）。
+
+    ページの在庫は全色の合計なので、売れ筋の色だけ切れていても「在庫あり」に
+    見える。y48 はグレーSが切れて転換率が落ちたのに、直前の画像変更のせいだと
+    読み違えた（2026-12-28）。
+
+    prods … {sku, sku_id, mn, name, stock, inbound, sets, hidden, discontinued}
+    sold  … {sku: {日付: 個数}}
+    """
+    by_sku = {p["sku"]: p for p in prods}
+    # 「グレーM」のような楽天SKU番号は別の商品と重なるので、1つしか無いときだけ使う
+    n_id = {}
+    for p in prods:
+        if p["sku_id"]:
+            n_id[p["sku_id"]] = n_id.get(p["sku_id"], 0) + 1
+
+    def days_of(p):
+        d = sold.get(p["sku"])
+        if d is None and n_id.get(p["sku_id"]) == 1 and p["sku_id"] not in by_sku:
+            d = sold.get(p["sku_id"])
+        return d or {}
+
+    def inbound_of(p):
+        # セットは中身の単品で発注するので、中身の入荷待ちから何セット分かを出す
+        if not p["sets"]:
+            return p["inbound"]
+        n = [(by_sku[c]["inbound"] if c in by_sku else 0) // max(1, q) for c, q in p["sets"]]
+        return min(n) if n else 0
+
+    groups = {}
+    for p in prods:
+        if p["mn"] and not p["hidden"]:
+            groups.setdefault(p["mn"], []).append(p)
+
+    out = {}
+    for mn, ps in groups.items():
+        vs = []
+        for p in ps:
+            d = {k: q for k, q in days_of(p).items() if q and k <= y}
+            s30 = sum(q for k, q in d.items() if k > y - timedelta(days=30))
+            if p["stock"] <= 0 and not s30:
+                continue        # 前から無い色（訳あり品など）は並べない
+            vs.append({
+                "sku": p["sku"], "name": p["name"][:40], "stock": p["stock"],
+                "inbound": inbound_of(p), "sold30": s30,
+                "sold7": sum(q for k, q in d.items() if k > y - timedelta(days=7)),
+                "prev7": sum(q for k, q in d.items()
+                             if y - timedelta(days=14) < k <= y - timedelta(days=7)),
+                "last_sold": max(d).isoformat() if d else None,
+                "discontinued": p["discontinued"]})
+        if len(vs) < 2:
+            continue
+        vs.sort(key=lambda v: -v["sold30"])
+        total = sum(v["sold30"] for v in vs)
+        gone = sum(v["sold30"] for v in vs if v["stock"] <= 0)
+        out[mn] = {"variants": vs,
+                   "out_share30": round(gone / total * 100) if total else 0}
+    return out
+
+
+def _variants_by_item(db, y: date) -> dict:
+    import json as _json
+    from app.models.rakuten_daily_sales import RakutenDailySales as S
+    from app.models.rakuten_product import RakutenProduct
+
+    def comps(raw):
+        try:
+            return [(c.get("sku", ""), int(c.get("qty") or 1))
+                    for c in (_json.loads(raw) if raw else [])]
+        except Exception:
+            return []
+
+    prods = [{
+        "sku": p.sku or "", "sku_id": (p.rakuten_sku_id or "").strip(),
+        "mn": (p.rakuten_item_url or "").strip(), "name": p.name or "",
+        "stock": int(p.stock or 0),
+        "inbound": int(p.inbound or 0) + int(p.standard_stock or 0),
+        "sets": comps(p.set_components),
+        "hidden": bool(p.is_component or p.is_material or p.is_promo),
+        "discontinued": bool(p.discontinued),
+    } for p in db.query(RakutenProduct).filter(RakutenProduct.is_active == True).all()]  # noqa: E712
+    sold = {}
+    for sku, d, q in (db.query(S.sku, S.sale_date, S.qty)
+                      .filter(S.sale_date > y - timedelta(days=30), S.sale_date <= y).all()):
+        sold.setdefault(sku, {})[d] = int(q or 0)
+    return _pack_variants(prods, sold, y)
+
+
 @router.get("/brief")
 def daily_brief(db: Session = Depends(get_db)):
     """毎朝Claudeが読む材料。昨日までの7日と、その前の7日を商品ごとに並べる。"""
@@ -1078,6 +1167,7 @@ def daily_brief(db: Session = Depends(get_db)):
     prev = _sum_item_daily(db, y - timedelta(days=13), y - timedelta(days=7))
     rpp = _sum_rpp(db, y - timedelta(days=6), y)
     seo = _seo_by_item(db, today)
+    variants = _variants_by_item(db, y)
     latest = db.query(D.day).order_by(D.day.desc()).first()
     inv, names = {}, {}
     if latest:
@@ -1092,7 +1182,8 @@ def daily_brief(db: Session = Depends(get_db)):
             continue
         items.append({"mn": mn, "name": names.get(mn, ""), "stock": inv.get(mn),
                       "last7": L or None, "prev7": P or None,
-                      "rpp7": rpp.get(mn), "seo": seo.get(mn) or []})
+                      "rpp7": rpp.get(mn), "seo": seo.get(mn) or [],
+                      **(variants.get(mn) or {})})
     items.sort(key=lambda x: -((x["last7"] or {}).get("sales", 0)))
 
     daily = []
