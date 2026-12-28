@@ -317,3 +317,30 @@ def paid(cid: int, data: PaidIn, db: Session = Depends(get_db)):
     c.paid_at = datetime.now(JST).date() if data.paid else None
     db.commit()
     return _dict(c)
+
+
+@router.get("/debug-inquiry")
+async def debug_inquiry(number: str, url: Optional[str] = None, db: Session = Depends(get_db)):
+    """調べ用：問い合わせに付いた写真の項目を見る（本文と名前は返さない）。あとで消す。"""
+    import httpx
+    from app.api.routes.rakuten import _get_or_create_settings
+    from app.api.routes.review import _fetch_inquiry_detail
+    from app.services import rakuten_rms
+    st = _get_or_create_settings(db)
+    h = rakuten_rms._auth_header(st.rms_service_secret, st.rms_license_key)
+    d = await _fetch_inquiry_detail(number, h)
+
+    def shape(o, key=""):
+        if isinstance(o, dict):
+            return {k: shape(v, key + "." + k) for k, v in o.items()}
+        if isinstance(o, list):
+            return [shape(x, key) for x in o[:5]]
+        return o if "attach" in key.lower() else type(o).__name__
+    out = {"shape": shape(d)}
+    if url and url.startswith("/1.0/inquirymng-api/"):
+        async with httpx.AsyncClient(timeout=30) as client:
+            r = await client.get(rakuten_rms.RMS_BASE + url, headers=h)
+        out["try"] = {"status": r.status_code, "type": r.headers.get("content-type"),
+                      "len": len(r.content), "head": r.content[:12].hex(),
+                      "text": "" if r.is_success else r.text[:200]}
+    return out
