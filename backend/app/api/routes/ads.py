@@ -1929,6 +1929,7 @@ def ads_set_bid(body: SetBidIn):
 class ProductStateIn(BaseModel):
     sku: str
     state: str            # PAUSED / ENABLED
+    types: list[str] = []  # A/P/G/E のうち動かすもの。空なら全部
     apply: bool = False
 
 
@@ -1943,11 +1944,14 @@ def ads_set_state(body: ProductStateIn):
     from app.services.ads_ops import Ctx
     if body.state not in ("PAUSED", "ENABLED"):
         raise HTTPException(400, "state は PAUSED か ENABLED です")
+    if set(body.types) - {"A", "P", "G", "E"}:
+        raise HTTPException(400, "types は A / P / G / E です")
+    types = body.types or ["A", "P", "G", "E"]
     db = SessionLocal()
     try:
         ctx = Ctx(db)
         hit = [c for cid, c in ctx.campaigns.items()
-               if ctx.cproduct.get(cid) == body.sku and ctx.ctype.get(cid) in ("A", "P", "G", "E")]
+               if ctx.cproduct.get(cid) == body.sku and ctx.ctype.get(cid) in types]
         if not hit:
             raise HTTPException(404, f"{body.sku} の広告がありません")
         before = [{"id": str(c["campaignId"]), "名前": c.get("name"), "状態": c.get("state")}
