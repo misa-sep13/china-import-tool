@@ -998,6 +998,13 @@ export default function OrderPage() {
                     <tr key={row.id} style={{ opacity: row.status === 'shipped' ? 0.55 : 1 }}>
                       <td style={{ fontSize: 12, whiteSpace: 'nowrap', color: '#666' }}>
                         {new Date(row.ordered_at).toLocaleString('ja-JP', { month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit' })}
+                        {/* どこから・誰のログインで頼んだか。二重発注の原因を追えるように */}
+                        {row.placed_via && (
+                          <div style={{ fontSize: 10, color: '#94a3b8' }}>
+                            {row.placed_via}
+                            {{ owner: '・社長', contractor: '・外注', service: '・自動' }[row.placed_by] || ''}
+                          </div>
+                        )}
                       </td>
                       <td style={{ fontFamily: 'monospace', fontSize: 12 }}>{row.sku}</td>
                       <td style={{ maxWidth: 200, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }} title={row.name}>{shortName(row.name)}</td>

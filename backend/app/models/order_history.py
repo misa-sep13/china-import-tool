@@ -21,3 +21,5 @@ class OrderHistory(Base):
     status = Column(String, default="ordered")    # ordered / arrived / shipped
     arrived_at = Column(DateTime(timezone=True), nullable=True)
     taotaro_order_id = Column(String, nullable=True)
+    placed_via = Column(String, nullable=True)   # 発注画面 / 初回発注（自動） など
+    placed_by = Column(String, nullable=True)    # ログインの種類（owner / contractor / service）

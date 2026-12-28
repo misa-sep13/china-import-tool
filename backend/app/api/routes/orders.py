@@ -1,4 +1,4 @@
-from fastapi import APIRouter, Depends, HTTPException, BackgroundTasks
+from fastapi import APIRouter, Depends, HTTPException, BackgroundTasks, Request
 from fastapi.responses import StreamingResponse
 from sqlalchemy.orm import Session
 from typing import List, Optional
@@ -17,6 +17,7 @@ from app.services.calc import CalcSettings, calc_order_qty, growth_rate_pct
 from app.services import order_switch
 from app.services.excel_export import build_taotaro_excel
 from app.services import accessories
+from app.services.activity_log import get_actor
 
 router = APIRouter(prefix="/orders", tags=["orders"])
 
@@ -681,7 +682,7 @@ def _expand_purchase_components(item: "OrderItem", db: Session) -> list:
 
 
 @router.post("/export")
-def export_excel(req: ExportRequest, db: Session = Depends(get_db)):
+def export_excel(req: ExportRequest, request: Request, db: Session = Depends(get_db)):
     """発注リストをタオタロウ形式のExcelとしてダウンロードし、発注履歴に保存"""
     if not req.items:
         raise HTTPException(status_code=400, detail="発注リストが空です")
@@ -736,6 +737,8 @@ def export_excel(req: ExportRequest, db: Session = Depends(get_db)):
             asin=item["asin"],
             fnsku=item["fnsku"],
             note=item["note"],
+            placed_via="Excel出力",
+            placed_by=get_actor(request),
         ))
     db.commit()
 
@@ -751,7 +754,7 @@ def export_excel(req: ExportRequest, db: Session = Depends(get_db)):
 
 
 @router.post("/order")
-def record_order(req: OrderRecordRequest, db: Session = Depends(get_db)):
+def record_order(req: OrderRecordRequest, request: Request, db: Session = Depends(get_db)):
     """発注ボタン用：Excelを生成せず、指定商品だけを発注履歴に記録する。
     （Excelダウンロードは全選択分をまとめて記録するのに対し、こちらは押した商品のみ）"""
     recorded = 0
@@ -770,6 +773,8 @@ def record_order(req: OrderRecordRequest, db: Session = Depends(get_db)):
             asin=item.asin,
             fnsku=item.fnsku,
             note=item.note,
+            placed_via="発注ボタン（記録だけ）",
+            placed_by=get_actor(request),
         ))
         recorded += 1
     if recorded == 0:
@@ -804,6 +809,8 @@ def get_order_history(db: Session = Depends(get_db)):
             "fnsku": r.fnsku,
             "note": r.note,
             "status": getattr(r, "status", None) or "ordered",
+            "placed_via": r.placed_via or "",
+            "placed_by": r.placed_by or "",
         }
         for r in rows
     ]

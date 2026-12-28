@@ -8,10 +8,11 @@
 実際の支払いは管理画面で目視確認のうえ実行する。
 """
 import json
+from datetime import datetime, timedelta, timezone
 from types import SimpleNamespace
 from typing import Dict, List, Optional
 
-from fastapi import APIRouter, Depends, HTTPException, Query
+from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from pydantic import BaseModel
 from sqlalchemy.orm import Session
 
@@ -19,6 +20,7 @@ from app.core.database import get_db
 from app.models.order_history import OrderHistory
 from app.models.product import Product
 from app.services import accessories, taotaro
+from app.services.activity_log import get_actor
 
 router = APIRouter(prefix="/taotaro", tags=["taotaro"])
 
@@ -580,6 +582,37 @@ def _expand_for_order(items, db: Session) -> list:
     return rows
 
 
+# この日数のうちに頼んだ商品は、発注画面で赤く出して確かめてもらう。
+# 初回発注が自動で出た翌日に、発注画面から同じ数をもう一度頼んでしまった
+# （a036・2026-12-25）。画面には前日の発注が何も出ていなかった
+RECENT_DAYS = 14
+
+
+def _recent_orders(db: Session, skus) -> dict:
+    """{SKU: [{"day", "qty", "via"}]}。最近の発注（新しい順）。"""
+    skus = {s for s in skus if s}
+    if not skus:
+        return {}
+    jst = timezone(timedelta(hours=9))
+    since = datetime.now(timezone.utc) - timedelta(days=RECENT_DAYS)
+    out: dict = {}
+    for h in (db.query(OrderHistory)
+              .filter(OrderHistory.is_deleted == False,  # noqa: E712
+                      OrderHistory.sku.in_(list(skus)))
+              .order_by(OrderHistory.id.desc()).all()):
+        t = h.ordered_at
+        if t is None:
+            continue
+        t = t if t.tzinfo else t.replace(tzinfo=timezone.utc)
+        if t < since:
+            continue
+        t = t.astimezone(jst)
+        out.setdefault(h.sku, []).append({
+            "day": f"{t.month}/{t.day}", "qty": int(h.qty or 0),
+            "via": h.placed_via or ""})
+    return out
+
+
 @router.post("/order-preview")
 def order_preview(req: PreviewRequest, db: Session = Depends(get_db)):
     """発注の下調べ。商品詳細を取り直し、SKUの候補と単価・在庫を返す。
@@ -697,6 +730,10 @@ def order_preview(req: PreviewRequest, db: Session = Depends(get_db)):
             product.taotaro_inspect if product else None)
         out.append(row)
 
+    recent = _recent_orders(db, {x["sku"] for x in out if not x["is_accessory"]})
+    for x in out:
+        x["recent"] = [] if x["is_accessory"] else recent.get(x["sku"], [])
+
     return {"items": out,
             "ok_count": len([x for x in out if x["ok"]]),
             "ng_count": len([x for x in out if not x["ok"]])}
@@ -727,6 +764,8 @@ class SubmitItem(BaseModel):
     # 「何回かに分けて頼む」で増やした2本目以降の行。先頭の行が合計を
     # 持っているので、発注履歴では数えない
     split_part: bool = False
+    # 最近頼んだ商品だと知ったうえで、もう一度頼む印（画面のチェック）
+    again: bool = False
 
 
 class SubmitRequest(BaseModel):
@@ -734,7 +773,21 @@ class SubmitRequest(BaseModel):
 
 
 @router.post("/order-submit")
-def order_submit(req: SubmitRequest, db: Session = Depends(get_db)):
+def order_submit_route(req: SubmitRequest, request: Request,
+                       db: Session = Depends(get_db)):
+    """発注画面から。最近頼んだ商品は、確かめた印が無ければ1件も送らない。"""
+    recent = _recent_orders(db, {
+        it.sku for it in req.items if it.qty > 0 and not it.is_accessory and not it.again})
+    if recent:
+        raise HTTPException(status_code=409, detail=(
+            f"{RECENT_DAYS}日以内に頼んだ商品があります。1件も発注していません。\n"
+            + "\n".join(f"{s}：" + "、".join(f"{o['day']}に{o['qty']}個" for o in v)
+                        for s, v in recent.items())
+            + "\n追加で頼むときは、画面を開き直して、その行の「追加で頼む」にチェックを入れてください"))
+    return order_submit(req, db, via="発注画面", by=get_actor(request))
+
+
+def order_submit(req: SubmitRequest, db: Session, via: str = "", by: str = ""):
     """発注を実行する。/order-preview で確認したものだけを渡すこと。
 
     タオタロウには goods_list でまとめて送る。1回のリクエストで
@@ -845,6 +898,8 @@ def order_submit(req: SubmitRequest, db: Session = Depends(get_db)):
             asin=it.asin,
             fnsku=it.fnsku,
             note=it.remark,
+            placed_via=via or None,
+            placed_by=by or None,
             # 1件ずつのIDが取れないこともある。その場合は out_id で照会できる
             taotaro_order_id=(oids[i] if i < len(oids) else None),
         ))

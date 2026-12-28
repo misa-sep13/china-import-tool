@@ -372,6 +372,9 @@ def _migrate():
         ("order_history","status",            "ALTER TABLE order_history ADD COLUMN status VARCHAR DEFAULT 'ordered'"),
         ("order_history","arrived_at",        "ALTER TABLE order_history ADD COLUMN arrived_at TIMESTAMP"),
         ("order_history","taotaro_order_id",  "ALTER TABLE order_history ADD COLUMN taotaro_order_id VARCHAR"),
+        # どこから・誰のログインで発注したか（二重発注の原因を追えるように）
+        ("order_history","placed_via",        "ALTER TABLE order_history ADD COLUMN placed_via VARCHAR"),
+        ("order_history","placed_by",         "ALTER TABLE order_history ADD COLUMN placed_by VARCHAR"),
         # タオタロウAPI発注。検品オプションと、一度確認できたSKUを商品ごとに覚える
         ("products","taotaro_inspect",    "ALTER TABLE products ADD COLUMN taotaro_inspect TEXT"),
         ("products","taotaro_product_id", "ALTER TABLE products ADD COLUMN taotaro_product_id INTEGER"),

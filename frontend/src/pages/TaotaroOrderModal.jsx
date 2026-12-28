@@ -132,6 +132,8 @@ export default function TaotaroOrderModal({
           // 商品マスタに覚えた文章があるなら、最初から入れた状態で開く
           otherOn: !!((x.inspect || {}).var7 || '').trim(),
           rememberInspect: false,
+          // 最近頼んだ商品は、「追加で頼む」にチェックを入れるまで送らない
+          again: false,
           send: x.ok,
           // 開いたときの数。数を変えたあと、発注済みに残す販売単位の数を
           // 割り戻すのに使う（2個セットなら、ここでの数は個数になっている）
@@ -189,7 +191,10 @@ export default function TaotaroOrderModal({
     }))
   }
 
-  const targets = (rows || []).filter(r => r.send && r.ok && r.skuId)
+  // 最近（14日以内）頼んであって、まだ「追加で頼む」を押していない行
+  const isHeld = (r) => (r.recent || []).length > 0 && !r.again
+  const targets = (rows || []).filter(r => r.send && r.ok && r.skuId && !isHeld(r))
+  const held = (rows || []).filter(r => r.send && r.ok && r.skuId && isHeld(r))
 
   // 1688の最低数は、同じページ（仕入先の商品）の色・サイズを合わせた合計で比べる。
   // 足りなくても止めずに注意を出すだけ（代行経由なら少なくても買えることが多い）
@@ -212,10 +217,14 @@ export default function TaotaroOrderModal({
   const submit = async () => {
     if (!targets.length) return
     const names = targets.map(r => `${r.sku} ×${r.qty}`).join('\n')
-    const miss = blocked.length
+    const miss = (blocked.length
       ? `\n\n⚠ 次の${blocked.length}件は発注されません（色・サイズなどが未確定）\n`
         + blocked.map(r => `${r.sku} ×${r.qty}`).join('\n')
-      : ''
+      : '')
+      + (held.length
+        ? `\n\n⚠ 次の${held.length}件は最近頼んであるので送りません\n`
+          + held.map(r => `${r.sku} ×${r.qty}`).join('\n')
+        : '')
     if (!confirm(`タオタロウへ発注します。取り消しは買付開始前しかできません。\n\n${names}${miss}\n\nよろしいですか？`)) return
     setSending(true); setErr('')
     try {
@@ -253,6 +262,7 @@ export default function TaotaroOrderModal({
           remember_sku: true,
           remember_inspect: !!t.rememberInspect,
           split_part: !!t.split_part,
+          again: !!t.again,
         })),
       })
       const failedAt = new Set(((r.data && r.data.failed) || []).map(f => f.index))
@@ -261,6 +271,8 @@ export default function TaotaroOrderModal({
         // 発注されていない行。結果の画面に名前と数で出す
         missing: [
           ...blocked.map(x => ({ sku: x.sku, name: x.name, qty: x.qty, why: x.error })),
+          ...held.map(x => ({ sku: x.sku, name: x.name, qty: x.qty,
+            why: '最近頼んであるので送っていません' })),
           ...((r.data && r.data.failed) || []).map(f => ({
             sku: f.out_id, name: (flat[f.index] || {}).name,
             qty: (flat[f.index] || {}).qty, why: f.error })),
@@ -273,7 +285,14 @@ export default function TaotaroOrderModal({
         const done = new Set(failedAt.size
           ? fromRow.filter((_, i) => !failedAt.has(i))
           : fromRow.slice(0, n))
-        setRows(rs => rs.map((x, i) => (done.has(i) ? { ...x, send: false } : x)))
+        // 通った行と同じSKUの残り（航空便だけ断られた など）は、いま頼んだ分を
+        // 見せて、もう一度「追加で頼む」を確かめてもらう
+        const sent = {}
+        rows.forEach((x, i) => { if (done.has(i)) sent[x.sku] = (sent[x.sku] || 0) + Number(x.qty || 0) })
+        setRows(rs => rs.map((x, i) => (done.has(i) ? { ...x, send: false }
+          : sent[x.sku] && !x.is_accessory
+            ? { ...x, again: false, recent: [{ day: '今', qty: sent[x.sku], via: '' }, ...(x.recent || [])] }
+            : x)))
       }
       if (onDone) onDone(targets.map(t => ({ sku: t.sku, qty: t.qty })))
     } catch (e) {
@@ -377,6 +396,11 @@ export default function TaotaroOrderModal({
                   ⚠ このままだと {blocked.length} 件は発注されません（{blocked.map(r => r.sku).join('、')}）
                 </b>
               )}
+              {held.length > 0 && (
+                <b style={{ color: '#b91c1c', fontSize: 14, marginLeft: 8 }}>
+                  ⚠ {held.length} 件は最近頼んであります（{held.map(r => r.sku).join('、')}）
+                </b>
+              )}
               {warnCount > 0 && (
                 <span style={{ color: C.warn, marginLeft: 8 }}>
                   ⚠ 1688の最低数に届かない {warnCount} 件（タオタロウに断られます）
@@ -471,6 +495,20 @@ function Row({ r, i, patch, pickSku, changeQty, minWarn }) {
           <div style={{ fontSize: 12, color: C.sub, marginTop: 2 }}>
             {r.title || r.name}
           </div>
+
+          {(r.recent || []).length > 0 && (
+            <div style={{ marginTop: 6, padding: '6px 10px', borderRadius: 6, fontSize: 13,
+              background: '#fef2f2', border: '2px solid #ef4444', color: '#991b1b' }}>
+              <b>⚠ もう頼んであります：{r.recent.map(o =>
+                `${o.day}に${o.qty}個${o.via ? `（${o.via}）` : ''}`).join('、')}</b>
+              <label style={{ display: 'flex', alignItems: 'center', gap: 6, marginTop: 4,
+                cursor: 'pointer' }}>
+                <input type="checkbox" checked={!!r.again} style={check}
+                  onChange={e => patch(i, { again: e.target.checked })} />
+                それとは別に、追加で頼む
+              </label>
+            </div>
+          )}
 
           {/* 色・サイズ。自動で決まったものも、ここで選び直せる */}
           {r.skus && r.skus.length > 0 && (

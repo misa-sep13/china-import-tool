@@ -197,7 +197,8 @@ def _do_order(db: Session, r: QtyAsk) -> str:
             else first_inspect(ans, key_of[x["sku"]], x.get("inspect")),
             remember_sku=True, remember_inspect=False))
     try:
-        res = tr.order_submit(tr.SubmitRequest(items=sub), db)
+        res = tr.order_submit(tr.SubmitRequest(items=sub), db=db,
+                              via="初回発注（自動）")
     except Exception as e:
         msg = getattr(e, "detail", None) or str(e)
         raise _Stop(f"タオタロウに断られました：{msg}"

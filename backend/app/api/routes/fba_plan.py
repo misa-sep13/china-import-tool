@@ -1095,6 +1095,7 @@ def adopt_arrived(req: AdoptArrivedIn, db: Session = Depends(get_db)):
             asin=(p.asin if p else ""),
             fnsku=(p.fnsku if p else ""),
             note="タオタロウで直接発注したものを取り込み",
+            placed_via="タオタロウで直接",
             status="arrived",
             arrived_at=datetime.now(timezone.utc),
             taotaro_order_id=oid or None,
