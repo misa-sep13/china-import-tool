@@ -129,11 +129,11 @@ export default function ImageInPage() {
             {az.searchable ? '✅ 検索に出る状態です' : '⚠️ まだ検索に出ない状態です'}</div>
           {az.main_ng && <div style={{ color: C.bad, marginTop: 6 }}>
             メイン画像に文字やロゴがあると、Amazonから指摘されています</div>}
-          {az.main_ng && az.white && <>
-            <div style={{ display: 'flex', gap: 10, alignItems: 'center', margin: '10px 0' }}>
-              <Pic f={{ name: '今のメイン', url: az.white.now }} size={130} /> <b>→</b>
-              <Pic f={{ name: '白抜き', url: az.white.to }} size={130} />
-            </div>
+          {az.main_ng && az.white?.length > 0 && <>
+            {az.white.map(w => <div key={w.now} style={{ display: 'flex', gap: 10, alignItems: 'center', margin: '10px 0' }}>
+              <Pic f={{ name: '今のメイン', url: w.now }} size={130} /> <b>→</b>
+              <Pic f={{ name: '白抜き', url: w.to }} size={130} />
+            </div>)}
             <button type="button" onClick={white} disabled={busy} style={{ width: '100%', padding: 14, fontSize: 16,
               fontWeight: 700, border: 0, borderRadius: 10, color: '#fff', background: C.key, opacity: busy ? 0.5 : 1 }}>
               白抜きをメインにして送り直す</button>

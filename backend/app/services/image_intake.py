@@ -539,23 +539,38 @@ def main_ng(message: str) -> bool:
     return "メイン画像" in (message or "") and "テキスト" in message
 
 
-def _white(db: Session, row: AmazonListing):
-    """(今のメイン, 白抜き)。1色の商品で、白抜きがほかにあるときだけ。"""
-    if len(_kids(db, row.id)) != 1:
-        return None, None
+def _white(db: Session, row: AmazonListing) -> list:
+    """[(今のメイン, 白抜き)]。色やサイズが複数なら、全部にそろっているときだけ。"""
+    kids = _kids(db, row.id)
+    if not kids:
+        return []
     # もう替えてある。Amazonの指摘はしばらく残るので、もう一度押すと元に戻ってしまう
     if any('"white_done"' in (p or "") for (p,) in db.query(ImageDelivery.plan).filter(
             ImageDelivery.listing_id == row.id,
             ImageDelivery.status.in_(("done", "sending"))).all()):
-        return None, None
+        return []
     imgs = (db.query(AmazonListingImage)
             .filter(AmazonListingImage.listing_id == row.id)
             .order_by(AmazonListingImage.sort_order).all())
-    if len(imgs) < 2 or any(i.child_id or i.archived for i in imgs):
-        return None, None
+    if len(imgs) < 2 or any(i.archived for i in imgs):
+        return []
+    if len(kids) > 1:
+        # 色ごとのメインと、カラバリ用（文字なし）を入れ替える
+        by = {(i.child_id, i.role): i for i in imgs}
+        pairs = [(by.get((c.id, "main")), by.get((c.id, "variation"))) for c in kids]
+        ok = all(a and b and mark_of(b.file_name or "").isalpha()
+                 and not _same(a, b) for a, b in pairs)
+        return pairs if ok else []
+    if any(i.child_id for i in imgs):
+        return []
     # 英字の画像は、メインか白抜き（数字は説明画像）
     white = next((i for i in reversed(imgs[1:]) if mark_of(i.file_name or "").isalpha()), None)
-    return (imgs[0], white) if white else (None, None)
+    return [(imgs[0], white)] if white else []
+
+
+def _same(a, b) -> bool:
+    from app.api.routes import amazon_listings as al
+    return al._same_image(a, b)
 
 
 def fix_lines(db: Session, row: AmazonListing) -> list:
@@ -569,7 +584,7 @@ def fix_lines(db: Session, row: AmazonListing) -> list:
            }.get(now, ["箱型も白抜きも使っています。セラーセントラルで指摘を確かめてください。"])
     d = (db.query(ImageDelivery).filter(ImageDelivery.listing_id == row.id)
          .order_by(ImageDelivery.id.desc()).first())
-    if d and _white(db, row)[1]:
+    if d and _white(db, row):
         return ["", "▼白抜きをメインにして送り直す", line_links.app(f"image-in?id={d.id}")] + ask
     return ask
 
@@ -581,14 +596,13 @@ def amazon_state(db: Session, row) -> dict:
     if not kids:
         return {"found": False}
     got = [amazon_api.fetch_listing(c.sku) for c in kids]
-    old, white = _white(db, row)
     url = "/api/amazon-listings/public-image/"
     return {"found": all(g.get("found") for g in got),
             "images": min((g.get("image_count") or 0) for g in got),
             "searchable": all("DISCOVERABLE" in (g.get("status") or []) for g in got),
             "main_ng": any(main_ng(i.get("message")) for g in got for i in g.get("issues") or []),
-            "white": {"now": url + old.public_token, "to": url + white.public_token}
-            if white else None, "listing_id": row.id}
+            "white": [{"now": url + a.public_token, "to": url + b.public_token}
+                      for a, b in _white(db, row)], "listing_id": row.id}
 
 
 def white_main(db: Session, d: ImageDelivery) -> None:
@@ -598,10 +612,14 @@ def white_main(db: Session, d: ImageDelivery) -> None:
         if d.status != "done":
             raise ValueError("いま送っているところです")
         row = db.get(AmazonListing, d.listing_id)
-        old, white = _white(db, row)
-        if not white:
+        pairs = _white(db, row)
+        if not pairs:
             raise ValueError("白抜きの画像が見つかりません。リサーチシートで並べ替えてください")
-        old.sort_order, white.sort_order = white.sort_order, old.sort_order
+        for old, white in pairs:
+            if old.child_id:
+                old.role, white.role = white.role, old.role
+            else:
+                old.sort_order, white.sort_order = white.sort_order, old.sort_order
         d.plan = json.dumps({**json.loads(d.plan or "{}"), "white_done": True},
                             ensure_ascii=False)
         d.status = "sending"

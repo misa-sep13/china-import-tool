@@ -60,6 +60,11 @@ def state(db: Session, listing_id: int) -> str:
     return (_load(db).get(str(listing_id)) or {}).get("state") or ""
 
 
+def _soft(note: str) -> bool:
+    """「書いておくとよい項目が空いている」という案内か。Amazonも表示は止めないと書いている。"""
+    return note.startswith("Amazonからの指摘") and "欠落していても" in note
+
+
 def _one(db: Session, k: str, w: dict) -> bool:
     from app.api.routes import amazon_listings as al
     from app.services import amazon_api, image_intake
@@ -91,19 +96,26 @@ def _one(db: Session, k: str, w: dict) -> bool:
 
     v = al.verify_listing(row.id, db)
     items = v.get("items") or []
-    notes = [n for x in items for n in x.get("notes") or []]
+    # 表示に影響しない案内だけなら、⚠️ にせず下に小さく添える
+    soft = any(_soft(n) for x in items for n in x.get("notes") or [])
+    for x in items:
+        x["notes"] = [n for n in x.get("notes") or [] if not _soft(n)]
+    notes = [n for x in items for n in x["notes"]]
+    ok = bool(items) and not notes
+    tail = (["", "（Amazonから「書いておくとよい項目が空いている」という案内があります。"
+             "商品の表示には影響しません）"] if soft else [])
     # 画像は入っていて、残りがAmazonの指摘だけなら、待っても消えないことが多い。
     # 2時間だまっていたため、検索に出ない状態になったことに気づけなかった
     # （2026-12-24 a025。メイン画像の文字を指摘されていた）
     limit = (IMAGE_CHECK_LIMIT if w.get("images") and all(
         n.startswith("Amazonからの指摘") for n in notes) else CHECK_LIMIT)
-    if not v.get("ok") and age < limit:
+    if not ok and age < limit:
         return False                    # 反映の途中かもしれないので、もう少し待つ
     _put(db, k, None)
-    if v.get("ok"):
+    if ok:
         _notify(db, row, "✅ 画像がAmazonに入りました" if w.get("images")
                 else "✅ Amazonに出品できました",
-                [f"{x['sku']}　{x.get('url') or ''}" for x in items if x.get("kind") != "親"])
+                [f"{x['sku']}　{x.get('url') or ''}" for x in items if x.get("kind") != "親"] + tail)
     elif w.get("images") and any(image_intake.main_ng(n) for n in notes):
         _notify(db, row, "⚠️ 画像は入りましたが、メイン画像がAmazonに認められていません",
                 ["メイン画像に文字やロゴがあるという指摘です。このままだと検索に出ないことがあります。"]
@@ -111,7 +123,7 @@ def _one(db: Session, k: str, w: dict) -> bool:
     else:
         _notify(db, row, ("⚠️ 画像を送りましたが" if w.get("images") else "⚠️ 出品しましたが")
                 + "、確かめてほしいところがあります",
-                [f"・{x['sku']}：{n}"[:150] for x in items for n in x.get("notes") or []][:8])
+                [f"・{x['sku']}：{n}"[:150] for x in items for n in x.get("notes") or []][:8] + tail)
     return True
 
 
