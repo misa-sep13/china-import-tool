@@ -119,23 +119,39 @@ async def order(number: str, db: Session = Depends(get_db)):
         raise HTTPException(404, "この注文番号は見つかりませんでした")
     o = orders[0]
 
-    names = {}
-    for p in db.query(RakutenProduct.rakuten_item_url, RakutenProduct.name):
-        if p[0] and p[1]:
-            names.setdefault(p[0], p[1])
+    # マスタの rakuten_item_url は商品管理番号、sku はSKU管理番号
+    names, prices, by_item = {}, {}, {}
+    for url, sku, name, price in db.query(
+            RakutenProduct.rakuten_item_url, RakutenProduct.sku,
+            RakutenProduct.name, RakutenProduct.selling_price):
+        if not url:
+            continue
+        if name:
+            names.setdefault(url, name)
+        if price:
+            prices[(url, str(sku or ""))] = int(price)
+            by_item.setdefault(url, set()).add(int(price))
     last = _last_names(db)
     items, ships = [], []
     for pkg in o.get("PackageModelList") or []:
         for it in pkg.get("ItemModelList") or []:
             manage = str(it.get("manageNumber") or it.get("itemNumber") or "")
+            skus = it.get("SkuModelList") or []
+            variant = str((skus[0].get("variantId") if skus else "") or "")
+            # 単価の初期値はマスタの税込価格。型で価格が違い、どの型か
+            # 決められないときは、注文の売価を使う
+            master = prices.get((manage, variant))
+            if master is None and len(by_item.get(manage, ())) == 1:
+                master = next(iter(by_item[manage]))
             items.append({
                 "manage_number": manage,
                 "title": it.get("itemName") or "",
                 "name": last.get(manage) or names.get(manage) or (it.get("itemName") or "")[:20],
                 "units": it.get("units") or 1,
-                "price": int(it.get("price") or 0),
+                "price": master or int(it.get("price") or 0),
+                "from_master": bool(master),
                 # 0:税抜 1:税込
-                "tax_included": it.get("includeTaxFlag") == 1,
+                "tax_included": bool(master) or it.get("includeTaxFlag") == 1,
                 "tax_rate": it.get("taxRate"),
             })
     for sh in rakuten_rms._shipping_rows(o):

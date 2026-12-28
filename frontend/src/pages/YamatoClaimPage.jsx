@@ -85,7 +85,7 @@ export default function YamatoClaimPage() {
   }
   const toLine = (it) => ({
     name: it.name, qty: it.units, unit_price: it.price, manage_number: it.manage_number,
-    price: it.price, tax_included: it.tax_included, tax_rate: it.tax_rate,
+    price: it.price, from_master: it.from_master, tax_included: it.tax_included, tax_rate: it.tax_rate,
   })
   const toggle = (it) => {
     const on = f.lines.some(x => x.src === it)
@@ -211,11 +211,11 @@ export default function YamatoClaimPage() {
             </div>
             {x.price > 0 && x.tax_included && (
               <div style={{ fontSize: 13, color: C.sub, marginTop: 4 }}>
-                楽天の売価は{yen(x.price)}（税込）です。
+                {x.from_master ? '商品マスタの価格' : '楽天の売価'}は{yen(x.price)}（税込）です。単価は自由に変えられます。
                 {Number(x.unit_price) === x.price ? (
                   <button className="btn btn-secondary btn-sm" style={{ marginLeft: 6 }} onClick={() => editLine(i, { unit_price: Math.round(x.price / (1 + (x.tax_rate || 0.1))) })}>税抜の単価に直す</button>
                 ) : (
-                  <button className="btn btn-secondary btn-sm" style={{ marginLeft: 6 }} onClick={() => editLine(i, { unit_price: x.price })}>売価をそのまま単価にする</button>
+                  <button className="btn btn-secondary btn-sm" style={{ marginLeft: 6 }} onClick={() => editLine(i, { unit_price: x.price })}>税込の価格に戻す</button>
                 )}
               </div>
             )}
