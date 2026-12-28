@@ -53,6 +53,7 @@ import VideoInPage from './pages/VideoInPage'
 import ImageBoxPage from './pages/ImageBoxPage'
 import ShipGoPage from './pages/ShipGoPage'
 import ShipTrackPage from './pages/ShipTrackPage'
+import YamatoClaimPage from './pages/YamatoClaimPage'
 import LoginPage from './pages/LoginPage'
 import ActivityHistoryPanel from './components/ActivityHistoryPanel'
 import './App.css'
@@ -344,6 +345,11 @@ function App() {
           🚚 発送処理
         </NavLink>
         {!isContractor && (
+          <NavLink to="/rakuten/yamato" className={({ isActive }) => isActive ? 'nav-item active' : 'nav-item'}>
+            📮 ヤマトへの請求
+          </NavLink>
+        )}
+        {!isContractor && (
           <NavLink to="/rakuten/settings" className={({ isActive }) => isActive ? 'nav-item active' : 'nav-item'}>
             ⚙️ 楽天設定
           </NavLink>
@@ -422,6 +428,7 @@ function App() {
           <Route path="/image-box" element={<ImageBoxPage />} />
           <Route path="/ship-go" element={<ShipGoPage />} />
           <Route path="/ship-track" element={<ShipTrackPage />} />
+          <Route path="/rakuten/yamato" element={<YamatoClaimPage />} />
           <Route path="/rakuten/research" element={<RakutenResearchPage />} />
           <Route path="/welfare/inventory" element={<WelfareInventoryPage />} />
           <Route path="/mercari-convert" element={<MercariConvertPage />} />

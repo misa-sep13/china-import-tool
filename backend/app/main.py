@@ -42,6 +42,7 @@ from app.api.routes import automations as automation_routes
 from app.api.routes import image_intake as image_intake_routes
 from app.api.routes import ship_go as ship_go_routes
 from app.api.routes import ship_track as ship_track_routes
+from app.api.routes import yamato_claims as yamato_claims_routes
 from app.api.routes import chatwork as chatwork_routes
 from app.api.routes import qty_asks as qty_ask_routes
 from app.api.routes import product_plans as product_plan_routes
@@ -99,6 +100,7 @@ from app.models import amazon_storage_fee as amazon_storage_fee_models
 from app.models import market_trend as market_trend_models
 from app.models import amazon_serp as amazon_serp_models
 from app.models import qty_ask as qty_ask_models  # noqa: F401
+from app.models import yamato_claim as yamato_claim_models  # noqa: F401
 from app.models import product_plan as product_plan_models  # noqa: F401
 from app.models import draft_job as draft_job_models  # noqa: F401
 
@@ -2851,7 +2853,9 @@ _AUTH_OWNER_ONLY_PREFIXES = ("/api/settings", "/api/rakuten/settings",
 # 並ぶので、画面を隠すだけでなくAPIごと止める
 _AUTH_OWNER_ONLY_READ = ("/api/secretary", "/api/image-intake", "/api/ship-go", "/api/automations",
                          # 会計は帳簿がまるごと見える
-                         "/api/accounting")
+                         "/api/accounting",
+                         # 振込先と角印つきの請求書が出る。送信もここから
+                         "/api/yamato-claims")
 
 
 def _cors_headers_for(request: _StarletteRequest) -> dict:
@@ -3064,6 +3068,7 @@ app.include_router(automation_routes.router, prefix="/api")
 app.include_router(image_intake_routes.router, prefix="/api")
 app.include_router(ship_go_routes.router, prefix="/api")
 app.include_router(ship_track_routes.router, prefix="/api")
+app.include_router(yamato_claims_routes.router, prefix="/api")
 app.include_router(products.router, prefix="/api")
 app.include_router(orders.router, prefix="/api")
 app.include_router(settings.router, prefix="/api")
