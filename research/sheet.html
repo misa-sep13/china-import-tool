@@ -1023,7 +1023,7 @@
     td input,td textarea{border:none;}
   }
 </style>
-<script src="fact-card.js?v=1"></script>
+<script src="fact-card.js?v=2"></script>
 </head>
 <body class="">
 
@@ -10767,9 +10767,21 @@ if(FIREBASE_CONFIG.databaseURL){
       .map(c => (splitKidName(c.name) || '').trim()).filter(Boolean);
     const sku = k => ((regs.filter(x => (x.color || '').trim() === k)[0] || {}).sku || '').trim();
     if(!names.length) return [{color: '', sku: ((regs[0] || {}).sku || research.parentSku || '').trim(),
-                               cn: (research.cnName || '').trim(), url: base}];
+                               cn: (research.cnName || '').trim(), url: base, ...factHints(research, '')}];
     return names.map(k => ({color: k, sku: sku(k), cn: ((research.cnNames || {})[k] || '').trim(),
-                            url: ((research.cnUrls || {})[k] || '').trim() || base}));
+                            url: ((research.cnUrls || {})[k] || '').trim() || base, ...factHints(research, k)}));
+  }
+  // サイズとセット数の下書き。シートにもう書いてあるものから拾い、人が確かめる
+  function factHints(research, k){
+    const F = window.FactCard || {}, find = F.sizesIn || (() => []);
+    const own = find(k);
+    const m = k.match(/(\d+)\s*(本|個|枚|点|組|双|足|袋|パック|箱)\s*セット/);
+    const acc = (research.accessories || [])
+      .filter(a => a && (a.jp_name || a.name) && (!(a.only || []).length || a.only.indexOf(k) >= 0))
+      .map(a => (a.jp_name || a.name) + '×' + (a.qty || 1)).join('・');
+    return {sizes: own.length ? own : find(research.listingBullets),
+            count: Number((research.kidSetSize || {})[k]) || (m ? Number(m[1]) : 0),
+            known: !!(research.kidSetSize || {})[k], unit: m ? m[2] : '', acc: acc};
   }
   async function factPic(src){
     let blob;
