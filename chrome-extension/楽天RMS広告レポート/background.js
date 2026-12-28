@@ -326,11 +326,25 @@ ensureCompassAlarm();
 async function closeCompass() {
   const { compass_tab } = await chrome.storage.local.get(["compass_tab"]);
   if (compass_tab) await chrome.tabs.remove(compass_tab).catch(() => {});
-  await chrome.storage.local.remove(["compass_tab", "compass_auto"]);
+  await chrome.storage.local.remove(["compass_tab", "compass_auto", "compass_login_tried"]);
+}
+
+// 時間切れでも手を付けられていなければ知らせる。黙って終わると
+// 「切り替わっていない」ことに誰も気づけない（2026-12-28）
+async function compassTimeout() {
+  const c = await chrome.storage.local.get(["compass_tab", "compass_auto", "token", "backend"]);
+  if (c.compass_tab && c.compass_auto && c.token) {
+    await fetch(`${c.backend || "https://china-import-tool.onrender.com"}/api/rakuten/compass/theme-report`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json", Authorization: `Bearer ${c.token}` },
+      body: JSON.stringify({ action: "error", note: "compassの画面が開けませんでした（ログイン切れかもしれません）" }),
+    }).catch(() => {});
+  }
+  await closeCompass();
 }
 
 chrome.alarms.onAlarm.addListener(async (alarm) => {
-  if (alarm.name === "compass-close") { closeCompass(); return; }
+  if (alarm.name === "compass-close") { compassTimeout(); return; }
   if (alarm.name !== "compass-check") return;
   try {
     const cfg = await chrome.storage.local.get(["auto", "compass_off", "compass_done", "compass_tab"]);

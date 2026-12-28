@@ -15,6 +15,11 @@
 //                                    セール期間が入った状態で出る
 //   ul.ds-item-info > li.title       利用中のテーマ名
 //   a[data-target="#design_default"] 「はずす」→ #design_default の「解除する」
+//   /shop/preview の a#transfer      「お店へ反映する」。「適用する」のあと
+//                                    ここへ飛ぶ。これを押すまで店には出ない
+//                                    （2026-12-28。ここで止まっていて、
+//                                    LINEだけ「切り替えました」と届いていた）
+//   /users/sign_in                   ログインが切れているとここへ飛ぶ
 //
 // 触るのは「(全店舗共通宣伝バナー)」だけ。ポイント2倍・5倍・10倍は
 // 店の施策なので、人が選ぶ。候補が1つに決まらなければ何もしない。
@@ -98,7 +103,7 @@ function cpBaseTheme() {
 
 const cpWait = (ms) => new Promise(r => setTimeout(r, ms));
 
-async function cpApply(li, beforeConfirm) {
+async function cpApply(li, pending) {
   li.querySelector('button.btn-change-ds-modal').click();
   // モーダルは押してから中身が入る
   for (let i = 0; i < 20; i++) {
@@ -108,8 +113,8 @@ async function cpApply(li, beforeConfirm) {
       .find(b => (b.innerText || '').trim() === '適用する');
     if (go) {
       // 押すとcompassがプレビュー画面へ飛んでこの script は終わる。
-      // 知らせは押す前に送っておく
-      if (beforeConfirm) beforeConfirm();
+      // 続き（お店へ反映する）は飛んだ先の cpPublish がやるので、控えを渡す
+      await chrome.storage.local.set({ compass_publish: { ...pending, at: Date.now() } });
       await cpWait(600);
       go.click();
       return true;
@@ -143,8 +148,72 @@ function cpReport(body) {
   });
 }
 
+const cpShown = (id) => {
+  const m = document.getElementById(id);
+  return !!m && getComputedStyle(m).display !== 'none';
+};
+
+// プレビュー画面で「お店へ反映する」を押し、終わるまで見届ける。
+// 自分で「適用する」を押した直後だけ動く（人が開いたプレビューは触らない）
+async function cpPublish() {
+  const { compass_publish: job } = await chrome.storage.local.get(['compass_publish']);
+  if (!job || Date.now() - job.at > 10 * 60 * 1000) return false;
+  const fail = (note) => cpReport({ action: 'error', theme: job.theme, note });
+  const btn = document.querySelector('#transfer');
+  if (!btn) { fail('「お店へ反映する」がありませんでした'); return true; }
+  btn.click();
+  for (let i = 0; i < 180; i++) {
+    await cpWait(1000);
+    if (cpShown('modal_ftp_done')) {
+      await chrome.storage.local.remove('compass_publish');
+      cpReport({ action: 'applied', theme: job.theme, before: job.before, note: job.note || '' });
+      return true;
+    }
+    // スマホページの上書きは元に戻せないので、人に任せる
+    if (cpShown('modal_alert_apply_sp_page')) {
+      fail('スマホページを上書きするかの確認が出たので止めました');
+      return true;
+    }
+    if (cpShown('modal_ftp_check') || cpShown('modal_ftp_check_first')) {
+      fail('FTPパスワードの確認が出たので止めました');
+      return true;
+    }
+  }
+  fail('「お店へ反映する」が3分待っても終わりませんでした');
+  return true;
+}
+
+// ログインが切れていたら、Chromeが保存済みのIDとパスワードを入れるのを待って
+// 「ログイン」を押す。中身は読まないし、こちらでは入れない。1回だけ試す
+async function cpLogin() {
+  const { compass_login_tried } = await chrome.storage.local.get(['compass_login_tried']);
+  const pw = document.querySelector('#user_password');
+  const go = document.querySelector('#new_user input[type="submit"]');
+  if (!compass_login_tried && pw && go) {
+    for (let i = 0; i < 10; i++) {
+      await cpWait(1000);
+      if (pw.matches(':autofill') || pw.value) {
+        await chrome.storage.local.set({ compass_login_tried: true });
+        go.click();
+        await cpWait(15000);     // 入れたら別の画面へ移り、ここは終わる
+        break;
+      }
+    }
+  }
+  cpReport({ action: 'error', note: 'compassのログインが切れていて、自動では入れませんでした。一度ログインしてください。' });
+}
+
+// 戻り値 true … 別の画面へ移って続きをやる（タブをまだ閉じない）
 async function cpRun() {
   const before = cpCurrentTheme();
+  // 前回「適用する」まで進んで、店への反映が終わっていないとき
+  const { compass_publish: left } = await chrome.storage.local.get(['compass_publish']);
+  const resume = async (title) => {
+    if (!left || left.theme !== title) return false;
+    await chrome.storage.local.set({ compass_publish: { ...left, at: Date.now() } });
+    location.href = '/shop/preview';
+    return true;
+  };
   const want = cpTodaysTheme();
 
   if (want === 'ambiguous') {
@@ -153,23 +222,21 @@ async function cpRun() {
   }
   if (want) {
     const title = (want.querySelector('.title').innerText || '').trim();
-    if (title === before) { cpLog('すでに', title); return; }
+    if (title === before) { cpLog('すでに', title); return resume(title); }
     cpLog('切り替えます →', title);
-    const ok = await cpApply(want,
-      () => cpReport({ action: 'applied', theme: title, before }));
+    const ok = await cpApply(want, { theme: title, before });
     if (!ok) cpReport({ action: 'error', theme: title, note: '「適用する」が出ませんでした' });
-    return;
+    return ok;
   }
   // 今日やる企画が無い。常設の「5と0のつく日」に戻す
   const base = cpBaseTheme();
   if (base) {
     const title = (base.querySelector('.title').innerText || '').trim();
-    if (title === before) { cpLog('すでに常設バナー'); return; }
+    if (title === before) { cpLog('すでに常設バナー'); return resume(title); }
     cpLog('企画が無いので常設バナーに戻します');
-    const ok = await cpApply(base,
-      () => cpReport({ action: 'applied', theme: title, before, note: 'base' }));
+    const ok = await cpApply(base, { theme: title, before, note: 'base' });
     if (!ok) cpReport({ action: 'error', theme: title, note: '「適用する」が出ませんでした' });
-    return;
+    return ok;
   }
   // 常設バナーが見つからないときだけ、期間ものを外す（出しっぱなしを防ぐ）
   if (before && /^\d{8}_/.test(before)) {
@@ -185,10 +252,28 @@ async function cpRun() {
 // 自分で開いたときだけ動く。人が見ている画面を勝手に操作しない。
 // ただし ?crk=1 を付けて開いたときは、その場でやる（待たずに試す用）
 const cpManual = /[?&]crk=1/.test(location.search);
-chrome.storage.local.get(['compass_auto'], async ({ compass_auto }) => {
-  if (!compass_auto && !cpManual) return;
-  await chrome.storage.local.remove('compass_auto');
-  try { await cpRun(); } catch (e) { cpLog('失敗', e); }
+const cpFinish = async () => {
   await cpWait(3000);
   chrome.runtime.sendMessage({ type: 'compass-finished' }, () => void chrome.runtime.lastError);
-});
+};
+(async () => {
+  const path = location.pathname;
+  try {
+    if (path.startsWith('/shop/preview')) {
+      if (await cpPublish()) await cpFinish();
+      return;
+    }
+    const { compass_auto } = await chrome.storage.local.get(['compass_auto']);
+    if (path.startsWith('/users/sign_in')) {
+      if (!compass_auto) return;
+      await cpLogin();
+      await cpFinish();
+      return;
+    }
+    if (!path.startsWith('/menu') || (!compass_auto && !cpManual)) return;
+    await chrome.storage.local.remove(['compass_auto', 'compass_login_tried']);
+    // 移った先で続きをやるときは、ここでタブを閉じさせない
+    if (await cpRun()) return;
+  } catch (e) { cpLog('失敗', e); }
+  await cpFinish();
+})();
