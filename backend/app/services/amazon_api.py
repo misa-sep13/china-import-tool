@@ -2814,6 +2814,39 @@ def patch_listing_images(sku: str, urls: dict, clear: bool = False) -> dict:
             "status": r.get("status"), "issues": issues}
 
 
+def patch_listing_attrs(sku: str, attrs: dict, validate_only: bool = False) -> dict:
+    """出品中の、渡した項目だけを差し替える。attrs は {項目名: Amazonに送る形}。"""
+    cur = fetch_listing(sku)
+    if not cur.get("found"):
+        return {"ok": False, "error": cur.get("error") or "Amazonにありません"}
+    ptype = cur.get("product_type") or (cur.get("raw") or {}).get("productType")
+    if not ptype:
+        return {"ok": False, "error": "商品タイプが読めませんでした"}
+    q = {"marketplaceIds": _RESEARCH_MP, "issueLocale": "ja_JP"}
+    if validate_only:
+        q["mode"] = "VALIDATION_PREVIEW"
+    url = (f"https://sellingpartnerapi-fe.amazon.com/listings/2021-08-01/items/"
+           f"{_seller_id()}/{urllib.parse.quote(sku)}?" + urllib.parse.urlencode(q))
+    body = {"productType": ptype,
+            "patches": [{"op": "replace", "path": f"/attributes/{k}", "value": v}
+                        for k, v in attrs.items()]}
+    req = urllib.request.Request(
+        url, method="PATCH", data=json.dumps(body, ensure_ascii=False).encode(),
+        headers={"x-amz-access-token": _get_access_token(),
+                 "Content-Type": "application/json"})
+    try:
+        with urllib.request.urlopen(req, timeout=60) as res:
+            r = json.loads(res.read())
+    except urllib.error.HTTPError as e:
+        return {"ok": False, "status": e.code, "error": e.read().decode(errors="replace")[:800]}
+    except Exception as e:
+        return {"ok": False, "error": f"{type(e).__name__}: {str(e)[:300]}"}
+    issues = r.get("issues") or []
+    return {"ok": r.get("status") in ("ACCEPTED", "VALID")
+            and not [i for i in issues if i.get("severity") == "ERROR"],
+            "status": r.get("status"), "issues": issues}
+
+
 def patch_listing_price(sku: str, price: int, validate_only: bool = False) -> dict:
     """出品中の売価だけを差し替える（税込）。
 

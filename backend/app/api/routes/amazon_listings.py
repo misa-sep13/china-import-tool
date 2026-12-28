@@ -2463,6 +2463,52 @@ def _wait_for_parent(sku: str, deadline: float) -> dict:
         time.sleep(_PARENT_POLL_SECONDS)
 
 
+# 専用の口があるもの・親子や売価が崩れるものは、ここからは変えない
+_PUSH_NG = ("item_name", "bullet_point", "product_description", "purchasable_offer",
+            "list_price", "parentage_level", "variation_theme", "condition_type",
+            "child_parent_sku_relationship", "fulfillment_availability", "brand",
+            "color", "size", "externally_assigned_product_identifier")
+
+
+class PushAttrsIn(BaseModel):
+    attrs: dict                  # {項目名: 値}
+    validate_only: bool = True
+
+
+@router.post("/{listing_id:int}/push-attrs")
+def push_attrs(listing_id: int, body: PushAttrsIn, db: Session = Depends(get_db)):
+    """出品済みの商品に、足りないと言われた項目だけを足す。既定は検証だけ。
+
+    まるごと送り直すと、出したあとに変えた売価や画像まで古い中身に戻る。
+    親と全部の子に同じ値を送り、全部通ったら出品の記録にも残す。
+    """
+    row = db.get(AmazonListing, listing_id)
+    if not row:
+        raise HTTPException(404, "ありません")
+    vals = {k: v for k, v in body.attrs.items() if v not in (None, "")}
+    bad = [k for k in vals if k in _PUSH_NG or "image" in k or "." in k]
+    if not vals or bad:
+        raise HTTPException(400, "ここから変えられない項目です：" + "、".join(bad)
+                            if bad else "項目がありません")
+    send = {k: _wrap_attr(k, v, amazon_api._RESEARCH_MP, row.product_type or "")
+            for k, v in vals.items()}
+    empty = [k for k, v in send.items() if not v]
+    if empty:
+        raise HTTPException(400, "値の形が合いません：" + "、".join(empty))
+    kids = [c.sku for c in db.query(AmazonListingChild)
+            .filter(AmazonListingChild.listing_id == row.id)
+            .order_by(AmazonListingChild.sort_order).all() if (c.sku or "").strip()]
+    skus = ([row.parent_sku.strip()] if len(kids) > 1 and (row.parent_sku or "").strip()
+            else []) + kids
+    out = {s: amazon_api.patch_listing_attrs(s, send, validate_only=body.validate_only)
+           for s in skus}
+    ok = bool(out) and all(r.get("ok") for r in out.values())
+    if ok and not body.validate_only:
+        row.attrs = json.dumps({**(_loads(row.attrs, {}) or {}), **vals}, ensure_ascii=False)
+        db.commit()
+    return {"ok": ok, "sent": send, "results": out}
+
+
 class LaunchIn(BaseModel):
     nonce: str
     force: bool = False        # 知らせのあとで中身が変わったのを、見たうえで進める
