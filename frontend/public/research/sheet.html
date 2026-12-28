@@ -12794,7 +12794,8 @@ if(FIREBASE_CONFIG.databaseURL){
     top.appendChild(el('span', null, '🐊 商品構成（クロコの案）'));
     const btn = el('button', 'mini', p ? '組み直す' : '構成を組ませる');
     btn.title = '管理者からのコメント・競合・1688の選択肢から、子（色・セット）・中国語名・付属品の案を作ります（クロコが毎時45分ごろに組みます）';
-    btn.disabled = !comment || (p && p.status === 'waiting');
+    // コメントは、描いたあとに入れることがある。空かどうかでは止めない（サーバーは空でも受ける）
+    btn.disabled = !!(p && p.status === 'waiting');
     btn.addEventListener('click', async () => {
       btn.disabled = true; btn.textContent = '頼んでいます…';
       // 頼みを置くだけ。組むのは次にクロコが回ったとき
