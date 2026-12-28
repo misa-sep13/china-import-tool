@@ -466,14 +466,12 @@ def ss_plan(min_margin: float = 15.0, db: Session = Depends(get_db)):
             continue
         groups.setdefault(mn, []).append(p)
 
-    # 発注済は発注履歴から（商品マスタの inbound 欄はもう更新されていない）
-    from app.api.routes.rakuten import _ordered_by_sku_stage
-    o1, o2 = _ordered_by_sku_stage(db)
+    inbound_of = _inbound_counter(db)
 
     out = []
     for mn, vs in groups.items():
         stock = sum(int(v.stock or 0) for v in vs)
-        inbound = sum(int(o1.get(v.sku, 0)) + int(o2.get(v.sku, 0)) for v in vs)
+        inbound = sum(inbound_of(v) for v in vs)
         daily = sum(int(v.sales_30_recent or 0) for v in vs) / 30
         prev = sum(prev_units.get(v.sku, 0) for v in vs)
         priced = [v for v in vs if (v.selling_price or 0) > 0 and (v.cost_jpy or 0) > 0]
@@ -1133,6 +1131,26 @@ def _pack_variants(prods: list, sold: dict, y: date) -> dict:
     return out
 
 
+def _inbound_counter(db):
+    """商品ごとの発注済（入荷待ち）を返す関数。置き場所が仕入先で違う。
+
+    ・卸（歯ブラシなど）… 商品マスタの inbound / standard_stock
+    ・中国輸入 … 発注履歴。マスタの欄はもう更新されず、古い数が残っている
+      （y48グレーSが220個発注済なのに0に見えていた。2026-12-28）
+    """
+    from app.api.routes.rakuten import _ordered_by_sku_stage
+    from app.models.wholesale import WholesaleItem
+    o1, o2 = _ordered_by_sku_stage(db)
+    maker = {r[0] for r in db.query(WholesaleItem.rakuten_product_id)
+             .filter(WholesaleItem.rakuten_product_id != None).all()}  # noqa: E711
+
+    def count(p) -> int:
+        if p.id in maker:
+            return int(p.inbound or 0) + int(p.standard_stock or 0)
+        return int(o1.get(p.sku) or 0) + int(o2.get(p.sku) or 0)
+    return count
+
+
 def _variants_by_item(db, y: date) -> dict:
     import json as _json
     from app.models.rakuten_daily_sales import RakutenDailySales as S
@@ -1145,16 +1163,13 @@ def _variants_by_item(db, y: date) -> dict:
         except Exception:
             return []
 
-    # 発注済は発注履歴から数える（発注画面と同じ）。商品マスタの inbound 欄は
-    # もう更新されておらず、発注済があっても0に見えていた（2026-12-28）
-    from app.api.routes.rakuten import _ordered_by_sku_stage
-    o1, o2 = _ordered_by_sku_stage(db)
+    inbound_of = _inbound_counter(db)
 
     prods = [{
         "sku": p.sku or "", "sku_id": (p.rakuten_sku_id or "").strip(),
         "mn": (p.rakuten_item_url or "").strip(), "name": p.name or "",
         "stock": int(p.stock or 0),
-        "inbound": int(o1.get(p.sku, 0)) + int(o2.get(p.sku, 0)),
+        "inbound": inbound_of(p),
         "sets": comps(p.set_components),
         "hidden": bool(p.is_component or p.is_material or p.is_promo),
         "discontinued": bool(p.discontinued),
