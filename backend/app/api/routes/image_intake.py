@@ -1,4 +1,6 @@
 """チャットワークに届いた商品画像の、確認と送信。"""
+import zipfile
+
 from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException
 from pydantic import BaseModel
 from sqlalchemy.orm import Session
@@ -23,6 +25,20 @@ def list_(db: Session = Depends(get_db)):
     rows = db.query(ImageDelivery).order_by(ImageDelivery.id.desc()).limit(50).all()
     return [{"id": d.id, "sku": d.sku, "file_name": d.file_name, "kind": d.kind,
              "status": d.status, "error": d.error} for d in rows]
+
+
+@router.post("/pull/{sku}")
+def pull(sku: str, db: Session = Depends(get_db)):
+    """自動の取り込みから漏れたzipを取り込み、LINEで知らせる。Amazonへは送らない。"""
+    try:
+        d = image_intake.pull(db, sku)
+    except chatwork.ChatworkError as e:
+        db.rollback()
+        raise HTTPException(502, f"チャットワークを読めませんでした：{e.message}")
+    except (ValueError, zipfile.BadZipFile) as e:
+        db.rollback()
+        raise HTTPException(400, str(e))
+    return {"id": d.id, "sku": d.sku, "status": d.status}
 
 
 @router.get("/{did:int}")

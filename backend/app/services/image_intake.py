@@ -360,6 +360,41 @@ def scan(db: Session) -> int:
     return n
 
 
+def pull(db: Session, sku: str) -> ImageDelivery:
+    """START より前に届いて取り込まれなかったzipを、名指しで取り込む（a030）。
+
+    送るのは人。ここでは案を作ってLINEで知らせるところまで。
+    """
+    from app.services import chatwork
+    want = norm(sku)
+    if not want[0]:
+        raise ValueError("SKUが正しくありません")
+    hits = []
+    for room in chatwork.list_rooms():
+        if ROOM_NAME not in str(room.get("name") or ""):
+            continue
+        rid = str(room["room_id"])
+        for f in _get(f"/rooms/{rid}/files") or []:
+            m = _SKU.match(f.get("filename") or "")
+            if m and norm(m.group(1)) == want and f["filename"].lower().endswith(".zip"):
+                hits.append((int(f.get("upload_time") or 0), rid, f))
+    if not hits:
+        raise ValueError("チャットワークの部屋に、この商品のzipが見つかりません")
+    _, rid, f = max(hits, key=lambda h: h[0])
+    fid = str(f["file_id"])
+    for d in db.query(ImageDelivery).filter(ImageDelivery.file_ids.contains(fid)).all():
+        if fid in (d.file_ids or "").split(",") and d.status != "error":
+            raise ValueError(f"もう取り込んであります（{d.status}）")
+    files = unzip(_download(rid, fid))
+    if not files:
+        raise ValueError("画像が入っていません")
+    d = take(db, _SKU.match(f["filename"]).group(1), f["filename"], [fid], files, "full")
+    row = db.get(AmazonListing, d.listing_id) if d.listing_id else None
+    _notify(d, len(files), _title(db, row, ""),
+            json.loads(d.plan or "{}").get("warn") or [])
+    return d
+
+
 # ---------------------------------------------------------------- 画面に出す
 def view(db: Session, d: ImageDelivery) -> dict:
     row = db.get(AmazonListing, d.listing_id) if d.listing_id else None
