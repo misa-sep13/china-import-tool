@@ -205,11 +205,18 @@ export default function TaotaroOrderModal({
     })
   }
   const warnCount = Object.keys(minWarn).length
+  // 色・サイズが決まらないなどで送れない行。黙って外すと、頼んだつもりで
+  // 抜ける（たまごっちの単品フィルムが2回とも送られていなかった）
+  const blocked = (rows || []).filter(r => !r.ok)
 
   const submit = async () => {
     if (!targets.length) return
     const names = targets.map(r => `${r.sku} ×${r.qty}`).join('\n')
-    if (!confirm(`タオタロウへ発注します。取り消しは買付開始前しかできません。\n\n${names}\n\nよろしいですか？`)) return
+    const miss = blocked.length
+      ? `\n\n⚠ 次の${blocked.length}件は発注されません（色・サイズなどが未確定）\n`
+        + blocked.map(r => `${r.sku} ×${r.qty}`).join('\n')
+      : ''
+    if (!confirm(`タオタロウへ発注します。取り消しは買付開始前しかできません。\n\n${names}${miss}\n\nよろしいですか？`)) return
     setSending(true); setErr('')
     try {
       // 分ける指定のある行をここで開く。発注履歴は「1回の発注＝1行」で
@@ -248,12 +255,24 @@ export default function TaotaroOrderModal({
           split_part: !!t.split_part,
         })),
       })
-      setResult(r.data)
+      const failedAt = new Set(((r.data && r.data.failed) || []).map(f => f.index))
+      setResult({
+        ...r.data,
+        // 発注されていない行。結果の画面に名前と数で出す
+        missing: [
+          ...blocked.map(x => ({ sku: x.sku, name: x.name, qty: x.qty, why: x.error })),
+          ...((r.data && r.data.failed) || []).map(f => ({
+            sku: f.out_id, name: (flat[f.index] || {}).name,
+            qty: (flat[f.index] || {}).qty, why: f.error })),
+        ],
+      })
       // 通った行のチェックを外す。残りだけをそのまま送り直せるように
       // （手で外すと数え間違えて二重発注になる）
       const n = Number((r.data && r.data.ordered) || 0)
       if (n > 0 && n < flat.length) {
-        const done = new Set(fromRow.slice(0, n))
+        const done = new Set(failedAt.size
+          ? fromRow.filter((_, i) => !failedAt.has(i))
+          : fromRow.slice(0, n))
         setRows(rs => rs.map((x, i) => (done.has(i) ? { ...x, send: false } : x)))
       }
       if (onDone) onDone(targets.map(t => ({ sku: t.sku, qty: t.qty })))
@@ -316,6 +335,26 @@ export default function TaotaroOrderModal({
             </div>
           )}
 
+          {result && (result.missing || []).length > 0 && (
+            <div style={{
+              background: '#fef2f2', border: '2px solid #ef4444', color: '#991b1b',
+              padding: 12, borderRadius: 6, marginTop: 10, fontSize: 14, lineHeight: 1.7,
+            }}>
+              <b style={{ fontSize: 16 }}>
+                ⚠ {result.missing.length}件は発注されていません
+              </b>
+              {result.missing.map((m, i) => (
+                <div key={i} style={{ marginTop: 6 }}>
+                  <b>{m.name || m.sku}（{m.sku}）×{m.qty}</b>
+                  {m.why && <div style={{ fontSize: 12 }}>{m.why}</div>}
+                </div>
+              ))}
+              <div style={{ marginTop: 8 }}>
+                必要なら、もう一度この商品だけ選んで、色・サイズを決めて発注してください。
+              </div>
+            </div>
+          )}
+
           {!busy && !result && rows && rows.map((r, i) => (
             // 4色セットや付属品は、同じSKUの行が並ぶ。SKUだけを鍵にすると
             // Reactが別の行と取り違えて、選んだ色が隣の行に移ることがある
@@ -333,6 +372,11 @@ export default function TaotaroOrderModal({
               発注する {targets.length} 件
               {rows && rows.length - targets.length > 0 &&
                 ` ／ 送らない ${rows.length - targets.length} 件`}
+              {blocked.length > 0 && (
+                <b style={{ color: '#b91c1c', fontSize: 14, marginLeft: 8 }}>
+                  ⚠ このままだと {blocked.length} 件は発注されません（{blocked.map(r => r.sku).join('、')}）
+                </b>
+              )}
               {warnCount > 0 && (
                 <span style={{ color: C.warn, marginLeft: 8 }}>
                   ⚠ 1688の最低数に届かない {warnCount} 件（タオタロウに断られます）

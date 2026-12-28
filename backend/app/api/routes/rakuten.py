@@ -6187,9 +6187,15 @@ def rakuten_taotaro_submit(body: dict, db: Session = Depends(get_db)):
     except taotaro.TaotaroError as e:
         raise HTTPException(status_code=502, detail=e.message)
 
-    # 途中で止まったときは、作られた分だけを記録する
-    done = int(r.get("done") or len(goods_list))
-    items = sent[:done]
+    # 途中で止まったときは、作られた分だけを記録する。
+    # 間の1行だけ断られたときは「先頭から何件」では表せないので、
+    # 通った行の位置で受け取る（Amazon側と同じ）
+    if r.get("failed"):
+        items = [sent[i] for i in (r.get("ok_index") or [])]
+        done = len(items)
+    else:
+        done = int(r.get("done") or len(goods_list))
+        items = sent[:done]
 
     # 発注できたので、確かめた組み合わせと検品オプションを覚える。
     # 次からは自動で決まり、確認画面で選び直す手間が消える
@@ -6264,7 +6270,7 @@ def rakuten_taotaro_submit(body: dict, db: Session = Depends(get_db)):
 
     return {"ordered": done, "sent": len(goods_list),
             "oids": r.get("oids") or [], "recorded": recorded,
-            "error": r.get("error")}
+            "error": r.get("error"), "failed": r.get("failed") or []}
 
 
 @router.get("/orders/lead-time")
