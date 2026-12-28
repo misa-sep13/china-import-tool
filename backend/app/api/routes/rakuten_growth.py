@@ -466,10 +466,14 @@ def ss_plan(min_margin: float = 15.0, db: Session = Depends(get_db)):
             continue
         groups.setdefault(mn, []).append(p)
 
+    # 発注済は発注履歴から（商品マスタの inbound 欄はもう更新されていない）
+    from app.api.routes.rakuten import _ordered_by_sku_stage
+    o1, o2 = _ordered_by_sku_stage(db)
+
     out = []
     for mn, vs in groups.items():
         stock = sum(int(v.stock or 0) for v in vs)
-        inbound = sum(int(v.inbound or 0) for v in vs)
+        inbound = sum(int(o1.get(v.sku, 0)) + int(o2.get(v.sku, 0)) for v in vs)
         daily = sum(int(v.sales_30_recent or 0) for v in vs) / 30
         prev = sum(prev_units.get(v.sku, 0) for v in vs)
         priced = [v for v in vs if (v.selling_price or 0) > 0 and (v.cost_jpy or 0) > 0]
@@ -1141,11 +1145,16 @@ def _variants_by_item(db, y: date) -> dict:
         except Exception:
             return []
 
+    # 発注済は発注履歴から数える（発注画面と同じ）。商品マスタの inbound 欄は
+    # もう更新されておらず、発注済があっても0に見えていた（2026-12-28）
+    from app.api.routes.rakuten import _ordered_by_sku_stage
+    o1, o2 = _ordered_by_sku_stage(db)
+
     prods = [{
         "sku": p.sku or "", "sku_id": (p.rakuten_sku_id or "").strip(),
         "mn": (p.rakuten_item_url or "").strip(), "name": p.name or "",
         "stock": int(p.stock or 0),
-        "inbound": int(p.inbound or 0) + int(p.standard_stock or 0),
+        "inbound": int(o1.get(p.sku, 0)) + int(o2.get(p.sku, 0)),
         "sets": comps(p.set_components),
         "hidden": bool(p.is_component or p.is_material or p.is_promo),
         "discontinued": bool(p.discontinued),
