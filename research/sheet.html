@@ -200,6 +200,7 @@
   .croco-notes{margin:6px 0 0 18px;padding:0;color:#334155;}
   .croco-wait{outline:2px solid #6366f1;}
   .plan{border:1px solid #a7f3d0;background:#f0fdf4;border-radius:var(--r);padding:10px 12px;margin:-4px 0 12px;font-size:12px;}
+  .plan-go-wait{border:2px solid #f59e0b;background:#fffbeb;font-size:13px;line-height:1.8;}
   .plan-sum{margin-top:6px;color:#1e293b;}
   .plan-warn{margin-top:6px;color:#b45309;font-weight:600;}
   .plan-q{margin-top:8px;border:1px solid #fca5a5;background:#fff5f5;border-radius:6px;padding:6px 10px;color:#991b1b;}
@@ -8079,6 +8080,7 @@ if(FIREBASE_CONFIG.databaseURL){
         else { t = 'まだ'; }
         rvChips.appendChild(el('span', 'rv-chip ' + c, 'STEP' + (i + 1) + ' ' + STEP_LABEL[k] + '：' + t));
       });
+      if(research.waitGo) msgs.unshift('✍ SKU・1688 URL・バリエーションを書き込んでから、枠の上の「🐊 書き込んだので、クロコに進めてもらう」を押してください');
       if(busy) msgs.unshift('🐊 クロコが毎時45分ごろ（9時台〜22時台）に書きます。シートを閉じていても進みます');
       if(research.planStage === 'waiting')
         msgs.unshift('🐊 先に商品構成（色・サイズ・セット）を組んでいます（毎時45分ごろ）。組み終わったら、シートを開いたときに原稿を頼みます');
@@ -8106,6 +8108,7 @@ if(FIREBASE_CONFIG.databaseURL){
       if(has1688(research) && !research.planStage && !(PLANS[research.id] && PLANS[research.id].plan)
          && !(research.titleChildren || []).some(c => c && (c.name || '').trim())){
         research.redoAfterPlan = !!filled;
+        delete research.waitGo;
         requestAutoPlan(research);
         return;
       }
@@ -12188,7 +12191,7 @@ if(FIREBASE_CONFIG.databaseURL){
         return;
       }
       // URLが入るのを待っていた枠に、URLが入った → 書き始める
-      if(r.waitUrl && has1688(r) && !j1 && !URL_STARTED.has(r.id)){
+      if(r.waitUrl && !r.waitGo && has1688(r) && !j1 && !URL_STARTED.has(r.id)){
         URL_STARTED.add(r.id);
         autoStartDraft(r).catch(() => {});
         return;
@@ -12258,7 +12261,7 @@ if(FIREBASE_CONFIG.databaseURL){
   function catchUpStock(){
     if(!API_BASE) return;
     (state.researches || []).forEach(r => {
-      if(!r || r.status !== 'adopted' || r.draftLocked) return;
+      if(!r || r.status !== 'adopted' || r.draftLocked || r.waitGo) return;
       const pl = PLANS[r.id] && PLANS[r.id].plan;
       // 止める仕組みより前に組んだ構成が、在庫を持たない店を選んでいた枠
       if(!r.waitStock && pl && (pl.no_stock_urls || []).indexOf(pl.main_url) >= 0
@@ -12281,6 +12284,7 @@ if(FIREBASE_CONFIG.databaseURL){
     });
   }
   async function requestDraft(research, kind, prompt, opts){
+    if(kind === 'step1') delete research.waitGo;   // 原稿の側のボタンから頼んだ
     if(kind === 'step1' && !has1688(research)){
       research.waitUrl = true; scheduleSave();
       throw new Error(NO_URL_MSG);
@@ -12504,7 +12508,7 @@ if(FIREBASE_CONFIG.databaseURL){
   // 採用にしたら、STEP1（キーワード・タイトル）をクロコに頼んでおく。
   // 入ればSTEP2・STEP3まで自動で進む。もう書いてある枠・鍵を掛けた枠は頼まない
   async function autoStartDraft(research){
-    if(!API_BASE || research.draftLocked) return;
+    if(!API_BASE || research.draftLocked || research.waitGo) return;
     if((research.titleParent || '').trim() || (research.kwDraft || '').trim()) return;
     if(DRAFT_JOBS[draftKey(research.id, 'step1')]) return;
     if(!has1688(research)){
@@ -12519,6 +12523,51 @@ if(FIREBASE_CONFIG.databaseURL){
     const p = buildAnalysisPrompt(research);
     if(!p) return;
     requestDraft(research, 'step1', p).catch(() => {});
+  }
+
+  // まだ原稿が無く、クロコにも頼んでいない枠（採用にしたら「進めてもらう」を待つ）
+  function needsGo(research){
+    return !!API_BASE && !research.draftLocked
+      && !(research.titleParent || '').trim() && !(research.kwDraft || '').trim()
+      && !DRAFT_JOBS[draftKey(research.id, 'step1')];
+  }
+  // 採用にしたあと、SKU・1688 URL・バリエーションを書き終わったら押す
+  function buildGo(research){
+    if(!research.waitGo || research.status !== 'adopted') return null;
+    const box = el('div', 'plan plan-go-wait');
+    box.appendChild(el('b', null, '✍ 先に書き込んでください。押すまでクロコは始めません'));
+    const kids = () => (research.titleChildren || []).map(c => c && (c.name || '').trim()).filter(Boolean);
+    const memo = () => (research.comment || '').trim() || (research.imgNote || '').trim();
+    const list = el('div', 'plan-sum');
+    list.style.whiteSpace = 'pre-line';
+    const draw = () => {
+      const sku = (research.parentSku || '').trim();
+      list.textContent = [
+        (has1688(research) ? '✅' : '⬜') + ' 1688 URL（必須）',
+        (sku ? '✅ 親SKU：' + sku : '⬜ 親SKU（空なら、あとで自動で決めます）'),
+        (kids().length ? '✅ バリエーション：' + kids().join('・')
+          : memo() ? '✅ バリエーション：コメント・商品補足のとおりにクロコが組みます'
+          : '⬜ バリエーション（コメントか商品補足に「黒と白の2色」のように書く。空なら、クロコが1688から提案します）'),
+      ].join('\n');
+    };
+    draw();
+    // 書き込むたびに印を付け直す。画面が描き直されたら止める
+    const timer = setInterval(() => { if(!box.isConnected){ clearInterval(timer); return; } draw(); }, 1500);
+    box.appendChild(list);
+    const btn = el('button', 'primary', '🐊 書き込んだので、クロコに進めてもらう');
+    btn.dataset.writes = '1';
+    btn.style.marginTop = '8px';
+    const msg = el('span', 'an-status');
+    btn.addEventListener('click', async () => {
+      if(!has1688(research)){ msg.textContent = '1688のURLを入れてから押してください'; msg.classList.add('warn'); return; }
+      btn.disabled = true; msg.classList.remove('warn'); msg.textContent = '頼んでいます…';
+      delete research.waitGo;
+      scheduleSave();
+      try{ await autoStartDraft(research); }catch(e){}
+      render();
+    });
+    box.appendChild(btn); box.appendChild(msg);
+    return box;
   }
 
   // 採用時の商品構成。planStage: 'waiting'＝クロコが組むのを待っている／'done'＝済んだ（組めなかったときも）
@@ -13115,7 +13164,13 @@ if(FIREBASE_CONFIG.databaseURL){
       // 失敗してもリサーチの作業は止めない
       // 採用にしたら、出品原稿（STEP1→2→3）をクロコに頼んでおく
       // 先に材料（キーワード・サジェスト・認証・レビューの頼み）をそろえてから頼む
-      if(nowAdopted && !wasAdopted) autoGatherMaterials(research).catch(() => {}).then(() => autoStartDraft(research));
+      // クロコが書き始めるのは「書き込んだので、クロコに進めてもらう」を押してから（buildGo）。
+      // 採用にした瞬間に始めると、SKU・URL・バリエーションを書く前の中身で組んでしまう
+      if(nowAdopted && !wasAdopted){
+        if(needsGo(research)) research.waitGo = true;
+        autoGatherMaterials(research).catch(() => {});
+      }
+      if(!nowAdopted) delete research.waitGo;
       if(research.status === 'listed' && before !== 'listed' && API_BASE){
         fetch(API_BASE + '/amazon-listings/archive-images', {
           method: 'POST', headers: apiHeaders(),
@@ -13243,7 +13298,9 @@ if(FIREBASE_CONFIG.databaseURL){
     }
     // 採用後だけ。採用前に構成を組んでも使わないため
     if(st !== 'active'){
-      const plan = buildPlan(research);
+      const go = buildGo(research);
+      if(go) box.appendChild(go);
+      const plan = go ? null : buildPlan(research);
       if(plan) box.appendChild(plan);
     }
     box.appendChild(buildLegend());
