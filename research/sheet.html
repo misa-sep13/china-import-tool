@@ -8081,7 +8081,7 @@ if(FIREBASE_CONFIG.databaseURL){
         rvChips.appendChild(el('span', 'rv-chip ' + c, 'STEP' + (i + 1) + ' ' + STEP_LABEL[k] + '：' + t));
       });
       if(research.waitGo) msgs.unshift('✍ SKU・1688 URL・バリエーションを書き込んでから、枠の上の「🐊 書き込んだので、クロコに進めてもらう」を押してください');
-      if(busy) msgs.unshift('🐊 クロコが毎時45分ごろ（9時台〜22時台）に書きます。シートを閉じていても進みます');
+      if(busy) msgs.unshift('🐊 クロコが毎時45分ごろ（夜中も）に書きます。シートを閉じていても進みます');
       if(research.planStage === 'waiting')
         msgs.unshift('🐊 先に商品構成（色・サイズ・セット）を組んでいます（毎時45分ごろ）。組み終わったら、シートを開いたときに原稿を頼みます');
       if(!has1688(research)) msgs.unshift('⛔ ' + NO_URL_MSG);
@@ -12666,7 +12666,7 @@ if(FIREBASE_CONFIG.databaseURL){
       btn.textContent = j && j.status !== 'failed' ? '🐊 クロコに書き直させる' : '🐊 クロコに書かせる';
       btn.disabled = !!(j && j.status === 'waiting');
       btn.title = '今の欄の内容でプロンプトを作り、クロコに渡します。'
-        + '\nクロコが毎時45分ごろ（9時台〜22時台）に書いて返します。費用はかかりません。';
+        + '\nクロコが毎時45分ごろ（夜中も）に書いて返します。費用はかかりません。';
       wrap.appendChild(btn);
       status.classList.remove('warn');
       if(!j){ status.textContent = ''; }
@@ -12773,7 +12773,7 @@ if(FIREBASE_CONFIG.databaseURL){
   const PLAN_POLL = {};
   function planText(p){
     if(!p) return '';
-    if(p.status === 'waiting') return 'クロコの番を待っています（毎時45分ごろ、9時台〜22時台に組みます）';
+    if(p.status === 'waiting') return 'クロコの番を待っています（毎時45分ごろ、夜中も組みます）';
     if(p.status === 'failed') return '組めませんでした：' + (p.error || '');
     if(p.status === 'applied') return '欄に入れました';
     return '';
