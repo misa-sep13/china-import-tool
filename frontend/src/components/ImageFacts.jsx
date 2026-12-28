@@ -19,7 +19,7 @@ function factCard() {
   if (!loading) {
     loading = new Promise((ok, ng) => {
       const s = document.createElement('script')
-      s.src = `${import.meta.env.BASE_URL}research/fact-card.js?v=1`
+      s.src = `${import.meta.env.BASE_URL}research/fact-card.js?v=2`
       s.onload = () => ok(window.FactCard)
       s.onerror = () => { loading = null; ng(new Error('画面を読めませんでした')) }
       document.head.appendChild(s)
@@ -49,6 +49,11 @@ export function FactsView({ facts, onOpen, size = 150 }) {
           <div>型：{x.cn}</div>
           <div>サイズ：{x.size}</div>
           <div>セット数・付属品：{x.set}</div>
+          {/^https?:\/\//.test(x.url || '') && (
+            <div style={{ wordBreak: 'break-all' }}>仕入先：
+              <a href={x.url} target="_blank" rel="noopener noreferrer">{x.url.split('?')[0]}</a>
+            </div>
+          )}
         </div>
       ))}
       <b>あるもの</b>

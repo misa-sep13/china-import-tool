@@ -25,6 +25,28 @@
     return out;
   }
 
+  // 説明文から、商品の大きさらしい書き方だけを拾う（梱包サイズと、語の無い「約3.5cm」は拾わない）
+  function sizesIn(text){
+    const L = '(?:(?:幅|奥行き?|高さ|縦|横|厚み|厚さ|直径|長さ)\\s*)?(?:約\\s*)?', N = '\\d+(?:\\.\\d+)?', U = '\\s*(?:cm|mm|センチ)';
+    const many = new RegExp(L + N + '(?:' + U + ')?(?:\\s*[×xX✕*＊]\\s*' + L + N + '(?:' + U + ')?){1,2}', 'g');
+    const one = new RegExp('(?:幅|奥行き?|高さ|縦|横|厚み|厚さ|直径|長さ)\\s*(?:約\\s*)?' + N + U, 'g');
+    const t = String(text || '').split(/[\n。]/).filter(s => !/梱包|外箱/.test(s)).join('\n');
+    const uniq = a => a.map(s => s.trim()).filter((s, i, l) => l.indexOf(s) === i);
+    const m = uniq((t.match(many) || []).filter(s => /(?:cm|mm|センチ)$/.test(s)));
+    if(m.length) return m;
+    const o = uniq(t.match(one) || []);
+    return o.length ? [o.join('・')] : [];
+  }
+
+  // セット数の下書き。rows は同じ商品に入る型の数。分からないときは空
+  function setText(x, rows){
+    const n = x.count, u = x.unit || '個';
+    if(!n) return '';
+    const base = rows > 1 ? (n === rows ? 'この型を1' + u + '（全部で' + n + u + 'セット）' : '全部で' + n + u + 'セット')
+      : n === 1 ? '1' + u : (x.from && x.known && !x.acc ? '同じ型を' : '') + n + u + 'セット';
+    return base + (x.acc ? '（付属品：' + x.acc + '）' : '');
+  }
+
   function el(tag, css, text){
     const e = document.createElement(tag);
     if(css) e.style.cssText = css;
@@ -67,7 +89,8 @@
           return {color: x.color || o.color || '', sku: x.sku || o.sku || '', url: x.url || o.url || '',
             cn: same ? (o.cn || x.cn || '') : x.cn, from: x.cn || o.from || '',
             image: same ? (o.image || '') : '', size: same ? (o.size || '') : '',
-            set: o.set || x.set || ''};
+            set: o.set || x.set || '', count: x.count || 0, known: !!x.known, unit: x.unit || '', acc: x.acc || '',
+            sizes: x.sizes || []};
         })};
       // 1つの商品に型が2つ以上入るもの（黒・紺・赤の3個セットなど）で足した型
       if(opt.items && opt.items.length) (old.items || []).forEach(o => {
@@ -76,13 +99,24 @@
         if(at >= 0) v.items.splice(at + 1, 0, Object.assign({}, o, {url: o.url || v.items[at].url}));
       });
       let cands = {};
+      // 空いている所だけ下書きを入れる。手で直したら、もう触らない
+      const auto = new Map();
+      v.items.forEach(x => {
+        const a = {set: !x.set};
+        if(!x.size && (x.sizes || []).length === 1){ x.size = x.sizes[0]; a.size = true; }
+        auto.set(x, a);
+      });
 
       const back = el('div', 'position:fixed;inset:0;z-index:99999;background:rgba(15,23,42,.6);'
         + 'display:flex;align-items:center;justify-content:center;padding:16px');
       const box = el('div', 'background:#fff;color:#0f172a;border-radius:10px;width:min(980px,100%);max-height:94vh;'
         + 'overflow:auto;padding:18px;font-size:13px;line-height:1.6;box-sizing:border-box');
       back.appendChild(box); document.body.appendChild(back);
-      const close = r => { document.removeEventListener('paste', onPaste); back.remove(); resolve(r); };
+      const close = r => {
+        // 下書きの材料は保存しない
+        if(r) r.items.forEach(x => ['count', 'known', 'unit', 'acc', 'sizes'].forEach(k => delete x[k]));
+        document.removeEventListener('paste', onPaste); back.remove(); resolve(r);
+      };
 
       box.appendChild(el('div', 'font-size:17px;font-weight:700', 'この実物で作ってください'));
       box.appendChild(el('div', 'color:#475569;margin-bottom:10px',
@@ -106,12 +140,14 @@
         const w = el('label', 'display:block;margin-bottom:6px');
         w.appendChild(el('span', 'font-size:12px;color:#475569', label));
         const i = el('input', inCss); i.value = x[k] || ''; i.placeholder = ph || '';
-        i.addEventListener('input', () => { x[k] = i.value; judge(); });
+        i.addEventListener('input', () => { x[k] = i.value; if(auto.get(x)) auto.get(x)[k] = false; judge(); });
         w.appendChild(i); return w;
       }
       function draw(){
         list.textContent = '';
         v.items.forEach(x => {
+          const a = auto.get(x) || {};
+          if(a.set) x.set = setText(x, v.items.filter(y => key(y) === key(x)).length);
           const row = el('div', 'display:flex;gap:14px;border:1px solid #e2e8f0;border-radius:8px;padding:12px;margin-bottom:10px;flex-wrap:wrap');
           const left = el('div', 'width:170px');
           if(x.image) left.appendChild(img(x.image, 168));
@@ -130,9 +166,26 @@
           const right = el('div', 'flex:1;min-width:260px');
           right.appendChild(el('div', 'font-weight:700;font-size:14px;margin-bottom:4px',
             [x.color || '（色なし）', x.sku].filter(Boolean).join('　')));
+          const ul = el('div', 'margin-bottom:6px;font-size:12px;color:#475569;word-break:break-all', '仕入先のURL：');
+          if(/^https?:\/\//.test(x.url || '')){
+            const link = el('a', 'color:#2563eb', x.url.split('?')[0]);
+            link.href = x.url; link.target = '_blank'; link.rel = 'noopener noreferrer';
+            ul.appendChild(link);
+          }else ul.appendChild(el('span', 'color:#b91c1c', '入っていません'));
+          right.appendChild(ul);
           right.appendChild(field('型の名前（仕入先ページの表記）', x, 'cn', '帽子盒黑色【42*22*17cm】'));
-          right.appendChild(field('サイズ', x, 'size', '約22×42×17cm'));
-          right.appendChild(field('セット数・付属品', x, 'set', '同じ色を2個セット'));
+          right.appendChild(field('サイズ', x, 'size', '例：約22×42×17cm'));
+          if(a.size) right.appendChild(el('div', 'color:#b45309;font-size:12px;margin:-4px 0 6px',
+            '商品説明文から入れました。仕入先のページと合っているか確かめてください'));
+          else if(!x.size && (x.sizes || []).length > 1){
+            const sb = el('div', 'font-size:12px;color:#475569;margin:-4px 0 6px', '商品説明文にあるサイズ：');
+            x.sizes.slice(0, 6).forEach(s => {
+              const b = el('button', 'font-size:12px;margin:0 4px 4px 0', s); b.type = 'button';
+              b.addEventListener('click', () => { x.size = s; draw(); }); sb.appendChild(b);
+            });
+            right.appendChild(sb);
+          }
+          right.appendChild(field('セット数・付属品', x, 'set', '例：同じ色を2個セット'));
           const cs = ((cands[x.url] || {}).items) || [];
           if(cs.length){
             const d = el('details'); d.open = !x.image;
@@ -145,7 +198,7 @@
               b.type = 'button';
               if(c.image) b.appendChild(img(c.image, 90));
               b.appendChild(el('div', 'font-size:10px;line-height:1.3;word-break:break-all', c.cn));
-              b.addEventListener('click', () => { x.cn = c.cn; x.image = c.image || ''; if(c.size) x.size = c.size; cb.checked = false; draw(); });
+              b.addEventListener('click', () => { x.cn = c.cn; x.image = c.image || ''; if(c.size){ x.size = c.size; a.size = false; } cb.checked = false; draw(); });
               g.appendChild(b);
             });
             d.appendChild(g); right.appendChild(d);
@@ -156,8 +209,9 @@
           const add = el('button', 'font-size:12px', '＋ この商品に入る型をもう1つ足す'); add.type = 'button';
           add.title = '黒・紺・赤の3個セットのように、1つの商品に違う型が入るとき';
           add.addEventListener('click', () => {
-            v.items.splice(v.items.indexOf(x) + 1, 0, {color: x.color, sku: x.sku, url: x.url, cn: '', image: '',
-              size: x.size, set: x.set, extra: '1'});
+            const y = Object.assign({}, x, {cn: '', image: '', extra: '1'});
+            auto.set(y, Object.assign({}, a));
+            v.items.splice(v.items.indexOf(x) + 1, 0, y);
             cb.checked = false; draw();
           });
           bar.appendChild(add);
@@ -216,7 +270,9 @@
               // 待っている間に手で直したものは上書きしない
               if(!x || x.image || x.cn !== names[i]) return;
               if(y.matched){ x.image = y.image || ''; x.cn = y.cn || x.cn; }
-              if(!x.size && y.size) x.size = y.size;
+              const a = auto.get(x) || {};
+              // 型の名前に寸法があれば、説明文から拾ったものより正しい
+              if(y.size && (!x.size || a.size)){ x.size = y.size; a.size = false; }
             });
             state.textContent = v.items.some(x => !x.image)
               ? '⚠ どの型か決められない色があります。写真を見て選んでください' : '型の写真を入れました。合っているか確かめてください';
@@ -227,5 +283,5 @@
     });
   }
 
-  window.FactCard = {open: open, missing: missing};
+  window.FactCard = {open: open, missing: missing, sizesIn: sizesIn, setText: setText};
 })();
