@@ -1148,9 +1148,11 @@ def prepare(listing_id: int, db: Session = Depends(get_db)):
     for i, c in enumerate(kids):
         if (c.sku or "").strip():
             continue
-        # 単品は _1。バリエーションは軸の値から作り、作れなければ連番
-        suf = "1" if single else (sku_suffix(c.axis1) or sku_suffix(c.axis2)
-                                  or str(i + 1))
+        # 軸の値から作り（a06_black）、作れなければ連番。
+        # 単品も色が分かれば色（a05_white）、個数だけ・色なしなら _1
+        suf = sku_suffix(c.axis1) or sku_suffix(c.axis2) or str(i + 1)
+        if single and suf.isdigit():
+            suf = "1"
         cand = f"{head}_{suf}"
         n = i + 1
         while cand in taken:

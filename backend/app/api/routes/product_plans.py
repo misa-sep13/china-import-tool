@@ -161,6 +161,7 @@ def put_result(plan_id: int, body: ResultIn, db: Session = Depends(get_db)):
         plan["facts"] = plan_builder.facts_of(plan, pages)
     # クロコが読んだのは今のコメント。古い案かどうかの目印もそれに合わせる
     p.comment = research.get("comment") or ""
+    plan["note_seen"] = research.get("imgNote") or ""
     p.status, p.error = "ready", ""
     p.plan = json.dumps(plan, ensure_ascii=False)
     db.commit()

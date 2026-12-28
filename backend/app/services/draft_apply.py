@@ -184,6 +184,11 @@ def apply_to_research(r: dict, got: dict) -> list[str]:
                 kids[free[0]]["title"] = k["title"]
                 used.add(free[0])
                 n += 1
+        # 名前の無い子が1つだけ（単品）なら、親と同じ商品名を入れる。空だと子が無いように見える
+        if (len(kids) == 1 and not used and not (kids[0].get("name") or "").strip()
+                and (r.get("titleParent") or "").strip()):
+            kids[0]["title"] = r["titleParent"]
+            n += 1
         msgs.append(f"③に{n}本")
         # 74文字を超えていたら縮める（超えると商品ハイライトが載らない）
         tp, tk, cut = listing_text.fit_titles(
