@@ -12766,7 +12766,11 @@ if(FIREBASE_CONFIG.databaseURL){
       if(!research.cnNames || typeof research.cnNames !== 'object') research.cnNames = {};
       if(!research.cnUrls || typeof research.cnUrls !== 'object') research.cnUrls = {};
       // 入数は子ごと。商品マスタへ渡すときに使う（今は③の子に入れる欄が無い）
-      if(!research.kidSetSize || typeof research.kidSetSize !== 'object') research.kidSetSize = {};
+      // 無くなった子の分は消す。残すと、原稿の指示文に古い色・入数が混ざる
+      research.kidSetSize = {};
+      [research.cnNames, research.cnUrls].forEach(o => Object.keys(o).forEach(k => {
+        if(!vs.some(v => v.label === k)) delete o[k];
+      }));
       vs.forEach(v => {
         if(v.cn) research.cnNames[v.label] = v.cn;
         if(v.url) research.cnUrls[v.label] = v.url; else delete research.cnUrls[v.label];
