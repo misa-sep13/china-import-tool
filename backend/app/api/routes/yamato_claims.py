@@ -222,18 +222,6 @@ async def inquiry_photo(path: str, db: Session = Depends(get_db)):
     return Response(raw, media_type=kind, headers={"X-Content-Type-Options": "nosniff"})
 
 
-@router.get("/debug-mail")
-def debug_mail(days: int = 60):
-    """調べ用：お客様からのメールが受信箱にあるか。件数だけ返す。あとで消す。"""
-    from collections import Counter
-    from app.services import permit_mail
-    c = Counter()
-    for m in permit_mail.scan_new_from(["rakuten"], [], [], days=days, cap=300, headers_only=True):
-        a = m["mail_from"].rsplit("@", 1)[-1].strip("> ")
-        c[a] += 1
-    return dict(c)
-
-
 class LineIn(BaseModel):
     name: str = Field(min_length=1, max_length=60)
     qty: int = Field(ge=1, le=999)
