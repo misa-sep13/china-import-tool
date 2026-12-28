@@ -1339,7 +1339,8 @@ def _problems(row: AmazonListing, db: Session) -> list:
             suf = (c.sku or "").split("_", 1)[-1] if "_" in (c.sku or "") else ""
             if suf and (c.axis1 or "").strip() and sku_suffix(c.axis1)                     and not suf.startswith(sku_suffix(c.axis1)) and not (
                         # 前に連番や短い色名で付けたSKU（_2・_gray）は食い違いではない
-                        suf.isdigit() or sku_suffix(c.axis1).endswith(
+                        suf.isdigit() or sku_suffix(c.axis1).split("_")[0] == suf
+                        or sku_suffix(c.axis1).endswith(
                             suf.replace("grey", "gray"))):
                 p.append(f"[{c.sku}] SKUと色（{c.axis1}）が食い違っています。"
                          "色の並べ替えでずれた可能性があります")
@@ -2804,6 +2805,10 @@ _SIZE_WORDS = {
 }
 
 
+# 色のあとに続く個数。「ホワイト4個セット」の4。120cm などの寸法は拾わない
+_SET_COUNT = re.compile(r"^\s*(\d{1,3})\s*(?:個|本|枚|点|足|組|双|袋|セット)")
+
+
 def sku_suffix(value: str) -> str:
     """軸の値（ブラック・M・2個/ブラック など）をSKUの末尾にする。
 
@@ -2818,7 +2823,7 @@ def sku_suffix(value: str) -> str:
     # 区切りがあれば、それぞれ直して繋ぐ
     if re.search(r"[/／・]", v):
         parts = [p.strip() for p in re.split(r"[/／・]", v) if p.strip()]
-        joined = "".join(_one_suffix(p) for p in parts)
+        joined = "".join(_one_suffix(p).replace("_", "") for p in parts)
         if joined:
             return joined[:16]
     return _one_suffix(v)
@@ -2841,7 +2846,9 @@ def _one_suffix(v: str) -> str:
         # 「ブラック（つや消し）」のような書き方も拾う
         for k, en in table.items():
             if v.startswith(k):
-                return en
+                # 色＋個数は white_4 の形（2026-12-28 社長の指定）。1個なら色だけ
+                n = _SET_COUNT.match(v[len(k):]) if table is _COLOR_WORDS else None
+                return f"{en}_{int(n.group(1))}" if n and int(n.group(1)) > 1 else en
     for k, en in _TONE_WORDS.items():
         if v.startswith(k):
             rest = _one_suffix(v[len(k):])

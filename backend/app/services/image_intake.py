@@ -62,7 +62,7 @@ def mark_of(name: str) -> str:
 
 
 def _is_fix(name: str) -> bool:
-    return bool(re.match(r"^a\d+_[a-z0-9]+-\d+\.(jpe?g|png)$", name, re.I))
+    return bool(re.match(r"^a\d+_[a-z0-9_]+-\d+\.(jpe?g|png)$", name, re.I))
 
 
 # ---------------------------------------------------------------- 受け取る
