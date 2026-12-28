@@ -6962,6 +6962,10 @@ if(FIREBASE_CONFIG.databaseURL){
           if(i >= 0){ kids[i].title = k.title; used.add(i); n++; }
         });
         const left = tKids.length - (n - (tParent !== null ? 1 : 0));
+        // 名前の無い子が1つだけ（単品）なら、親と同じ商品名を入れる（draft_apply.py と同じ）
+        if(kids.length === 1 && !used.size && !(kids[0].name || '').trim() && (research.titleParent || '').trim()){
+          kids[0].title = research.titleParent; n++;
+        }
         msgs.push('③に' + n + '本' + (left > 0 ? '（子' + left + '本は入れ先が無いので入れていません。商品仕様パネルでバリエーションを足してください）' : ''));
         activeTitle = null;
         drawTitles(); applyLock();
@@ -12551,8 +12555,14 @@ if(FIREBASE_CONFIG.databaseURL){
     if(!research || research.planStage !== 'waiting') return;
     const p = PLANS[rid];
     if(!p || p.status === 'waiting') return;
+    const rebuild = !!research.planRebuild;
+    delete research.planRebuild;
     if(p.status === 'ready' && p.plan) applyPlan(research, p);
-    research.planStage = 'done'; scheduleSave();
+    research.planStage = 'done';
+    // 「組み直す」が組めなかったときは、今の子と原稿をそのまま残す
+    if(rebuild && p.status !== 'ready') delete research.redoAfterPlan;
+    scheduleSave();
+    if(rebuild && p.status !== 'ready') return;
     continueAfterPlan(research);
   }
   // 構成のあと：「全部書き直させる」から来たなら書き直し、採用から来たなら最初の原稿を頼む
@@ -12796,7 +12806,15 @@ if(FIREBASE_CONFIG.databaseURL){
     btn.title = '管理者からのコメント・競合・1688の選択肢から、子（色・セット）・中国語名・付属品の案を作ります（クロコが毎時45分ごろに組みます）';
     // コメントは、描いたあとに入れることがある。空かどうかでは止めない（サーバーは空でも受ける）
     btn.disabled = !!(p && p.status === 'waiting');
+    // 採用済みの枠は、組み上がったら子も原稿も新しい構成に入れ替える。
+    // 以前は案が届くだけで、「欄に入れる」と「全部書き直させる」を押すまで古い子のままだった
+    const auto = research.status === 'adopted' && !research.draftLocked;
+    const filled = ['titleParent', 'kwDraft', 'listingBullets', 'imageGuide']
+      .some(k => (research[k] || '').trim());
     btn.addEventListener('click', async () => {
+      if(auto && filled && !ask('商品構成を組み直します。\n\n'
+          + '組み上がったら、子（色・セット）と原稿（タイトル・説明・画像指示書）を、新しい構成で自動で入れ替えます。'
+          + '\n届くまでは今の内容がそのまま残ります。')) return;
       btn.disabled = true; btn.textContent = '頼んでいます…';
       // 頼みを置くだけ。組むのは次にクロコが回ったとき
       try{
@@ -12806,6 +12824,10 @@ if(FIREBASE_CONFIG.databaseURL){
                               {method: 'POST', headers: apiHeaders()});
         const j = await r.json().catch(() => ({}));
         if(!r.ok){ alert(j.detail || ('頼めませんでした（' + r.status + '）')); render(); return; }
+        if(auto){
+          research.planStage = 'waiting'; research.planRebuild = true;
+          research.redoAfterPlan = filled; scheduleSave();
+        }
         PLANS[research.id] = j; pollPlan(research.id); render();
       }catch(e){ alert('頼めませんでした'); render(); }
     });
@@ -12815,6 +12837,9 @@ if(FIREBASE_CONFIG.databaseURL){
     if(!p || !p.plan) return box;
 
     const plan = p.plan;
+    if(plan.note_seen !== undefined && String(plan.note_seen).trim() !== (research.imgNote || '').trim()){
+      box.appendChild(el('div', 'plan-warn', '⚠ この案のあとで商品補足が変わっています。組み直してください'));
+    }
     if((p.comment || '').trim() !== comment){
       box.appendChild(el('div', 'plan-warn', '⚠ この案のあとでコメントが変わっています。組み直してください'));
     }
@@ -12866,8 +12891,10 @@ if(FIREBASE_CONFIG.databaseURL){
         if(vs.length) lines.push('③の子：' + vs.map(v => v.label).join('・') + '（無い子は消えます）');
         if((plan.accessories || []).length) lines.push('付属品：' + plan.accessories.map(a => a.jp_name || a.cn).join('・') + '（今の付属品と入れ替わります）');
         if((plan.questions || []).length) lines.push('\n確認することが ' + plan.questions.length + ' 件残っています。');
+        if(auto && filled) lines.push('原稿：新しい構成で、クロコがSTEP1から書き直します（毎時45分ごろ）');
         if(!confirm('この構成を欄に入れます。\n\n' + lines.join('\n') + '\n\nよろしいですか？')) return;
         applyPlan(research, p);
+        if(auto){ research.planStage = 'done'; research.redoAfterPlan = filled; continueAfterPlan(research); }
       });
       box.appendChild(go);
     }
