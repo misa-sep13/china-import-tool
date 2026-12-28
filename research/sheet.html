@@ -8360,7 +8360,11 @@ if(FIREBASE_CONFIG.databaseURL){
       if(table[s]) return table[s];
       // 「ブラック（つや消し）」のような書き方も拾う
       for(const k of Object.keys(table)){
-        if(s.indexOf(k) === 0) return table[k];
+        if(s.indexOf(k) !== 0) continue;
+        // 色＋個数は white_4 の形（サーバーの _SET_COUNT と同じ）。1個なら色だけ
+        const n = table === SKU_COLOR_WORDS
+          && s.slice(k.length).match(/^\s*(\d{1,3})\s*(?:個|本|枚|点|足|組|双|袋|セット)/);
+        return n && Number(n[1]) > 1 ? table[k] + '_' + Number(n[1]) : table[k];
       }
     }
     for(const k of Object.keys(SKU_TONE_WORDS)){
@@ -8376,7 +8380,7 @@ if(FIREBASE_CONFIG.databaseURL){
     if(!v) return '';
     // 区切りがあれば、それぞれ直して繋ぐ（2個/ブラック → 2black）
     if(/[/／・]/.test(v)){
-      const joined = v.split(/[/／・]/).map(p => skuSuffixOne(p.trim()))
+      const joined = v.split(/[/／・]/).map(p => skuSuffixOne(p.trim()).replace(/_/g, ''))
         .filter(Boolean).join('');
       if(joined) return joined.slice(0, 16);
     }
