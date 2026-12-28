@@ -1378,5 +1378,6 @@ def growth_line(body: NoteIn, db: Session = Depends(get_db)):
     text = croco_notice.enrich(db, body.text)
     if not text:
         return {"ok": True, "sent": False}   # 別のLINEでもう知らせた内容だけだった
-    secretary_line.push(text[:4900])
+    if not croco_notice.push(db, text):
+        return {"ok": True, "sent": False, "held": "夜中なので、朝8時すぎにまとめて送ります"}
     return {"ok": True}

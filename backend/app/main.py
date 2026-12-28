@@ -1798,6 +1798,12 @@ async def _qty_order_retry():
                 logger.warning(f"[scheduler] 手動発注の確認でエラー: {e}")
             out = retry_waiting(db)
             try:
+                from app.services import croco_notice
+                croco_notice.flush(db)      # 夜中にためたクロコの知らせ
+            except Exception as e:
+                db.rollback()
+                logger.warning(f"[scheduler] 夜の知らせのまとめ送りでエラー: {e}")
+            try:
                 from app.services import qty_remind
                 n = qty_remind.step(db)
                 if n:

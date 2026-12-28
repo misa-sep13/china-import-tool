@@ -16,6 +16,54 @@ log = logging.getLogger("croco_notice")
 WINDOW_MIN = 55
 
 
+# クロコは夜中も1時間おきに動く（2026-12-29）。夜中の知らせは鳴らさず、朝にまとめて送る
+JST = timezone(timedelta(hours=9))
+NIGHT_FROM, NIGHT_TO = 23, 8
+NIGHT_KEY = "croco_night_lines"
+
+
+def _night(now=None) -> bool:
+    h = (now or datetime.now(timezone.utc)).astimezone(JST).hour
+    return h >= NIGHT_FROM or h < NIGHT_TO
+
+
+def _held(db) -> list:
+    from app.services.reconcile_watch import _get
+    try:
+        v = json.loads(_get(db, NIGHT_KEY) or "[]")
+        return v if isinstance(v, list) else []
+    except ValueError:
+        return []
+
+
+def push(db, text: str, now=None) -> bool:
+    """クロコの知らせを送る。夜中はためておき False を返す。"""
+    from app.services import secretary_line
+    from app.services.reconcile_watch import _set
+    if _night(now):
+        _set(db, NIGHT_KEY, json.dumps(_held(db) + [text], ensure_ascii=False))
+        return False
+    secretary_line.push(text[:4900])
+    return True
+
+
+def flush(db, now=None) -> int:
+    """朝になったら、夜中にためた知らせを1通にまとめて送る。"""
+    from app.services import secretary_line
+    from app.services.reconcile_watch import _set
+    if _night(now) or not secretary_line.is_configured():
+        return 0
+    held = _held(db)
+    if not held:
+        return 0
+    # 先に空にする。送ったあとで失敗すると、10分おきに鳴り続けるため
+    _set(db, NIGHT_KEY, "[]")
+    text = "🌙 夜のあいだにクロコが進めた分です\n\n" + "\n\n────────\n".join(held)
+    secretary_line.push(text if len(text) <= 4900
+                        else text[:4800] + "\n…（長いので省きました。シートで見られます）")
+    return len(held)
+
+
 def label(research: dict | None, fallback: str = "") -> str:
     """「石鹸ネット 泡立てネット（a036）」の形。SKUがまだ無ければそう書く。"""
     r = research or {}

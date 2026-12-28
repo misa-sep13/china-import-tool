@@ -272,8 +272,8 @@ def _notify_ready(db: Session, j: DraftJob) -> None:
         from app.services import croco_notice, line_links, secretary_line
         if not secretary_line.is_configured():
             return
-        secretary_line.push(
-            "📝 出品原稿がそろいました\n" + croco_notice.label_of(db, j.research_id, j.title or "")
+        croco_notice.push(
+            db, "📝 出品原稿がそろいました\n" + croco_notice.label_of(db, j.research_id, j.title or "")
             + "\n\n読んで、よければ「🐊 読んだので進める」を押してください"
             "（SKU・商品マスタ→画像外注へ指示書→初回発注数の確認まで進みます）"
             + "\n\n▼読んで進める\n" + line_links.research(j.research_id, line_links.DRAFT))
