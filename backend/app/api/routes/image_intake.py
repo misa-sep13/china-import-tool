@@ -65,6 +65,15 @@ def apply_(did: int, body: ApplyIn, tasks: BackgroundTasks, db: Session = Depend
     return r
 
 
+@router.post("/{did:int}/reopen")
+def reopen(did: int, body: ApplyIn, db: Session = Depends(get_db)):
+    try:
+        image_intake.reopen(db, _one(db, did), body.model_dump())
+    except ValueError as e:
+        raise HTTPException(400, str(e))
+    return {"ok": True}
+
+
 class LiveIn(BaseModel):
     slots: dict[str, list[int]]
 

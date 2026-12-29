@@ -177,7 +177,15 @@ def text(c: dict, go: str, see: str) -> str:
 
 
 def _listed(kids: list) -> bool:
-    return any(c.asin or c.status in ("submitted", "live") for c in kids)
+    """Amazonに出ているか。ツールを通さずExcelで出した商品（a07）は、商品マスタのASINで見る。"""
+    if any(c.asin or c.status in ("submitted", "live") for c in kids):
+        return True
+    from sqlalchemy.orm import object_session
+    from app.models.product import Product
+    skus = [c.sku.strip() for c in kids if (c.sku or "").strip()]
+    db = object_session(kids[0]) if skus else None
+    return db is not None and any(
+        (a or "").strip() for (a,) in db.query(Product.asin).filter(Product.sku.in_(skus)).all())
 
 
 def _kids(db: Session, lid: int) -> list:

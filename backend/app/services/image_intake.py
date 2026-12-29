@@ -53,13 +53,13 @@ def norm(sku: str) -> tuple:
 def base_of(name: str) -> str:
     """a026_a-2.jpg → (a,26)_a。直し版と元の画像を結びつける。"""
     stem = _PIC.sub("", name.rsplit("/", 1)[-1]).lower()
-    m = re.match(r"^([a-z]+\d+)_(.+?)(-\d+)?$", stem)
+    m = re.match(r"^([a-z]+\d+)_(?:\d{3,8}_)?(.+?)(-\d+)?$", stem)
     return f"{norm(m.group(1))}_{m.group(2)}" if m else stem
 
 
 def mark_of(name: str) -> str:
-    """a025_1.jpg → 1、a025_a.jpg → a。決まりから外れた名前は空。"""
-    m = re.match(r"^[a-z]+\d+_([a-z]|\d{1,2})(-\d+)?\.", name.lower())
+    """a025_1.jpg → 1、a025_a.jpg → a。a07_1229_1.jpg のような日付は飛ばす。外れた名前は空。"""
+    m = re.match(r"^[a-z]+\d+_(?:\d{3,8}_)?([a-z]|\d{1,2})(-\d+)?\.", name.lower())
     return m.group(1) if m else ""
 
 
@@ -241,7 +241,8 @@ def make_plan(files: list, kids: list, seen: dict) -> dict:
         left = [f for f in letters if f[0] not in used]
         if left:
             warn.append("使っていない画像があります：" + "、".join(f[1] for f in left))
-        common = mid
+        # 全色のメインが決まっているなら、番号つきのメイン風の画像は共通に混ぜない（a07）
+        common = [f for f in mid if typ(f[1]) != "main"] if len(main) == len(kids) else mid
         cap = 7
     # 白抜きは最後。枚数が溢れたときは、その手前の説明画像から外す
     white = [f for f in common[1:] if f is not spec
@@ -414,6 +415,18 @@ def pull(db: Session, sku: str) -> ImageDelivery:
     _notify(d, len(files), _title(db, row, ""),
             json.loads(d.plan or "{}").get("warn") or [])
     return d
+
+
+def reopen(db: Session, d: ImageDelivery, plan: dict) -> None:
+    """済みにした画像を、もう一度並べ替えて送れるようにして、LINEで知らせる。"""
+    files = [i for (i,) in db.query(ImageDeliveryFile.id)
+             .filter(ImageDeliveryFile.delivery_id == d.id).all()]
+    if d.status not in ("done", "proposed") or not d.listing_id or not files:
+        raise ValueError("画像がもう残っていないので、開き直せません")
+    d.status, d.error = "proposed", None
+    d.plan = json.dumps({**plan, "warn": []}, ensure_ascii=False)
+    db.commit()
+    _notify(d, len(files), _title(db, db.get(AmazonListing, d.listing_id), ""), [])
 
 
 def send_live(db: Session, d: ImageDelivery, slots: dict) -> dict:
