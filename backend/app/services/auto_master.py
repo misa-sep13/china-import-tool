@@ -91,13 +91,11 @@ def problems(p: dict, src: dict) -> list:
         cn = ((r.get("spec") if r.get("mix") else "")
               or (src.get("cn_names") or {}).get(r.get("color") or "")
               or src.get("cn_name") or "").strip()
-        if not r.get("mix") and set_mix.is_mix(who) and not (
-                src.get("cn_names") or {}).get(r.get("color") or ""):
-            bad(who, "セットの中身（どの色を何個ずつか）が決められません。"
-                     "「商品マスタ登録＆Amazon出品」の「セットの中身」で個数を入れてください")
-            continue
-        if not cn:
-            bad(who, f"中国語名がありません")
+        if not r.get("mix") and (not cn or (src.get("kid_mix") or {}).get(r.get("color") or "")
+                                 or (set_mix.is_mix(who) and not (src.get("cn_names") or {})
+                                     .get(r.get("color") or ""))):
+            bad(who, "何を買うか（1688のどれを何個か）が決められません。"
+                     "「商品マスタ登録＆Amazon出品」の「1セットの中身」で、空いている行を選んでください")
             continue
         d = page(url)
         if not d:

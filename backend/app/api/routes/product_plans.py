@@ -42,24 +42,55 @@ def _out(p: ProductPlan) -> dict:
             "applied_at": p.applied_at.isoformat() if p.applied_at else None}
 
 
-class MixIn(BaseModel):
-    research_id: str
-    label: str
-    url: str
+class KidIn(BaseModel):
+    label: str = ""
+    url: str = ""                # この子だけ別のページのとき
     set_size: int = 0
+    sheet_qty: float = 0         # 競合の表の入数
+    extras: bool = False         # 付属品の欄に、この子へ付ける物があるか
 
 
-@router.post("/mix")
-def mix_options(body: MixIn, db: Session = Depends(get_db)):
-    """「4色セット」の中身を選ぶ欄に出す選択肢と、決められるときの中身。書き込まない。"""
+class ContentsIn(BaseModel):
+    research_id: str
+    main_url: str = ""
+    kids: list[KidIn] = []       # 中身を自動で決めたい子
+    urls: list[str] = []         # 選択肢だけ要る店
+
+
+@router.post("/contents")
+def contents(body: ContentsIn, db: Session = Depends(get_db)):
+    """子ごとの中身（どの店のどれを何個）の案と、店ごとの選択肢。書き込まない。
+
+    {kids: {子: {rows, done, why}}, pages: {url: [選択肢] か null（読めない）}}
+    """
+    from concurrent.futures import ThreadPoolExecutor
     from app.services import qty_shop, set_mix, taotaro
-    try:
-        skus = taotaro.goods_detail(body.url.strip()).get("skus") or []
-    except Exception:
-        raise HTTPException(502, "1688のページを読めませんでした")
-    reason = set_mix.reasons_of(qty_shop._plan(db, body.research_id)).get(body.label)
-    return {"options": set_mix.options(skus)[:120],
-            "guess": set_mix.guess(body.label, body.set_size, reason, skus)}
+    plan = qty_shop._plan(db, body.research_id) if body.kids else {}
+    main = body.main_url.strip()
+    want = [main] + [k.url for k in body.kids] + body.urls
+    for k in body.kids:
+        v = set_mix.variant_of(plan, k.label)
+        want += [v.get("url")] + [m.get("url") for m in v.get("contents") or []]
+    want = [u for u in dict.fromkeys(str(x or "").strip() for x in want)
+            if u.startswith("http")][:12]
+
+    def read(u):
+        try:
+            return taotaro.goods_detail(u).get("skus") or []
+        except Exception as e:
+            logger.warning(f"[contents] 1688を読めません {u}: {e}")
+            return None
+    with ThreadPoolExecutor(4) as ex:
+        pages = dict(zip(want, ex.map(read, want)))
+    out = {}
+    for k in body.kids:
+        home = k.url.strip() or main
+        if pages.get(home) is None:
+            continue
+        out[k.label] = set_mix.fill(k.label, set_mix.size_for(k.label, k.set_size, k.sheet_qty), set_mix.variant_of(plan, k.label),
+                                    pages[home], lambda u: pages.get(u) or [], k.extras)
+    return {"kids": out, "pages": {u: None if s is None else set_mix.options(s)[:150]
+                                   for u, s in pages.items()}}
 
 
 def _latest(db: Session, research_id: str):

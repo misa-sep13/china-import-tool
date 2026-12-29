@@ -247,6 +247,19 @@
   .w-break{flex-basis:100%;}
   .acc-note{font-size:10.5px;color:var(--ink-3);margin:-2px 0 4px;line-height:1.5;}
   .acc-list{display:flex;flex-direction:column;gap:3px;}
+  /* 子ごとの「1セットの中身」 */
+  .kc{border:1px solid var(--line-2);border-radius:8px;padding:8px 10px;margin-bottom:6px;background:var(--surface-2);}
+  .kc-name{flex:1 1 auto;font-weight:700;font-size:12px;}
+  .kc-box{display:flex;flex-direction:column;gap:4px;margin-top:5px;font-size:12px;}
+  .kc-row{display:flex;flex-wrap:wrap;gap:6px;align-items:center;}
+  .kc-pic{width:40px;height:40px;flex:0 0 40px;border-radius:5px;background:#eef2f7;overflow:hidden;}
+  .kc-pic img{width:40px;height:40px;object-fit:contain;display:block;}
+  .kc-row .kc-pick{flex:1 1 200px;min-width:0;max-width:380px;}
+  .kc-row .kc-qty{flex:0 0 58px;width:58px;text-align:right;}
+  .kc-row .kc-url{flex:1 1 200px;min-width:0;}
+  .kc-empty .kc-pick{border-color:#f59e0b;background:#fffbeb;}
+  .kc-acc{padding-left:46px;color:var(--ink-2);}
+  .kc-foot{display:flex;flex-wrap:wrap;gap:8px;align-items:center;}
   .acc-line{display:flex;gap:4px;align-items:center;}
   .acc-line input{min-width:0;flex:1 1 auto;}
   .acc-cap{flex:0 0 84px;font-size:11px;color:var(--ink-2);}
@@ -9668,7 +9681,7 @@ if(FIREBASE_CONFIG.databaseURL){
         const dim = [data.len_a, data.len_b, data.len_c].every(x => x != null && x !== '')
           ? [data.len_a, data.len_b, data.len_c].join('×') + 'cm' : '';
         const names = (research.titleChildren || []).map(c => (splitKidName(c.name) || '').trim()).filter(Boolean);
-        const cn = names.length ? names.filter(k => ((research.cnNames || {})[k] || '').trim()).length
+        const cn = names.length ? names.filter(k => kidKnown(research, k)).length
           : ((research.cnName || '').trim() ? 1 : 0);
         const cnAll = names.length || 1;
         const url = (research.mainUrl || '').trim()
@@ -9686,7 +9699,7 @@ if(FIREBASE_CONFIG.databaseURL){
                  dim || '⚠ サイズなし', data.weight ? data.weight + 'kg' : '⚠ 重さなし',
                  kids.length > 1 ? kids.length + '種類（' + kids.map(c => c.axis1 || '⚠ 色なし').join('・') + '）' : '1種類'].join('　'),
                 !(yen && dim && data.weight)],
-          '2': [[url ? '仕入先あり' : '⚠ 仕入URLなし', (cn < cnAll ? '⚠ ' : '') + '中国語名 ' + cn + '/' + cnAll,
+          '2': [[url ? '仕入先あり' : '⚠ 仕入URLなし', (cn < cnAll ? '⚠ ' : '') + '中身 ' + cn + '/' + cnAll,
                  acc ? '付属品 ' + acc + '件' : '', order ? '指示あり' : '指示なし'].filter(Boolean).join('　'),
                 !url || cn < cnAll],
           '3': [imgs ? imgs + '枚' : 'まだありません', false],
@@ -10763,74 +10776,161 @@ if(FIREBASE_CONFIG.databaseURL){
   // ---- 指示書の1ページ目「この実物で作ってください」 --------------------
   // 1688のURLだけ渡すと、同じページの別の型で作られる（a07の天窓）。
   // 仕入れる型そのものの写真と、あるもの・ないものを最初に見せる
-  // 違う色を組み合わせた1セット（4色セットなど）。サーバーの set_mix.py と同じ見分け方
-  function isMixKid(research, k){
-    if(((research.kidMix || {})[k] || []).length) return true;
-    return !((research.cnNames || {})[k] || '').trim() && /\d+\s*色|組み合わせ|ミックス|アソート|[&＆]/.test(k);
+  // 1セットの中身。どの子も「選択肢・個数・店」の行で持つ。
+  // 1種類だけなら今までどおり cnNames / cnUrls / kidSetSize、2種類以上は kidMix に入れる。
+  // 要る行数と中身はサーバー（set_mix.fill）が決める。人は空いた行を選ぶだけ
+  function kidRows(research, k){
+    const m = (research.kidMix || {})[k] || [], own = ((research.cnUrls || {})[k] || '').trim();
+    if(m.length) return m.map(x => ({cn: x.cn || '', qty: x.qty || 1, url: x.url || own}));
+    return [{cn: ((research.cnNames || {})[k] || '').trim(), url: own,
+             qty: Number((research.kidSetSize || {})[k]) || sheetQty(research) || 1}];
   }
-  const MIX_CACHE = {};
-  // セットの中身を選ぶ欄。決められるものは自動で入れ、個数を直せるようにする
-  function mixBox(research, k){
-    const box = el('div');
-    box.style.cssText = 'border:1px solid #bfdbfe;background:#f8fbff;border-radius:8px;padding:8px 10px;margin:2px 0 8px;font-size:12px';
-    const url = (((research.cnUrls || {})[k] || '').trim() || (research.mainUrl || '').trim() || allUrls1688(research)[0] || '');
-    const size = Number((research.kidSetSize || {})[k]) || 0;
-    const cap = el('div', null, '「' + k + '」のセットの中身');
-    cap.style.cssText = 'font-weight:700;margin-bottom:4px';
-    const msg = el('div', null, url ? '仕入先の選択肢を読んでいます…' : '1688のURLを入れると、中身を選べます');
-    const list = el('div');
-    list.style.cssText = 'display:flex;flex-wrap:wrap;gap:8px;max-height:260px;overflow:auto';
-    [cap, list, msg].forEach(x => box.appendChild(x));
-    if(!url || !API_BASE) return box;
-    const key = [research.id, k, url, size].join('|');
-    const saved = () => (research.kidMix || {})[k] || [];
-    const put = m => {
-      if(!research.kidMix || typeof research.kidMix !== 'object') research.kidMix = {};
-      if(m.length) research.kidMix[k] = m; else delete research.kidMix[k];
-      scheduleSave();
-    };
-    const total = note => {
-      const n = saved().reduce((a, x) => a + x.qty, 0);
-      const bad = size > 1 && n && n !== size;
-      msg.textContent = (n ? '合計 ' + n + '個' + (bad ? '（入数は ' + size + '個です。合っているか見てください）' : '') : '1セットに入る個数を、色ごとに入れてください')
-        + (note ? '　' + note : '');
-      msg.style.color = bad || !n ? '#b45309' : '#475569';
-    };
-    if(!MIX_CACHE[key]) MIX_CACHE[key] = fetch(API_BASE + '/product-plans/mix', {method: 'POST',
+  // 競合の表に入れた入数（サーバーの pick_row と同じく、単価のある最初の部材）
+  function sheetQty(research){
+    const rows = (research.rows || []).filter(Boolean);
+    const row = rows.find(r => Number(r.weight) && Number(r.lenA)) || rows[0] || {};
+    const p = (row.parts || []).find(x => x && Number(x.price));
+    return p ? Number(p.qty) || 1 : 0;
+  }
+  function kidKnown(research, k){
+    return kidRows(research, k).every(x => x.cn);
+  }
+  function putKidRows(research, k, rows){
+    ['cnNames', 'cnUrls', 'kidMix', 'kidSetSize'].forEach(f => {
+      if(!research[f] || typeof research[f] !== 'object') research[f] = {};
+    });
+    if(rows.length > 1){
+      research.kidMix[k] = rows.map(x => Object.assign({cn: x.cn, qty: x.qty || 1}, x.url ? {url: x.url} : {}));
+      delete research.cnNames[k]; delete research.cnUrls[k];
+    }else{
+      const x = rows[0] || {cn: '', url: '', qty: 0};
+      delete research.kidMix[k];
+      research.cnNames[k] = x.cn;
+      if(x.url) research.cnUrls[k] = x.url; else delete research.cnUrls[k];
+      if(x.qty) research.kidSetSize[k] = x.qty;
+    }
+    scheduleSave();
+  }
+  const SHOP_OPTS = {};      // 店のURL → 選択肢（読めなければ null）
+  async function askContents(research, kids, urls){
+    const main = (research.mainUrl || '').trim() || allUrls1688(research)[0] || '';
+    const r = await fetch(API_BASE + '/product-plans/contents', {method: 'POST',
       headers: Object.assign({'Content-Type': 'application/json'}, apiHeaders()),
-      body: JSON.stringify({research_id: String(research.id), label: k, url: url, set_size: size})})
-      .then(r => { if(!r.ok) throw new Error(r.status); return r.json(); })
-      .catch(e => { delete MIX_CACHE[key]; throw e; });
-    MIX_CACHE[key].then(d => {
-      let note = '';
-      if(!saved().length && (d.guess || []).length){ put(d.guess); note = '自動で入れました。違うときは個数を直してください'; }
-      const opts = d.options.slice();
-      saved().forEach(m => { if(!opts.some(o => o.cn === m.cn)) opts.unshift({cn: m.cn, gone: true}); });
-      opts.forEach(o => {
-        const c = el('label');
-        c.style.cssText = 'width:104px;border:1px solid #e2e8f0;border-radius:6px;background:#fff;padding:4px;text-align:center';
-        if(o.image){
-          const i = document.createElement('img');
-          i.src = o.image; i.referrerPolicy = 'no-referrer'; i.loading = 'lazy';
-          i.style.cssText = 'width:64px;height:64px;object-fit:contain;display:block;margin:0 auto';
-          c.appendChild(i);
+      body: JSON.stringify({research_id: String(research.id), main_url: main, kids: kids, urls: urls})});
+    if(!r.ok) throw new Error(r.status);
+    const d = await r.json();
+    Object.keys(d.pages || {}).forEach(u => { if(d.pages[u]) SHOP_OPTS[u] = d.pages[u]; });
+    return d;
+  }
+  // 子ごとの中身の欄を作る。boxes = {子の名前: 入れ物}
+  function fillContents(research, boxes, changed){
+    const names = Object.keys(boxes);
+    const main = (research.mainUrl || '').trim() || allUrls1688(research)[0] || '';
+    const state = {};        // 子 → {rows, why}
+    const others = k => (research.accessories || [])
+      .filter(a => a && (a.jp_name || a.name) && (!(a.only || []).length || a.only.indexOf(k) >= 0));
+    const label = {};        // 店のURL → 読めなかった印
+    function draw(k){
+      const st = state[k], box = boxes[k];
+      box.innerHTML = '';
+      const many = st.rows.length > 1;
+      const commit = again => {
+        if(st.rows.every(x => x.cn && x.qty)) st.why = '';
+        putKidRows(research, k, st.rows); changed();
+        if(again) draw(k); else foot();
+      };
+      st.rows.forEach((x, i) => {
+        const u = x.url || main, opts = SHOP_OPTS[u];
+        const line = el('div', 'kc-row' + (x.cn ? '' : ' kc-empty'));
+        const hit = (opts || []).find(o => o.cn === x.cn);
+        const pic = el('div', 'kc-pic');
+        const show = src => { pic.innerHTML = ''; if(src){ const im = document.createElement('img');
+          im.src = src; im.referrerPolicy = 'no-referrer'; im.loading = 'lazy'; pic.appendChild(im); } };
+        show(hit && hit.image); line.appendChild(pic);
+        let pick;
+        if(opts){
+          pick = document.createElement('select');
+          const add = (v, t) => { const o = document.createElement('option'); o.value = v; o.textContent = t; pick.appendChild(o); };
+          add('', '選んでください' + (x.hint ? '（' + x.hint + '）' : ''));
+          if(x.cn && !hit) add(x.cn, x.cn + '（この店の選択肢に無い）');
+          opts.forEach(o => add(o.cn, o.cn + (o.ja && o.ja !== o.cn ? '　' + o.ja : '')
+            + (o.price != null ? '　' + o.price + '元' : '')));
+          pick.value = x.cn;
+          pick.addEventListener('change', () => { x.cn = pick.value; commit(true); });
+        }else{
+          pick = document.createElement('input'); pick.type = 'text'; pick.value = x.cn;
+          pick.placeholder = label[u] ? '1688を読めません。中国語名を入れてください' : cnColorHint(k);
+          pick.addEventListener('input', () => { x.cn = pick.value.trim(); commit(false); });
         }
-        c.appendChild(el('div', null, o.cn + (o.gone ? '（今の選択肢に無い）' : '')));
+        pick.className = 'kc-pick'; line.appendChild(pick);
+        line.appendChild(el('span', null, '×'));
         const q = document.createElement('input');
-        q.type = 'number'; q.min = '0'; q.style.cssText = 'width:60px;text-align:center';
-        q.value = (saved().find(m => m.cn === o.cn) || {}).qty || '';
-        q.placeholder = '0';
-        q.addEventListener('input', () => {
-          const n = Math.max(0, Math.floor(Number(q.value) || 0));
-          const m = saved().filter(x => x.cn !== o.cn);
-          if(n) m.push({cn: o.cn, qty: n});
-          put(opts.map(x => m.find(y => y.cn === x.cn)).filter(Boolean)); total('');
-        });
-        c.appendChild(q); list.appendChild(c);
+        q.type = 'number'; q.min = '1'; q.className = 'kc-qty'; q.value = x.qty || ''; q.placeholder = '個';
+        q.title = '1セットに入れる個数（1688で買う個数）';
+        q.addEventListener('input', () => { x.qty = Math.max(0, Math.floor(Number(q.value) || 0)); commit(false); });
+        line.appendChild(q); line.appendChild(el('span', null, '個'));
+        // 店。ふだんは本体と同じなので、別の店のときだけURLを見せる
+        if(x.url || x.other){
+          const uu = document.createElement('input');
+          uu.type = 'text'; uu.className = 'kc-url'; uu.value = x.url || ''; uu.placeholder = '別の店の1688 URL';
+          uu.addEventListener('change', async () => {
+            x.url = uu.value.trim() === main ? '' : uu.value.trim();
+            if(x.url && !SHOP_OPTS[x.url]){
+              foot('この店の選択肢を読んでいます…');
+              try{ const d = await askContents(research, [], [x.url]); label[x.url] = !d.pages[x.url]; }catch(e){ label[x.url] = true; }
+            }
+            if(SHOP_OPTS[x.url || main] && !SHOP_OPTS[x.url || main].some(o => o.cn === x.cn)) x.cn = '';
+            commit(true);
+          });
+          line.appendChild(uu);
+        }else{
+          const b2 = el('button', 'mini', '別の店で買う');
+          b2.type = 'button'; b2.addEventListener('click', () => { x.other = true; draw(k); });
+          line.appendChild(b2);
+        }
+        if(many){
+          const del = el('button', 'mini acc-del', '✕');
+          del.type = 'button'; del.title = 'この行を外す';
+          del.addEventListener('click', () => { st.rows.splice(i, 1); commit(true); });
+          line.appendChild(del);
+        }
+        box.appendChild(line);
       });
-      total(note);
-    }).catch(() => { msg.textContent = '1688のページを読めませんでした。少し待って開き直してください'; msg.style.color = '#b45309'; });
-    return box;
+      others(k).forEach(a => box.appendChild(el('div', 'kc-acc', '＋ ' + (a.jp_name || a.name) + ' ×' + (a.qty || 1) + '（付属品）')));
+      const f = el('div', 'kc-foot'); box.appendChild(f);
+      const add = el('button', 'mini', '＋ ほかの物も入れる');
+      add.type = 'button';
+      add.addEventListener('click', () => { st.rows.push({cn: '', qty: 1, url: ''}); commit(true); });
+      const t = el('span'); f.appendChild(add); f.appendChild(t);
+      function foot(msg){
+        const lack = st.rows.filter(x => !x.cn || !x.qty).length;
+        const n = st.rows.reduce((a, x) => a + (Number(x.qty) || 0), 0);
+        t.textContent = msg || ((many ? '合計 ' + n + '個　' : '')
+          + (lack ? '⚠ ' + (st.why || '空いている行を選んでください') : (st.why || '')));
+        t.style.color = lack && !msg ? '#b45309' : '#475569';
+      }
+      foot();
+    }
+    names.forEach(k => { state[k] = {rows: kidRows(research, k), why: ''}; draw(k); });
+    if(!API_BASE || !main) return;
+    // 空いている子だけ自動で決める。もう入っている子は、選択肢を読むだけ
+    const need = names.filter(k => !((research.kidMix || {})[k] || []).length
+      && !((research.cnNames || {})[k] || '').trim());
+    const urls = [];
+    names.forEach(k => state[k].rows.forEach(x => { if(x.url) urls.push(x.url); }));
+    askContents(research, need.map(k => ({label: k, url: ((research.cnUrls || {})[k] || '').trim(),
+      set_size: Number((research.kidSetSize || {})[k]) || 0, sheet_qty: sheetQty(research), extras: others(k).length > 0})), urls).then(d => {
+      Object.keys(d.pages || {}).forEach(u => { label[u] = !d.pages[u]; });
+      need.forEach(k => {
+        const g = (d.kids || {})[k];
+        // 読んでいるあいだに人が入れたものは触らない
+        if(!g || state[k].rows.length !== 1 || state[k].rows[0].cn) return;
+        const own = ((research.cnUrls || {})[k] || '').trim();
+        state[k] = {rows: g.rows.map(x => Object.assign({}, x, {url: x.url || own})), why: g.why};
+        if(g.done){ putKidRows(research, k, state[k].rows); changed(); }
+      });
+      names.forEach(k => draw(k));
+    }).catch(() => { label[main] = true; names.forEach(k => draw(k)); });
   }
   function factItems(research){
     const regs = research.regChildren || [];
@@ -11934,7 +12034,7 @@ if(FIREBASE_CONFIG.databaseURL){
         });
       });
       const cw = el('div', 'brief-cell w-acc');
-      cw.appendChild(el('div', 'brief-cap', '中国語名（色ごと）と初回の発注数'));
+      cw.appendChild(el('div', 'brief-cap', '1セットの中身（1688で買う物）と初回の発注数'));
       const cl = el('div', 'acc-list');
       // 合計の表示。先に作っておく（constは巻き上がらないので、
       // 入力欄の中から呼ぶより前に用意しておく必要がある）
@@ -11946,30 +12046,10 @@ if(FIREBASE_CONFIG.databaseURL){
         totalTxt.textContent = (n ? '合計 ' + n + '個' : '')
           + (v.length ? '　／　VINE: ' + v.join('・') : '');
       };
+      const boxes = {};
       kidNames.forEach(k => {
         const line = el('div', 'acc-line');
-        line.appendChild(el('span', 'acc-cap', k));
-        const inp = document.createElement('input');
-        inp.type = 'text';
-        inp.placeholder = cnColorHint(k);
-        inp.value = research.cnNames[k] || '';
-        inp.addEventListener('input', () => {
-          research.cnNames[k] = inp.value; scheduleSave();
-        });
-        line.appendChild(inp);
-        // 色ごとの仕入URL。基本は上の本体URLと同じだが、
-        // 「本体+替えロール2個付き」と「替えロール10個のみ」のように
-        // 色によって別ページになることがある
-        if(!research.cnUrls || typeof research.cnUrls !== 'object') research.cnUrls = {};
-        const uu = document.createElement('input');
-        uu.type = 'text';
-        uu.placeholder = 'この色のURL（空なら上の本体URL）';
-        uu.title = '色によって仕入先のページが違うときだけ入れてください';
-        uu.value = research.cnUrls[k] || '';
-        uu.addEventListener('input', () => {
-          research.cnUrls[k] = uu.value.trim(); scheduleSave();
-        });
-        line.appendChild(uu);
+        line.appendChild(el('span', 'kc-name', k));
         const q = document.createElement('input');
         q.type = 'number'; q.min = '0'; q.className = 'acc-qty';
         q.placeholder = '初回';
@@ -11995,12 +12075,13 @@ if(FIREBASE_CONFIG.databaseURL){
         vw.appendChild(vc);
         vw.appendChild(document.createTextNode('VINE'));
         line.appendChild(vw);
-        cl.appendChild(line);
-        if(isMixKid(research, k)){
-          inp.placeholder = '下の「セットの中身」で決まります';
-          cl.appendChild(mixBox(research, k));
-        }
+        const one = el('div', 'kc');
+        one.appendChild(line);
+        boxes[k] = el('div', 'kc-box');
+        one.appendChild(boxes[k]);
+        cl.appendChild(one);
       });
+      fillContents(research, boxes, () => {});
       // 合計。発注書に書く数と突き合わせる
       const totalLine = el('div', 'acc-line');
       totalLine.appendChild(el('span', 'acc-cap', ''));
@@ -12916,6 +12997,12 @@ if(FIREBASE_CONFIG.databaseURL){
         if(v.cn) research.cnNames[v.label] = v.cn;
         if(v.url) research.cnUrls[v.label] = v.url; else delete research.cnUrls[v.label];
         research.kidSetSize[v.label] = v.set_size || 1;
+        // 組み合わせのセットは中身の行ごと入れる
+        if((v.contents || []).length > 1){
+          if(!research.kidMix || typeof research.kidMix !== 'object') research.kidMix = {};
+          research.kidMix[v.label] = v.contents.map(m => Object.assign({cn: m.cn, qty: m.qty || 1}, m.url ? {url: m.url} : {}));
+          delete research.cnNames[v.label];
+        }else if(v.cn && research.kidMix) delete research.kidMix[v.label];
       });
     }else if(plan.main_cn){
       research.cnName = plan.main_cn;

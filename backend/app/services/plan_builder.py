@@ -19,6 +19,7 @@ APIで1回ずつ頼むと有料になるため、ゆなさんの判断（2026-12
 返ってきた案を確かめて置くだけ。
 """
 import logging
+import re
 
 from app.services import taotaro
 
@@ -26,6 +27,7 @@ logger = logging.getLogger(__name__)
 
 MAKER = "cloud-croco"  # 案を作った者（表の model 列）
 MAX_URLS = 4          # 1688のページは多くても4枚まで見る（時間とAPIの回数）
+MAX_TOLD = 3          # コメントに書かれた別の店のURLは、上とは別に3枚まで
 MAX_OPTS = 150        # 1ページの選択肢は多くてもこれだけ渡す
 
 
@@ -52,10 +54,23 @@ def urls_of(research: dict) -> list:
         if isinstance(row, dict):
             for u in row.get("urls1688") or []:
                 add(u)
+    for m in (research.get("kidMix") or {}).values():
+        for x in m if isinstance(m, list) else []:
+            add(x.get("url") if isinstance(x, dict) else "")
     for a in research.get("accessories") or []:
         if isinstance(a, dict):
             add(a.get("url"))
     return out[:MAX_URLS]
+
+
+def told_urls(research: dict) -> list:
+    """コメント・商品補足に書かれた1688のURL（「ポーチはこの店で」など）。"""
+    text = " ".join(str(research.get(k) or "") for k in ("comment", "imgNote"))
+    out = []
+    for u in re.findall(r"https?://[\w.\-]*1688\.com/[\w./?=&%\-]+", text, re.ASCII):
+        if u not in out:
+            out.append(u)
+    return out[:MAX_TOLD]
 
 
 def option_of(sku: dict) -> str:
@@ -189,6 +204,12 @@ RULES = """あなたは中国輸入のAmazon物販で、商品構成を組む担
 14. 「A&B」「AとBを1個ずつ」のように違う選択肢を組み合わせた1セットは、子を1つにする。
    set_size は合計の個数、cn は空にし、reason に「灰-平面款×1＋灰-长方单拉×1」のように中身と個数を書く。
    1個ずつ頼めばよいのは分かっているので、questions には書かない
+   必ず contents にも中身を1行ずつ入れる：{cn: 選択肢の文字列, url: 別の店で買う物だけその店のURL（本体と同じ店なら空）, qty: 1セットに入る個数}
+   ・「4色セット」「本体A＋別の店のポーチ」など、2種類以上を買って1セットにするものは全部この形にする
+   ・同じ物を複数個のセット（「グレー4本セット」）は contents を空にし、cn と set_size に入れる
+   ・contents に入れた物は accessories に入れない（二重に頼んでしまう）。
+     どの子にも同じように付くおまけだけを accessories に入れる
+   ・コメントに別の店のURLがあれば pages_1688 に入っている。何をそこで買うかをコメントから読み取る
 15. label に空白を入れない（「グレー 2個セット」ではなく「グレー2個セット」。空白があると色が落ちる）。
    短くする。中の色の一覧は label に書かず reason に書く（「4色セット（赤・青…）」ではなく「4色セット」）"""
 
@@ -207,9 +228,14 @@ SCHEMA = {
                 "cn": {"type": "string"},
                 "url": {"type": "string"},
                 "set_size": {"type": "integer"},
+                "contents": {"type": "array", "items": {
+                    "type": "object",
+                    "properties": {"cn": {"type": "string"}, "url": {"type": "string"},
+                                   "qty": {"type": "integer"}},
+                    "required": ["cn", "url", "qty"], "additionalProperties": False}},
                 "reason": {"type": "string"},
             },
-            "required": ["label", "axis", "cn", "url", "set_size", "reason"],
+            "required": ["label", "axis", "cn", "url", "set_size", "contents", "reason"],
             "additionalProperties": False}},
         "accessories": {"type": "array", "items": {
             "type": "object",
@@ -252,6 +278,30 @@ def check(plan: dict, pages: list) -> dict:
         v["label"] = "".join(str(v.get("label") or "").split())   # 空白があると色の部分が落ちる
         if (v.get("url") or "").strip() == main:
             v["url"] = ""          # 本体と同じなら色ごとのURLは空にしておく
+        inside = []
+        for m in v.get("contents") or []:
+            if not isinstance(m, dict) or not str(m.get("cn") or "").strip():
+                continue
+            u = str(m.get("url") or "").strip()
+            u = "" if u == main else u
+            inside.append({"cn": str(m["cn"]).strip(), "url": u, "qty": max(1, int(m.get("qty") or 1))})
+            if ok(m["cn"], u) is False:
+                warns.append(f"「{v.get('label')}」の中身「{m['cn']}」が1688の選択肢に当たりません")
+        if len(inside) == 1:       # 1種類なら組み合わせではない
+            v["cn"], v["url"], v["set_size"] = inside[0]["cn"], inside[0]["url"], inside[0]["qty"]
+            inside = []
+        elif inside:
+            v["cn"] = v["url"] = ""
+            # 同じ物が付属品にもあると二重に頼むので、付属品からその子を外す
+            for a in plan.get("accessories") or []:
+                au = str(a.get("url") or "").strip()
+                if any(x["cn"] == str(a.get("cn") or "").strip()
+                       and x["url"] == ("" if au == main else au) for x in inside):
+                    only = a.get("only") or ["".join(str(x.get("label") or "").split())
+                                             for x in plan["variants"]]
+                    a["only"] = [x for x in only if x != v["label"]]
+                    a["_drop"] = not a["only"]
+        v["contents"] = inside
         v["cn_ok"] = ok(v.get("cn"), v.get("url"))
         if v["cn_ok"] is False:
             warns.append(f"「{v.get('label')}」の中国語名「{v.get('cn')}」が1688の選択肢に当たりません")
@@ -261,7 +311,8 @@ def check(plan: dict, pages: list) -> dict:
         plan["main_cn_ok"] = ok(plan["main_cn"], main)
         if plan["main_cn_ok"] is False:
             warns.append(f"本体の中国語名「{plan['main_cn']}」が1688の選択肢に当たりません")
-    for a in plan.get("accessories") or []:
+    plan["accessories"] = [a for a in plan.get("accessories") or [] if not a.pop("_drop", False)]
+    for a in plan["accessories"]:
         a["cn_ok"] = ok(a.get("cn"), a.get("url"))
         if a["cn_ok"] is False:
             warns.append(f"付属品「{a.get('jp_name')}」の中国語名「{a.get('cn')}」が選択肢に当たりません")
@@ -278,7 +329,8 @@ def check(plan: dict, pages: list) -> dict:
 
 def material(research: dict) -> tuple:
     """クロコに渡す材料と、確かめに使う1688のページ（内部用）を返す。"""
-    pages = fetch_pages(urls_of(research))
+    urls = urls_of(research)
+    pages = fetch_pages(urls + [u for u in told_urls(research) if u not in urls])
     return context_of(research, pages), pages
 
 

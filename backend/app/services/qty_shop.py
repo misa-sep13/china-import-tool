@@ -99,10 +99,13 @@ def shop_of(db: Session, research_id: str, kids: list) -> dict:
             size = max(1, int(sets.get(key) or 1))
         except (TypeError, ValueError):
             size = 1
+        def skus_at(x):
+            return (page(x) or {}).get("skus") or []
         mix = [] if cn or not p else set_mix.resolve(
-            (research.get("kidMix") or {}).get(key), key, size,
-            set_mix.reasons_of(plan).get(key), p.get("skus") or [])
-        hits = [(taotaro.match_sku(p["skus"], "", "", m["cn"]), m["qty"]) for m in mix]
+            (research.get("kidMix") or {}).get(key), key, sets.get(key),
+            set_mix.variant_of(plan, key), p.get("skus") or [], skus_at)
+        hits = [(taotaro.match_sku(skus_at(m["url"]) if m.get("url") else p["skus"],
+                                   "", "", m["cn"]), m["qty"]) for m in mix]
         if hits and all(h for h, _ in hits):
             # 組み合わせのセット。単価は1個あたりの平均、在庫はいちばん少ない色に合わせる
             n = sum(q for _, q in hits)

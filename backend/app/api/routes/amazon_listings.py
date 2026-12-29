@@ -3631,7 +3631,7 @@ def _src_of(db: Session, research_id: str) -> dict | None:
     return None
 
 
-def _kid_cost(db: Session, src: dict, main: dict, c) -> float:
+def _kid_cost(db: Session, src: dict, main: dict, c, yuan=None, other_shop=False) -> float:
     """その子の原価。入数がシートと違えば、1688代金の差だけ直す。
 
     原価は1688代金に対して直線なので、差 × 決済レート × (1＋輸入関連費)
@@ -3647,7 +3647,7 @@ def _kid_cost(db: Session, src: dict, main: dict, c) -> float:
     except (TypeError, ValueError):
         sheet_qty = 1
     kid_qty = int(c.set_size or sheet_qty)
-    if kid_qty == sheet_qty:
+    if yuan is None and kid_qty == sheet_qty:
         return base
     from app.api.routes.products import _cost_per_yuan
     per = _cost_per_yuan(db)
@@ -3657,29 +3657,43 @@ def _kid_cost(db: Session, src: dict, main: dict, c) -> float:
         unit = float(main.get("price") or 0)
     except (TypeError, ValueError):
         return base
-    return round(base + unit * (kid_qty - sheet_qty) * per, 1)
+    if yuan is None:
+        yuan = unit * kid_qty
+    # 別の店の物も入るセットは、表の部材（本体＋ポーチなど）の合計と比べる。
+    # 本体だけと比べると、表にもう入っているポーチの代金を二重に足してしまう
+    sheet = (sum(float(p["price"]) * float(p.get("qty") or 1) for p in src.get("parts") or [])
+             if other_shop else unit * sheet_qty)
+    return round(base + (yuan - sheet) * per, 1)
 
 
 def _mix_of(db: Session, row: AmazonListing, src: dict, main: dict, c, url: str) -> list:
-    """その子が「4色セット」のような組み合わせなら、中身 [{cn, qty}] を返す。"""
-    from app.services import qty_shop, set_mix, taotaro
+    """その子の中身 [{cn, qty, url?}]。中国語名が入っている子（1種類だけ）は空を返す。"""
+    from app.services import qty_shop, set_mix
     label = (c.axis1 or "").strip()
-    saved = set_mix.clean((src.get("kid_mix") or {}).get(label))
+    saved = (src.get("kid_mix") or {}).get(label)
     if saved:
-        return saved
-    if (src.get("cn_names") or {}).get(label) or not set_mix.is_mix(label) or not url:
+        return set_mix.clean(saved)
+    if (src.get("cn_names") or {}).get(label) or (src.get("cn_name") or "").strip() or not url:
         return []
+    extras = any(not a.get("only") or label in a["only"] for a in src.get("accessories") or [])
+    size = set_mix.size_for(label, c.set_size, (main or {}).get("qty"))
+    return set_mix.resolve(None, label, size,
+                           set_mix.variant_of(qty_shop._plan(db, row.research_id), label),
+                           _skus_at(url), _skus_at, extras)
+
+
+def _skus_at(url: str) -> list:
+    from app.services import taotaro
     try:
-        skus = taotaro.goods_detail(url).get("skus") or []
+        return taotaro.goods_detail(url).get("skus") or []
     except Exception:
         return []
-    return set_mix.guess(label, c.set_size or (main or {}).get("qty"),
-                         set_mix.reasons_of(qty_shop._plan(db, row.research_id)).get(label), skus)
 
 
 def _master_rows(db: Session, row: AmazonListing, src: dict) -> dict:
     """商品マスタに作る予定の中身を組み立てる。まだ書き込まない。"""
-    from app.services import set_mix
+    from app.services import set_mix, taotaro
+    from app.services.accessories import _offer
     parts = src.get("parts") or []
     urls = [u for u in (src.get("urls_1688") or []) if u]
     main = parts[0] if parts else None
@@ -3755,6 +3769,15 @@ def _master_rows(db: Session, row: AmazonListing, src: dict) -> dict:
             "only": a.get("only") or [],
         })
 
+    def price_at(url, cn):
+        if not url or not cn or _offer(url) == _offer(buy_url):
+            return (main or {}).get("price")
+        hit = taotaro.match_sku(_skus_at(url), "", "", cn)
+        try:
+            return float(hit["price"]) if hit and hit.get("price") else None
+        except (TypeError, ValueError):
+            return None
+
     kids = (db.query(AmazonListingChild)
             .filter(AmazonListingChild.listing_id == row.id)
             .order_by(AmazonListingChild.sort_order,
@@ -3767,11 +3790,25 @@ def _master_rows(db: Session, row: AmazonListing, src: dict) -> dict:
         spec = "／".join([x for x in [c.axis1, c.axis2] if x])
         kid_url = (((src.get("cn_urls") or {}).get(c.axis1 or "") or "").strip() or buy_url)
         mix = _mix_of(db, row, src, main, c, kid_url)
+        cn1 = (src.get("cn_names") or {}).get(c.axis1 or "") or ""
+        # 店が違えば単価も違う。表の単価は本体の店のものなので、別の店の物は
+        # そのページの値段を使う
+        for m in mix:
+            m["url"] = m.get("url") or kid_url
+            m["price"] = price_at(m["url"], m["cn"])
+        mix.sort(key=lambda m: _offer(m["url"]) != _offer(buy_url))   # 本体の店の物を先に
+        other = any(_offer(m["url"]) != _offer(buy_url) for m in mix)
+        price1 = mix[0]["price"] if mix else price_at(kid_url, cn1)
+        yuan = None
+        if mix and all(m["price"] for m in mix):
+            yuan = sum(float(m["price"]) * m["qty"] for m in mix)
+        elif not mix and price1 and price1 != (main or {}).get("price"):
+            yuan = float(price1) * int(c.set_size or (main or {}).get("qty") or 1)
         # 組み合わせのセットは、1つ目を本体、残りを一緒に発注するものにする
         for m in mix[1:]:
             components.append({
-                "sku": "", "qty": m["qty"], "pack_size": 1, "buy_url": kid_url,
-                "supplier_spec": m["cn"], "price": (main or {}).get("price"),
+                "sku": "", "qty": m["qty"], "pack_size": 1, "buy_url": m["url"],
+                "supplier_spec": m["cn"], "price": m["price"],
                 "name": f"{(row.parent_sku or '').strip()} {m['cn']}（セット用）".strip(),
                 "only": [c.axis1 or ""]})
         out.append({
@@ -3782,26 +3819,25 @@ def _master_rows(db: Session, row: AmazonListing, src: dict) -> dict:
             # 仕入先の言い方。発注のとき、どの色の何を買うかの決め手になる。
             # 色ごとに入っていればそれを使う。共通の欄に2色まとめて書かれて
             # いると、どちらのSKUを買うか決められないため
-            "mix": set_mix.text(mix),
+            "mix": set_mix.text([{**m, "url": m["url"] if _offer(m["url"]) != _offer(buy_url) else ""}
+                                 for m in mix]),
             "spec": ((mix[0]["cn"] if mix else "")
                      or (src.get("cn_names") or {}).get(c.axis1 or "")
                      or (src.get("cn_name") or "").strip() or spec),
             # 色ごとのURL。基本は同じページだが、「本体+替えロール2個付き」と
             # 「替えロール10個のみ」のように別ページになることがある
-            "buy_url": ((src.get("cn_urls") or {}).get(c.axis1 or "") or "").strip()
-                       or buy_url,
+            "buy_url": mix[0]["url"] if mix else kid_url,
             # 色ごとにURLを決めてある行。候補から1本選んだときも、
             # この行だけは上書きしない
-            "buy_url_fixed": bool(((src.get("cn_urls") or {})
-                                   .get(c.axis1 or "") or "").strip()),
-            "price": (main or {}).get("price"),
+            "buy_url_fixed": _offer(mix[0]["url"] if mix else kid_url) != _offer(buy_url),
+            "price": price1,
             # 子ごとの入数があればそれ。シートは商品ごとに1つしか持てず、
             # 1冊と2冊セットが同じ商品にあると全部に同じ入数が入っていた
             # 組み合わせのセットは、本体（1つ目の色）の数だけ。残りは付属品の数で頼む
             "set_size": (mix[0]["qty"] if mix
                          else int(c.set_size or (main or {}).get("qty") or 1)),
             "selling_price": c.price or row.price,
-            "cost_jpy": _kid_cost(db, src, main, c),
+            "cost_jpy": _kid_cost(db, src, main, c, yuan, other),
             "fba_fee": src.get("fee"),
             "asin": c.asin or "",
             # ⑦で書いた備考。全SKU共通で同じものを入れる
