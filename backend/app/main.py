@@ -2811,6 +2811,10 @@ app = FastAPI(title="中国輸入管理ツール", version="0.1.0", lifespan=lif
 import os
 ALLOWED_ORIGINS = os.environ.get("ALLOWED_ORIGINS", "http://localhost:5173,http://localhost:3000,https://misa-sep13.github.io").split(",")
 
+# 応答を圧縮して送る。Render の送信量は月5GBまでで、シートは1回1MBある
+from fastapi.middleware.gzip import GZipMiddleware
+app.add_middleware(GZipMiddleware, minimum_size=1000, compresslevel=6)
+
 app.add_middleware(
     CORSMiddleware,
     allow_origins=ALLOWED_ORIGINS,

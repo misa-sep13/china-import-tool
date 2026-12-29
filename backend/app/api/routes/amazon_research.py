@@ -4,6 +4,7 @@
 計算式は app/services/amazon_research_calc.py にまとめてある（画面ごとに
 計算がずれないよう、原価はサーバー側で出して保存する）。
 """
+import hashlib
 import io
 import json
 import secrets
@@ -481,6 +482,57 @@ def sheet_stats(workspace: str = "default", db: Session = Depends(get_db)):
     }
 
 
+def _mark(v) -> str:
+    """中身が変わったかを見分ける短い印。"""
+    raw = json.dumps(v, ensure_ascii=False, sort_keys=True)
+    return hashlib.blake2b(raw.encode("utf-8", "surrogatepass"), digest_size=8).hexdigest()
+
+
+def _marks(data) -> dict | None:
+    """枠ごと・設定ごとの印。IDの無い枠や重なりがあるときは None（丸ごと送る）。"""
+    if not isinstance(data, dict) or not isinstance(data.get("researches"), list):
+        return None
+    rs = {}
+    for r in data["researches"]:
+        if not isinstance(r, dict) or r.get("id") is None or str(r["id"]) in rs:
+            return None
+        rs[str(r["id"])] = _mark(r)
+    return {"rs": rs, "top": {k: _mark(v) for k, v in data.items() if k != "researches"}}
+
+
+class SheetDeltaIn(BaseModel):
+    rs: dict[str, str] = {}
+    top: dict[str, str] = {}
+
+
+@router.post("/sheet/delta")
+def sheet_delta(body: SheetDeltaIn, workspace: str = "default", db: Session = Depends(get_db)):
+    """画面が持っている版と違う枠だけを返す（読むだけ）。
+
+    ほかの端末の保存のたびに約1MBを丸ごと返していて、通信量を食っていた。
+    ids が今の並び。rs / top に入っていないものは、画面が持っている中身のまま。
+    """
+    row = db.query(AmazonResearchSheet).filter(
+        AmazonResearchSheet.workspace == workspace).first()
+    try:
+        data = json.loads(row.data) if row is not None and row.data else None
+    except (ValueError, TypeError):
+        data = None
+    marks = _marks(data)
+    if marks is None:
+        return {"full": True}
+    return {
+        "full": False,
+        "updated_at": row.updated_at.isoformat() if row.updated_at else None,
+        "ids": list(marks["rs"]),
+        "rs": {str(r["id"]): r for r in data["researches"]
+               if body.rs.get(str(r["id"])) != marks["rs"][str(r["id"])]},
+        "top": {k: v for k, v in data.items()
+                if k != "researches" and body.top.get(k) != marks["top"][k]},
+        "marks": marks,
+    }
+
+
 @router.get("/sheet")
 def get_sheet(workspace: str = "default", db: Session = Depends(get_db)):
     row = db.query(AmazonResearchSheet).filter(
@@ -493,6 +545,7 @@ def get_sheet(workspace: str = "default", db: Session = Depends(get_db)):
         data = None
     return {
         "data": data,
+        "marks": _marks(data),
         "size_bytes": row.size_bytes or 0,
         "updated_at": row.updated_at.isoformat() if row.updated_at else None,
     }
@@ -664,6 +717,7 @@ def put_sheet(body: SheetIn, workspace: str = "default", db: Session = Depends(g
         AmazonResearchSheet.workspace == ws).first()
     return {
         "saved": True,
+        "marks": _marks(body.data),
         "size_bytes": row.size_bytes,
         "updated_at": row.updated_at.isoformat() if row.updated_at else None,
     }

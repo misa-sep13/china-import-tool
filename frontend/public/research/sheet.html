@@ -2275,6 +2275,7 @@ if(FIREBASE_CONFIG.databaseURL){
           if(!res.ok) throw new Error('HTTP ' + res.status);
           const j = await res.json().catch(() => ({}));
           serverBase = sheetParts(JSON.parse(sent));
+          serverMarks = j.marks || null;
           serverVer = j.updated_at || serverVer;
           break;
         }
@@ -2294,6 +2295,7 @@ if(FIREBASE_CONFIG.databaseURL){
   // 自分が触った枠だけを差し替えて送り直す（mergeSheet）。
   let serverVer = null;          // サーバーの updated_at（最後に読んだ／保存した版）
   let serverBase = null;         // その版の中身を、枠ごとの文字列にしたもの
+  let serverMarks = null;        // その版の印（サーバーが付ける）。変わった枠だけもらうために送り返す
   let pendingRender = false;     // 入力中で描き直せなかった
   function sheetParts(s){
     const top = {}, rs = {}, ids = [];
@@ -2410,13 +2412,43 @@ if(FIREBASE_CONFIG.databaseURL){
     if(!res.ok) throw new Error('HTTP ' + res.status);
     return res.json();
   }
+  // 変わった枠だけもらい、手元にある版と合わせて最新の丸ごとを組み立てる。
+  // 組み立てられないときは null（丸ごと読む）
+  async function fetchServerDelta(){
+    const base = serverBase, marks = serverMarks;
+    if(!base || !marks) return null;
+    try{
+      const res = await fetch(SHEET_API + '/delta', {
+        method: 'POST', headers: apiHeaders(), body: JSON.stringify({rs: marks.rs, top: marks.top}),
+      });
+      if(!res.ok) return null;
+      const d = await res.json();
+      if(d.full || !d.marks || !Array.isArray(d.ids)) return null;
+      const data = {};
+      for(const k of Object.keys(d.marks.top)){
+        if(k in d.top) data[k] = d.top[k];
+        else if(k in base.top) data[k] = JSON.parse(base.top[k]);
+        else return null;
+      }
+      data.researches = [];
+      for(const id of d.ids){
+        if(id in d.rs) data.researches.push(d.rs[id]);
+        else if(id in base.rs) data.researches.push(JSON.parse(base.rs[id]));
+        else return null;
+      }
+      return {data, updated_at: d.updated_at, marks: d.marks};
+    }catch(e){ return null; }
+  }
   // サーバーの最新を読み、この画面の変更を残したまま取り込む
   async function pullAndMerge(){
-    const j = await fetchServerSheet();
+    const ver = serverVer;
+    const j = await fetchServerDelta() || await fetchServerSheet();
+    // 読んでいるあいだに保存が済んだ：読んだ物のほうが古いので使わない
+    if(serverVer !== ver) return null;
     if(!j || !j.data || !Array.isArray(j.data.researches)) return null;
     const sp = sheetParts(j.data);
     const changed = mergeSheet(state, serverBase, j.data);
-    serverBase = sp; serverVer = j.updated_at || null;
+    serverBase = sp; serverVer = j.updated_at || null; serverMarks = j.marks || null;
     try{ localStorage.setItem(STORAGE_KEY, JSON.stringify(state)); }catch(e){}
     showMerged(changed);
     return changed;
@@ -14739,7 +14771,7 @@ if(FIREBASE_CONFIG.databaseURL){
       const j = await res.json();
       // 読んだ版を覚えておく（保存のときに一緒に送る）。normalize が中身を
       // 足すので、その前の形で取っておく
-      if(j && j.data){ serverBase = sheetParts(j.data); serverVer = j.updated_at || null; }
+      if(j && j.data){ serverBase = sheetParts(j.data); serverVer = j.updated_at || null; serverMarks = j.marks || null; }
       if(j && j.data && Array.isArray(j.data.researches) && j.data.researches.length){
         state = j.data;
         normalize(state);
