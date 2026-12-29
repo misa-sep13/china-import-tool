@@ -1503,6 +1503,7 @@ class _NoteMatcher:
                  .filter(Product.is_active == True)
                  .filter(Product.is_component != True)
                  .all())
+        self.prods = prods
         self.by_tid = {str(p.taotaro_product_id): p for p in prods
                        if p.taotaro_product_id}
         self.by_spec = {}
@@ -1581,6 +1582,14 @@ class _NoteMatcher:
                              for s, q, spec in items)
             out.append(f"セット組み：本体1つに {body} を付けて、1つにまとめる")
         return "。".join(out)
+
+    def twin_of(self, c):
+        """部材と同じページ・同じ仕様を、単独でも売っている商品。無ければ None。"""
+        from app.services.accessories import _offer
+        return next((p for p in self.prods
+                     if _norm_spec(c.spec) and _norm_spec(p.spec) == _norm_spec(c.spec)
+                     and _offer(p.buy_url) == _offer(c.buy_url)
+                     and p.sku not in (self.parents_of.get(c.sku) or [])), None)
 
     def comp_note(self, c) -> str:
         """付属品の行に出す指示。どの本体と組むかを書く。"""
@@ -1690,6 +1699,12 @@ async def fill_taotaro_note(file: UploadFile = File(...),
             # 登録が無いときだけ、元の備考のセット組みの記述を残す
             c = comp
             auto = matcher.comp_note(c) if c is not None else ""
+            twin = matcher.twin_of(c) if c is not None and same is None else None
+            if twin is not None:
+                # 緑4本セットと4色セットのように、同じ品物を2つの商品で使う。
+                # FNSKUもASINも無い行では、どちらの分か決められない
+                auto = (f"【確認】{twin.sku} の分か、{'・'.join(matcher.parents_of.get(c.sku) or [])}"
+                        " に組む分か、注文の管理番号で確かめる")
             if c is None:
                 missed.append(f"{r}行目 {tid or info[:24]}")
             # 当たらなかった行も、買付の中国語は残さない
@@ -2942,6 +2957,12 @@ def _fill_notes_in_workbook(wb, db: Session) -> dict:
             # 登録が無いときだけ、元の備考のセット組みの記述を残す
             c = comp
             auto = matcher.comp_note(c) if c is not None else ""
+            twin = matcher.twin_of(c) if c is not None and same is None else None
+            if twin is not None:
+                # 緑4本セットと4色セットのように、同じ品物を2つの商品で使う。
+                # FNSKUもASINも無い行では、どちらの分か決められない
+                auto = (f"【確認】{twin.sku} の分か、{'・'.join(matcher.parents_of.get(c.sku) or [])}"
+                        " に組む分か、注文の管理番号で確かめる")
             if c is None:
                 missed.append(f"{r}行目 {tid or info[:24]}")
             # 当たらなかった行も、買付の中国語は残さない

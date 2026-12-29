@@ -42,6 +42,26 @@ def _out(p: ProductPlan) -> dict:
             "applied_at": p.applied_at.isoformat() if p.applied_at else None}
 
 
+class MixIn(BaseModel):
+    research_id: str
+    label: str
+    url: str
+    set_size: int = 0
+
+
+@router.post("/mix")
+def mix_options(body: MixIn, db: Session = Depends(get_db)):
+    """「4色セット」の中身を選ぶ欄に出す選択肢と、決められるときの中身。書き込まない。"""
+    from app.services import qty_shop, set_mix, taotaro
+    try:
+        skus = taotaro.goods_detail(body.url.strip()).get("skus") or []
+    except Exception:
+        raise HTTPException(502, "1688のページを読めませんでした")
+    reason = set_mix.reasons_of(qty_shop._plan(db, body.research_id)).get(body.label)
+    return {"options": set_mix.options(skus)[:120],
+            "guess": set_mix.guess(body.label, body.set_size, reason, skus)}
+
+
 def _latest(db: Session, research_id: str):
     return (db.query(ProductPlan)
             .filter(ProductPlan.workspace == "default",

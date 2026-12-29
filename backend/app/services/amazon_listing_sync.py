@@ -241,6 +241,9 @@ def extract(research: dict, settings: dict) -> dict:
         "cn_names": {str(k).strip(): str(v).strip()
                      for k, v in (research.get("cnNames") or {}).items()
                      if str(v or "").strip()},
+        # 違う色を組み合わせた1セット（4色セットなど）の中身 {子の名前: [{cn, qty}]}
+        "kid_mix": {str(k).strip(): v for k, v in (research.get("kidMix") or {}).items()
+                    if isinstance(v, list)},
         "main_url": (research.get("mainUrl") or "").strip(),
         # 色ごとの仕入URL。基本は本体URLと同じだが、色（バリエーション）に
         # よって別ページになることがある。入っていればそちらを使う

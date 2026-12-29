@@ -52,7 +52,7 @@ def _price_ok(price, sku: dict, page: dict) -> bool:
 
 def problems(p: dict, src: dict) -> list:
     """対応表の中身を確かめ、登録してはいけない理由を挙げる。"""
-    from app.services import taotaro
+    from app.services import set_mix, taotaro
     out = [w for w in p.get("warnings") or [] if not any(f in w for f in _FINE)]
     rows = p.get("rows") or []
     if not rows:
@@ -88,8 +88,14 @@ def problems(p: dict, src: dict) -> list:
             bad(who, f"原価が出ていません（サイズ・重さ・1688単価のどれかが空です）")
         # 中国語名が空だと、色の日本語名から近い選択肢に当ててしまう
         # （ブラウン → 深棕色＝ダークブラウン）。自動のときは推測で当てない
-        cn = ((src.get("cn_names") or {}).get(r.get("color") or "")
+        cn = ((r.get("spec") if r.get("mix") else "")
+              or (src.get("cn_names") or {}).get(r.get("color") or "")
               or src.get("cn_name") or "").strip()
+        if not r.get("mix") and set_mix.is_mix(who) and not (
+                src.get("cn_names") or {}).get(r.get("color") or ""):
+            bad(who, "セットの中身（どの色を何個ずつか）が決められません。"
+                     "「商品マスタ登録＆Amazon出品」の「セットの中身」で個数を入れてください")
+            continue
         if not cn:
             bad(who, f"中国語名がありません")
             continue
@@ -182,7 +188,8 @@ def run(db: Session, listing_id: int) -> dict:
     auto_attrs.queue(db, listing_id)    # 続けて、Amazonの必須項目を裏で確かめる
     made = (res.get("created") or []) + (res.get("updated") or [])
     if before is not None:          # 止まっていたものが済んだときだけ知らせる
-        _notify(db, row, "✅ 商品マスタに登録しました", ["、".join(made)])
+        _notify(db, row, "✅ 商品マスタに登録しました", ["、".join(made)]
+                + [f"・{r['color']}の中身：{r['mix']}" for r in p["rows"] if r.get("mix")])
     return {"state": "done", "reasons": [], "skus": made}
 
 

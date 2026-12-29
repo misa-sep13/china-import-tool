@@ -57,7 +57,7 @@ def _research(db: Session, research_id: str) -> dict:
 
 def shop_of(db: Session, research_id: str, kids: list) -> dict:
     """{url, min_order, tiers, kids: {key: {price, stock, set_size}}}"""
-    from app.services import plan_builder, taotaro
+    from app.services import plan_builder, set_mix, taotaro
     try:
         research = _research(db, research_id)
     except Exception as e:
@@ -99,6 +99,20 @@ def shop_of(db: Session, research_id: str, kids: list) -> dict:
             size = max(1, int(sets.get(key) or 1))
         except (TypeError, ValueError):
             size = 1
+        mix = [] if cn or not p else set_mix.resolve(
+            (research.get("kidMix") or {}).get(key), key, size,
+            set_mix.reasons_of(plan).get(key), p.get("skus") or [])
+        hits = [(taotaro.match_sku(p["skus"], "", "", m["cn"]), m["qty"]) for m in mix]
+        if hits and all(h for h, _ in hits):
+            # 組み合わせのセット。単価は1個あたりの平均、在庫はいちばん少ない色に合わせる
+            n = sum(q for _, q in hits)
+            prices = [h.get("price") for h, _ in hits]
+            stocks = [h.get("stock") for h, _ in hits]
+            hit = {"price": (round(sum(float(h["price"]) * q for h, q in hits) / n, 2)
+                             if all(x is not None for x in prices) else None),
+                   "stock": (min(int(h["stock"]) // q for h, q in hits) * n
+                             if all(x is not None for x in stocks) else None)}
+            size = n
         out["kids"][key] = {
             "price": hit.get("price") if hit else None,
             "stock": hit.get("stock") if hit else None,
