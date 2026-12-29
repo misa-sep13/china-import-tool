@@ -7237,7 +7237,7 @@ if(FIREBASE_CONFIG.databaseURL){
             if(before && after && before !== after){
               // Vineの印も色名の変更に付いていく。置いていくと、
               // 名前を直した瞬間にどの色でVineを使うのか分からなくなる
-              ['cnNames', 'firstQty', 'vine'].forEach(key => {
+              ['cnNames', 'firstQty', 'vine', 'cnUrls', 'kidMix', 'kidSetSize'].forEach(key => {
                 const m = research[key];
                 if(m && typeof m === 'object' && m[before] !== undefined){
                   if(m[after] === undefined || m[after] === '' || m[after] === null){
@@ -9158,7 +9158,8 @@ if(FIREBASE_CONFIG.databaseURL){
         lines.push('');
         if(kids.length){
           kids.forEach(k => {
-            const cn = (research.cnNames || {})[k] || '';
+            const cn = (research.cnNames || {})[k]
+              || ((research.kidMix || {})[k] || []).map(m => m.cn + '×' + m.qty).join('＋');
             lines.push('・' + k + (cn ? '（' + cn + '）' : '')
               + '　初回 個 ／ VINE 要・不要');
           });
@@ -10500,6 +10501,7 @@ if(FIREBASE_CONFIG.databaseURL){
       box.appendChild(el('div', 'reg-issue',
         '発注用付属品：' + (c.name || '（名前なし）') + ' ×' + c.qty
           + ((c.pack_size > 1) ? '（' + c.pack_size + '個入りを発注）' : '')
+        + ((c.only || []).length ? '（' + c.only.join('・') + ' だけ）' : '')
         + '　' + (c.buy_url || 'URLなし（このままだと発注できません）')));
     });
 
@@ -10761,6 +10763,75 @@ if(FIREBASE_CONFIG.databaseURL){
   // ---- 指示書の1ページ目「この実物で作ってください」 --------------------
   // 1688のURLだけ渡すと、同じページの別の型で作られる（a07の天窓）。
   // 仕入れる型そのものの写真と、あるもの・ないものを最初に見せる
+  // 違う色を組み合わせた1セット（4色セットなど）。サーバーの set_mix.py と同じ見分け方
+  function isMixKid(research, k){
+    if(((research.kidMix || {})[k] || []).length) return true;
+    return !((research.cnNames || {})[k] || '').trim() && /\d+\s*色|組み合わせ|ミックス|アソート|[&＆]/.test(k);
+  }
+  const MIX_CACHE = {};
+  // セットの中身を選ぶ欄。決められるものは自動で入れ、個数を直せるようにする
+  function mixBox(research, k){
+    const box = el('div');
+    box.style.cssText = 'border:1px solid #bfdbfe;background:#f8fbff;border-radius:8px;padding:8px 10px;margin:2px 0 8px;font-size:12px';
+    const url = (((research.cnUrls || {})[k] || '').trim() || (research.mainUrl || '').trim() || allUrls1688(research)[0] || '');
+    const size = Number((research.kidSetSize || {})[k]) || 0;
+    const cap = el('div', null, '「' + k + '」のセットの中身');
+    cap.style.cssText = 'font-weight:700;margin-bottom:4px';
+    const msg = el('div', null, url ? '仕入先の選択肢を読んでいます…' : '1688のURLを入れると、中身を選べます');
+    const list = el('div');
+    list.style.cssText = 'display:flex;flex-wrap:wrap;gap:8px;max-height:260px;overflow:auto';
+    [cap, list, msg].forEach(x => box.appendChild(x));
+    if(!url || !API_BASE) return box;
+    const key = [research.id, k, url, size].join('|');
+    const saved = () => (research.kidMix || {})[k] || [];
+    const put = m => {
+      if(!research.kidMix || typeof research.kidMix !== 'object') research.kidMix = {};
+      if(m.length) research.kidMix[k] = m; else delete research.kidMix[k];
+      scheduleSave();
+    };
+    const total = note => {
+      const n = saved().reduce((a, x) => a + x.qty, 0);
+      const bad = size > 1 && n && n !== size;
+      msg.textContent = (n ? '合計 ' + n + '個' + (bad ? '（入数は ' + size + '個です。合っているか見てください）' : '') : '1セットに入る個数を、色ごとに入れてください')
+        + (note ? '　' + note : '');
+      msg.style.color = bad || !n ? '#b45309' : '#475569';
+    };
+    if(!MIX_CACHE[key]) MIX_CACHE[key] = fetch(API_BASE + '/product-plans/mix', {method: 'POST',
+      headers: Object.assign({'Content-Type': 'application/json'}, apiHeaders()),
+      body: JSON.stringify({research_id: String(research.id), label: k, url: url, set_size: size})})
+      .then(r => { if(!r.ok) throw new Error(r.status); return r.json(); })
+      .catch(e => { delete MIX_CACHE[key]; throw e; });
+    MIX_CACHE[key].then(d => {
+      let note = '';
+      if(!saved().length && (d.guess || []).length){ put(d.guess); note = '自動で入れました。違うときは個数を直してください'; }
+      const opts = d.options.slice();
+      saved().forEach(m => { if(!opts.some(o => o.cn === m.cn)) opts.unshift({cn: m.cn, gone: true}); });
+      opts.forEach(o => {
+        const c = el('label');
+        c.style.cssText = 'width:104px;border:1px solid #e2e8f0;border-radius:6px;background:#fff;padding:4px;text-align:center';
+        if(o.image){
+          const i = document.createElement('img');
+          i.src = o.image; i.referrerPolicy = 'no-referrer'; i.loading = 'lazy';
+          i.style.cssText = 'width:64px;height:64px;object-fit:contain;display:block;margin:0 auto';
+          c.appendChild(i);
+        }
+        c.appendChild(el('div', null, o.cn + (o.gone ? '（今の選択肢に無い）' : '')));
+        const q = document.createElement('input');
+        q.type = 'number'; q.min = '0'; q.style.cssText = 'width:60px;text-align:center';
+        q.value = (saved().find(m => m.cn === o.cn) || {}).qty || '';
+        q.placeholder = '0';
+        q.addEventListener('input', () => {
+          const n = Math.max(0, Math.floor(Number(q.value) || 0));
+          const m = saved().filter(x => x.cn !== o.cn);
+          if(n) m.push({cn: o.cn, qty: n});
+          put(opts.map(x => m.find(y => y.cn === x.cn)).filter(Boolean)); total('');
+        });
+        c.appendChild(q); list.appendChild(c);
+      });
+      total(note);
+    }).catch(() => { msg.textContent = '1688のページを読めませんでした。少し待って開き直してください'; msg.style.color = '#b45309'; });
+    return box;
+  }
   function factItems(research){
     const regs = research.regChildren || [];
     const base = (research.mainUrl || '').trim() || (allUrls1688(research)[0] || '');
@@ -11857,7 +11928,7 @@ if(FIREBASE_CONFIG.databaseURL){
       // 今ある色だけにして、消えた色のぶんは落とす（別の色の欄に
       // 古い中国語名が出ていると、違う色を発注してしまう）
       if(!research.cnUrls || typeof research.cnUrls !== 'object') research.cnUrls = {};
-      [research.cnNames, research.firstQty, research.vine, research.cnUrls].forEach(m => {
+      [research.cnNames, research.firstQty, research.vine, research.cnUrls, research.kidMix || {}].forEach(m => {
         Object.keys(m).forEach(k => {
           if(kidNames.indexOf(k) < 0) delete m[k];
         });
@@ -11925,6 +11996,10 @@ if(FIREBASE_CONFIG.databaseURL){
         vw.appendChild(document.createTextNode('VINE'));
         line.appendChild(vw);
         cl.appendChild(line);
+        if(isMixKid(research, k)){
+          inp.placeholder = '下の「セットの中身」で決まります';
+          cl.appendChild(mixBox(research, k));
+        }
       });
       // 合計。発注書に書く数と突き合わせる
       const totalLine = el('div', 'acc-line');
@@ -12834,7 +12909,7 @@ if(FIREBASE_CONFIG.databaseURL){
       // 入数は子ごと。商品マスタへ渡すときに使う（今は③の子に入れる欄が無い）
       // 無くなった子の分は消す。残すと、原稿の指示文に古い色・入数が混ざる
       research.kidSetSize = {};
-      [research.cnNames, research.cnUrls].forEach(o => Object.keys(o).forEach(k => {
+      [research.cnNames, research.cnUrls, research.kidMix || {}].forEach(o => Object.keys(o).forEach(k => {
         if(!vs.some(v => v.label === k)) delete o[k];
       }));
       vs.forEach(v => {
