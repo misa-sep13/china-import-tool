@@ -109,6 +109,7 @@ export default function ImageInPage() {
   }
   const done = { sending: '⏳ Amazonに送っています。画面を閉じても進みます。結果はLINEで届きます',
     done: d.error ? '⚠️ ' + d.error : d.listed ? '✅ Amazonに送りました。載ったらLINEで知らせます'
+      : d.files?.length ? '✅ 出品中のAmazonの画像を、直接差し替えました'   // send-live は画像を消さない
       : '✅ 画像を入れました。Amazonへは出品のときに一緒に送ります',
     skipped: '使わずに片付けました', nolisting: 'ツールに出品の記録が無い商品なので、ここからは送れません',
     error: '開けなかった画像です' }[d.status]
