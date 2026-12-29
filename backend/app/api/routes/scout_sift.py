@@ -25,6 +25,20 @@ router = APIRouter(prefix="/amazon-research", tags=["amazon-research"])
 
 SALES_MIN, REV_MAX, PRICE_MIN, PRICE_MAX, RATING_MIN = 50, 50, 500, 4000, 3.8
 
+# 売れた個数だけで並べると安い物ばかりになる（最初の回は残した4件が全部900円以下）。
+# 値段の帯ごとに売れている順で並べ、1件ずつ順に取る（2026-12-30 社長「バランスよく」）
+BANDS = (1000, 2000)                 # 1,000円未満／1,000円台／2,000円以上
+
+
+def balanced(rows: list) -> list:
+    groups = [[] for _ in range(len(BANDS) + 1)]
+    for r in rows:
+        groups[sum((r.price or 0) >= b for b in BANDS)].append(r)
+    for g in groups:
+        g.sort(key=lambda r: -(r.sales_min or 0))    # 同じ販売数なら元の順（新しく見た順）のまま
+    return [g[i] for i in range(max(map(len, groups))) for g in groups if i < len(g)]
+
+
 # 商品名だけで扱えないと分かる物。写真を見る手間を減らすためのふるいなので、
 # 迷う言葉（ケース・ライトなど）は入れない。残りは写真を見て外す
 NG = re.compile("|".join([
@@ -65,7 +79,7 @@ def _iso(t):
 
 @router.get("/scout-next")
 def scout_next(limit: int = 36, db: Session = Depends(get_db)):
-    """まだ見ていない商品を売れている順に返す。waiting は1ページ目を待っている物。"""
+    """まだ見ていない商品を、値段の帯ごとに売れている順で返す。waiting は1ページ目を待っている物。"""
     P = ScoutProduct
     # 同じASINを何社も売っていることがあるので、いちばん新しく見た行を使う
     rows = (db.query(P.asin, P.seller_id, P.title, P.price, P.sales_min, P.reviews, P.rating, P.last_seen)
@@ -80,7 +94,7 @@ def scout_next(limit: int = 36, db: Session = Depends(get_db)):
         seen.add(a)
         if not NG.search(r.title or ""):
             left.append(r)
-    left.sort(key=lambda r: -(r.sales_min or 0))      # 同じ販売数なら新しく見た順のまま
+    left = balanced(left)
     pick = left[:max(1, min(limit, 60))]
     names = dict(db.query(ScoutSeller.seller_id, ScoutSeller.name)
                  .filter(ScoutSeller.seller_id.in_([r.seller_id for r in pick])).all()) if pick else {}

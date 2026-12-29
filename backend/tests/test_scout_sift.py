@@ -98,4 +98,12 @@ assert len(r["added"]) == 40 and len(r["queue_full"]) == 5
 assert req(keywords=["別"])["queue_full"] == ["別"]
 assert req(keywords=["別"], mid=True)["added"] and req(keywords=["精"], front=True)["added"]
 assert req(keywords=["dp:B000000001"])["added"]
+# 値段の帯（1,000円未満／1,000円台／2,000円以上）から1件ずつ。無くなった帯は飛ばす
+db.query(ScoutProduct).delete()
+p("C000000001", 900, price=600); p("C000000002", 800, price=700); p("C000000003", 700, price=999)
+p("C000000004", 60, price=1000); p("C000000005", 90, price=1999); p("C000000006", 50, price=2000)
+db.commit()
+assert [x["asin"][-1] for x in get()["items"]] == ["1", "5", "6", "2", "4", "3"]
+db.query(ScoutProduct).delete(); db.commit()
+assert get()["items"] == []
 print("すべてOK")
