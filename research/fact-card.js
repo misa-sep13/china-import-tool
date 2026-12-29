@@ -230,9 +230,36 @@
         const w = el('label', 'display:block;margin-bottom:8px');
         w.appendChild(el('span', 'font-weight:700', label));
         const t = el('textarea', inCss + ';min-height:56px;resize:vertical'); t.value = v[k]; t.placeholder = ph;
-        t.addEventListener('input', () => { v[k] = t.value; judge(); });
-        w.appendChild(t); return w;
+        t.addEventListener('input', () => { v[k] = t.value; touched[k] = true; judge(); });
+        // 空のまま離れたら「なし」にする（「ほかに注意」は空でよい）
+        if(k !== 'ng') t.addEventListener('blur', () => {
+          if(touched[k] && !t.value.trim()){ t.value = v[k] = 'なし'; judge(); }
+        });
+        tas[k] = t; w.appendChild(t); return w;
       }
+      // 「あるもの」「ないもの」の下書き。写真から読み、無ければ「なし」。手で入れた所は触らない
+      const tas = {}, touched = {};
+      const wordNote = el('div', 'font-size:12px;color:#b45309;margin:4px 0');
+      let wordsAsked = false;
+      function draftWords(){
+        const want = ['has', 'hasnot'].filter(k => !v[k].trim() && !touched[k]);
+        const imgs = v.items.map(x => x.image).filter((s, i, l) => s && l.indexOf(s) === i);
+        if(wordsAsked || !want.length || !imgs.length) return;
+        wordsAsked = true;
+        wordNote.textContent = '写真を読んで「あるもの」「ないもの」を書いています…（30秒ほど）';
+        fetch(opt.api + '/image-requests/facts-words', {method: 'POST',
+          headers: Object.assign({'Content-Type': 'application/json'}, opt.headers || {}),
+          body: JSON.stringify({images: imgs.slice(0, 4), names: v.items.map(x => x.color || x.cn), note: opt.note || ''})})
+          .then(r => r.ok ? r.json() : Promise.reject(new Error('HTTP ' + r.status)))
+          .catch(e => ({error: '写真を読めませんでした（' + e.message + '）'}))
+          .then(d => {
+            want.forEach(k => { if(!touched[k] && !v[k].trim()) tas[k].value = v[k] = d[k] || 'なし'; });
+            wordNote.textContent = d.error ? '⚠ ' + d.error + '。「なし」を入れたので、あれば書き足してください'
+              : '「あるもの」「ないもの」は写真から入れました。実物と合っているか確かめてください';
+            judge();
+          });
+      }
+      box.appendChild(wordNote);
       box.appendChild(area('あるもの（形・部品と、その場所）', 'has', '例：透明窓は前の斜めの面に1か所。横に持ち手とラベル入れ。前にダブルファスナー'));
       box.appendChild(area('ないもの（間違えやすいもの。無ければ「なし」）', 'hasnot', '例：上の面に窓はない。充電式ではない（USBにつないでいる間だけ温まる）'));
       box.appendChild(area('ほかに注意してほしいこと（空でもよい）', 'ng', '例：同じページの「加宽版」は別の型なので使わない'));
@@ -250,6 +277,8 @@
         const m = missing(v);
         lack.textContent = m.length ? '足りないもの：' + m.join('・') : (cb.checked ? '' : '写真を確かめて、印を付けてください');
         okB.disabled = !!m.length || !cb.checked; okB.style.opacity = okB.disabled ? .45 : 1;
+        // 全部の型の写真がそろってから読む（途中で読むと、選び直す前の型で書いてしまう）
+        if(v.items.every(x => x.image)) draftWords();
       }
       noB.addEventListener('click', () => close(null));
       okB.addEventListener('click', () => { if(!missing(v).length && cb.checked) close(v); });

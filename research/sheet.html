@@ -1023,7 +1023,7 @@
     td input,td textarea{border:none;}
   }
 </style>
-<script src="fact-card.js?v=2"></script>
+<script src="fact-card.js?v=3"></script>
 </head>
 <body class="">
 
@@ -7661,7 +7661,8 @@ if(FIREBASE_CONFIG.databaseURL){
     async function needFacts(okLabel){
       if(!window.FactCard){ dStatus.textContent = '画面が古いので、開き直してください'; dStatus.classList.add('warn'); return false; }
       const v = await FactCard.open({api: API_BASE, headers: apiHeaders(),
-        items: factItems(research), value: research.imageFacts, okLabel: okLabel});
+        items: factItems(research), value: research.imageFacts, okLabel: okLabel,
+        note: String(research.listingBullets || '')});
       if(!v){ dStatus.textContent = '実物の情報を決めていないので、送っていません'; return false; }
       research.imageFacts = v; scheduleSave();
       return true;
