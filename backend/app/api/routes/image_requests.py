@@ -696,11 +696,33 @@ def facts_draft(body: FactsDraftIn, request: Request):
     return {"items": out, "candidates": cands}
 
 
-@router.get("/facts-image")
-def facts_image(url: str, request: Request):
-    """仕入先の写真をJPEGで返す。Wordの指示書に貼るために使う。"""
+class FactsWordsIn(BaseModel):
+    images: list[str] = []      # 仕入先の写真のURL、または貼り付けた写真（data:）
+    names: list[str] = []
+    note: str = ""
+
+
+@router.post("/facts-words")
+def facts_words(body: FactsWordsIn, request: Request):
+    """実物の写真から「あるもの」「ないもの」の下書きを作る。何も保存しない。"""
     if _is_share(request):
         raise HTTPException(403, "この画面からは使えません")
+    import base64
+    pics = []
+    for u in list(dict.fromkeys(body.images))[:4]:
+        try:
+            if u.startswith("data:image/"):
+                if len(u) <= _MAX_UPLOAD:
+                    pics.append(_shrink(base64.b64decode(u.split(",", 1)[1]), 800))
+            else:
+                pics.append(_supplier_pic(u, 800))
+        except Exception:
+            continue
+    return image_facts.draft_words(pics, body.names[:20], body.note)
+
+
+def _supplier_pic(url: str, longest: int) -> bytes:
+    """仕入先の写真を取って小さくする。決まった置き場所のほかは読まない。"""
     from urllib.parse import urlparse
     import httpx
     u = urlparse(url)
@@ -712,9 +734,17 @@ def facts_image(url: str, request: Request):
         r.raise_for_status()
         if len(r.content) > _MAX_UPLOAD:
             raise ValueError("大きすぎます")
-        body = _shrink(r.content, 700)
+        return _shrink(r.content, longest)
     except Exception:
         raise HTTPException(502, "写真を読めませんでした")
+
+
+@router.get("/facts-image")
+def facts_image(url: str, request: Request):
+    """仕入先の写真をJPEGで返す。Wordの指示書に貼るために使う。"""
+    if _is_share(request):
+        raise HTTPException(403, "この画面からは使えません")
+    body = _supplier_pic(url, 700)
     return Response(content=body, media_type="image/jpeg",
                     headers={"Cache-Control": "private, max-age=86400"})
 

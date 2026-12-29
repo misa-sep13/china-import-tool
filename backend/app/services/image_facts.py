@@ -72,6 +72,57 @@ def missing(d: dict) -> list:
     return out
 
 
+WORDS_MODEL = "claude-sonnet-5-6"
+WORDS_ASK = """中国から仕入れる商品の、実物の写真です。画像制作の外注さんが、実物と違う形の画像を作らないための説明を書いてください。
+
+色・種類：{names}
+{note}
+■has（あるもの）
+・写真で見える形・部品と、その場所。印刷や型押しの文字は、つづりと大きさと向きも書く
+・色によって違うところがあれば書く
+・全部で200字まで。売り文句は書かない
+・写真に見えないものは書かない。商品説明の文にだけあるものは「（説明文より・写真では未確認）」と付けて1つまで
+
+■hasnot（ないもの）
+・外注さんがうっかり描き足しそうなもののうち、写真を見て「無い」とはっきり分かるもの。3つまで
+・写真に写っていない面や中身のことは書かない（無いとは言い切れないため）
+
+どちらも、書くことが無ければ「なし」とする。推測で埋めない。
+次の形のJSONだけを返してください。
+{{"has":"…","hasnot":"…"}}"""
+
+
+def draft_words(pics: list, names: list, note: str = "") -> dict:
+    """実物の写真（JPEGのbytes）から「あるもの」「ないもの」の下書きを作る。
+
+    読めなかったときは error を入れて返す（画面は「なし」を入れて進めるようにする）。
+    """
+    import base64
+    import os
+    import httpx
+    none = {"has": "なし", "hasnot": "なし"}
+    key = os.environ.get("ANTHROPIC_API_KEY", "")
+    if not key or not pics:
+        return {**none, "error": "写真がありません" if key else "写真を読む設定がありません"}
+    try:
+        body = [{"type": "image", "source": {"type": "base64", "media_type": "image/jpeg",
+                                             "data": base64.b64encode(b).decode()}} for b in pics]
+        note = f"商品説明の文（まちがっていることもある）：{note[:1200]}\n" if note.strip() else ""
+        body.append({"type": "text", "text": WORDS_ASK.format(
+            names="、".join(n for n in names if n)[:300] or "1種類", note=note)})
+        r = httpx.post("https://api.anthropic.com/v1/messages", timeout=90, headers={
+            "x-api-key": key, "anthropic-version": "2023-06-01"}, json={
+            "model": WORDS_MODEL, "max_tokens": 5000,
+            "messages": [{"role": "user", "content": body}]})
+        r.raise_for_status()
+        t = "".join(x.get("text", "") for x in r.json().get("content") or []
+                    if x.get("type") == "text")
+        d = json.loads(t[t.index("{"):t.rindex("}") + 1])
+        return {k: str(d.get(k) or "").strip()[:1000] or "なし" for k in none} | {"error": ""}
+    except Exception as e:
+        return {**none, "error": f"写真を読めませんでした（{type(e).__name__}）"}
+
+
 def unchecked(checks: dict) -> list:
     return [label for k, label in CHECKS if not (checks or {}).get(k)]
 

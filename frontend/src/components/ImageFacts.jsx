@@ -19,7 +19,7 @@ function factCard() {
   if (!loading) {
     loading = new Promise((ok, ng) => {
       const s = document.createElement('script')
-      s.src = `${import.meta.env.BASE_URL}research/fact-card.js?v=2`
+      s.src = `${import.meta.env.BASE_URL}research/fact-card.js?v=3`
       s.onload = () => ok(window.FactCard)
       s.onerror = () => { loading = null; ng(new Error('画面を読めませんでした')) }
       document.head.appendChild(s)
