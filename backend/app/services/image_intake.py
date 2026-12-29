@@ -417,14 +417,17 @@ def pull(db: Session, sku: str) -> ImageDelivery:
 
 
 def send_live(db: Session, d: ImageDelivery, slots: dict) -> dict:
-    """ツールに出品の記録が無い商品（Excelで登録した a07 など）の画像を差し替える。
+    """ツールから出品していない商品（Excelで登録した a07 など）の画像を差し替える。
+
+    記録が無いか、下書きのままのもの。ふつうの apply だと下書きに入るだけで送られない。
 
     slots は {子のSKU: [画像のid, …]}。先頭がメイン、残りがサブの1枚目から。
     Amazonは後から画像を取りに来るので、預かった画像はここでは消さない。
     """
     from app.api.routes import amazon_listings as al
-    from app.services import amazon_api
-    if d.status != "nolisting":
+    from app.services import amazon_api, ready_notice
+    if (d.status not in ("nolisting", "proposed", "done")
+            or (d.listing_id and ready_notice._listed(_kids(db, d.listing_id)))):
         raise ValueError("この画像は、ここからは送れません")
     base = al._public_base()
     if not base:
@@ -443,6 +446,9 @@ def send_live(db: Session, d: ImageDelivery, slots: dict) -> dict:
         out[sku] = amazon_api.patch_listing_images(
             sku, {n: f"{base}/api/amazon-listings/public-image/in/{tok[i]}"
                   for n, i in enumerate(ids)}, clear=True)
+    if all(x.get("ok") for x in out.values()):
+        d.status = "done"
+        db.commit()
     return out
 
 
