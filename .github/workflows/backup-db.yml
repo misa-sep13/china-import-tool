@@ -32,6 +32,10 @@ jobs:
           curl -sfL -H "$AUTH" --max-time 120 --retry 3 "$BASE/price-adjustments" -o "$DIR/price_adjustments.json" || true
           curl -sfL -H "$AUTH" --max-time 120 --retry 3 "$BASE/shipment-orders" -o "$DIR/shipment_orders.json" || true
 
+      # 誰でも見られるリポジトリなので、保存する前に必ず外す（失敗したら保存しない）
+      - name: Remove credentials
+        run: python3 scripts/strip_backup_secrets.py "backups/$(date -u +%Y-%m-%d)"
+
       - name: Check nothing came back empty
         run: |
           DATE=$(date -u +%Y-%m-%d)
