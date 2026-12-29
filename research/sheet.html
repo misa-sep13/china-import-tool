@@ -9028,7 +9028,7 @@ if(FIREBASE_CONFIG.databaseURL){
       }
 
       panel.appendChild(el('div', 'an-note',
-        '❷「📦 商品マスタに登録」で、全SKUの商品マスタに入ります。'
+        '商品マスタに登録すると（この枠の一番上のボタンか、「読んだので進める」）、全SKUに入ります。'
         + '①と検品オプションはタオタロウの発注に、'
         + '②はFBA指示書（配送依頼のとき）に出ます。'
         + 'タオタロウの「FBA」オプションはツールからは送れないので、配送依頼のときに付けてください'));
@@ -9058,7 +9058,7 @@ if(FIREBASE_CONFIG.databaseURL){
       panel.appendChild(el('div', 'reg-sec', '5. この商品タイプで必要な項目'));
       const needBox = el('div', 'reg-part');
       needBox.appendChild(el('span', 'an-note',
-        '❸「🔎 Amazonで検証する」を押すと、足りない項目がここに出ます'));
+        '上の「Amazonに出せるか確かめる」を押すと、足りない項目がここに出ます（出品はされません）'));
       panel.appendChild(needBox);
 
       // 検証で分かった「足りない項目」を並べる。
@@ -9508,6 +9508,26 @@ if(FIREBASE_CONFIG.databaseURL){
         + 'FNSKUを送った内容と突き合わせます。\n'
         + '画像が正しい色のものかまでは分からないので、商品ページも開けます。';
       [prep, mas, val, sub, chk, dump, opStatus].forEach(x => ops.appendChild(x));
+      // 「この商品だけの必須項目」の中でも確かめられるようにする。本体のボタンは
+      // 「手で進める」にたたんであり、案内だけ見てもどこにあるか分からなかった。
+      // 進み具合は枠の一番上に出るので、押したその場にも同じ文を写す
+      {
+        const vRow = el('div', 'an-row');
+        const vBtn = el('button', 'mini', '🔎 Amazonに出せるか確かめる');
+        const vSt = el('span', 'an-status');
+        vBtn.addEventListener('click', async () => {
+          vBtn.disabled = true;
+          const copy = () => { vSt.textContent = opStatus.textContent; };
+          const mo = new MutationObserver(copy);
+          mo.observe(opStatus, {childList: true, characterData: true, subtree: true});
+          try{
+            await runValidate(); copy();
+            if(!vSt.textContent) vSt.textContent = '確かめました。結果はこの枠の一番上に出ています';
+          }finally{ mo.disconnect(); vBtn.disabled = false; }
+        });
+        vRow.appendChild(vBtn); vRow.appendChild(vSt);
+        needBox.parentNode.insertBefore(vRow, needBox);
+      }
       panel.appendChild(ops);
       panel.appendChild(el('div', 'reg-hint',
         '❶ SKUとJANを決める　→　❷ 発注できるようにする（ここから発注可）'
@@ -9566,7 +9586,7 @@ if(FIREBASE_CONFIG.databaseURL){
         finally{ mas.disabled = false; }
       });
 
-      val.addEventListener('click', async () => {
+      async function runValidate(){
         val.disabled = true; opStatus.textContent = 'Amazonに見てもらっています…';
         try{
           await flush();
@@ -9580,7 +9600,8 @@ if(FIREBASE_CONFIG.databaseURL){
 
         }catch(e){ opStatus.textContent = String(e.message || e); }
         finally{ val.disabled = false; }
-      });
+      }
+      val.addEventListener('click', runValidate);
 
       chk.addEventListener('click', async () => {
         chk.disabled = true;
