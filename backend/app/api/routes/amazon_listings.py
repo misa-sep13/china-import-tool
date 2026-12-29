@@ -4133,6 +4133,46 @@ def change_listing_title(sku: str, data: TitleUpdate):
     return out
 
 
+_TEXT_ATTRS = ("title_differentiation", "bullet_point", "product_description")
+
+
+class TextSwap(BaseModel):
+    swaps: list[tuple[str, str]]        # [(今の言葉, 新しい言葉)]
+    validate_only: bool = True
+
+
+@router.post("/replace-text/{sku}")
+def replace_listing_text(sku: str, data: TextSwap):
+    """出品中のハイライト・箇条書き・説明文の、決まった言葉だけを入れ替える。
+
+    今Amazonに出ている文をもとにするので、ほかの文は変わらない。既定は検証だけ。
+    """
+    from app.services import amazon_api
+    if not data.swaps or any(not o or not n for o, n in data.swaps):
+        raise HTTPException(400, "入れ替える言葉が空です")
+    cur = amazon_api.fetch_listing(sku)
+    if not cur.get("found"):
+        raise HTTPException(404, cur.get("error") or "Amazonにありません")
+    have = (cur.get("raw") or {}).get("attributes") or {}
+    send, used = {}, set()
+    for k in _TEXT_ATTRS:
+        new = []
+        for x in have.get(k) or []:
+            v = x.get("value") or ""
+            for o, n in data.swaps:
+                if o in v:
+                    v = v.replace(o, n)
+                    used.add(o)
+            new.append({**x, "value": v})
+        if new != (have.get(k) or []):
+            send[k] = new
+    miss = [o for o, _ in data.swaps if o not in used]
+    if miss:
+        raise HTTPException(400, "今の文に見つかりません：" + "、".join(miss))
+    out = amazon_api.patch_listing_attrs(sku, send, validate_only=data.validate_only)
+    return {**out, "sent": {k: [x["value"] for x in v] for k, v in send.items()}}
+
+
 @router.get("/title/{sku}")
 def read_listing_title(sku: str):
     """今Amazonに出ている商品名と商品タイプを読む。"""
