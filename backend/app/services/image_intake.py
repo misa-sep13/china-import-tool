@@ -74,6 +74,19 @@ def _get(path: str, **kw):
                                      headers=chatwork._headers(), timeout=60, **kw))
 
 
+_DL = re.compile(r"\[download:(\d+)\](.+?)\s*\([\d.,]+\s*[KMG]?B\)\[/download\]", re.I)
+
+
+def _files_in_messages(room: str) -> list:
+    """最新100件のメッセージに付いたファイル。
+
+    ファイルの一覧は100件までなので、やり取りの多い部屋では新しい物が漏れることがある。
+    """
+    return [{"file_id": i, "filename": n, "upload_time": m.get("send_time")}
+            for m in _get(f"/rooms/{room}/messages", params={"force": 1}) or []
+            for i, n in _DL.findall(m.get("body") or "")]
+
+
 def _download(room: str, file_id) -> bytes:
     url = _get(f"/rooms/{room}/files/{file_id}",
                params={"create_download_url": 1}).get("download_url")
@@ -377,7 +390,10 @@ def pull(db: Session, sku: str) -> ImageDelivery:
         if ROOM_NAME not in name and not (room.get("type") == "direct" and name == DIRECT_NAME):
             continue
         rid = str(room["room_id"])
-        for f in _get(f"/rooms/{rid}/files") or []:
+        found = _get(f"/rooms/{rid}/files") or []
+        if name == DIRECT_NAME:
+            found += _files_in_messages(rid)
+        for f in found:
             m = _SKU.match(f.get("filename") or "")
             if m and norm(m.group(1)) == want and f["filename"].lower().endswith(".zip"):
                 hits.append((int(f.get("upload_time") or 0), rid, f))
