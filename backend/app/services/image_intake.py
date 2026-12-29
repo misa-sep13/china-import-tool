@@ -32,6 +32,8 @@ from app.models.image_delivery import ImageDelivery, ImageDeliveryFile
 logger = logging.getLogger("image_intake")
 
 ROOM_NAME = "画像制作依頼"
+# 画像外注さんとの個別チャット。直し版がこちらに届くことがある（a07）。名指しの取り込みだけで見る
+DIRECT_NAME = "KANATA"
 # これより前に届いたものは、もう手で登録してある（2026-12-24 0:00 日本時間）
 START = 1798038000
 MODEL = "claude-haiku-5-5"
@@ -370,8 +372,9 @@ def pull(db: Session, sku: str) -> ImageDelivery:
     if not want[0]:
         raise ValueError("SKUが正しくありません")
     hits = []
-    for room in chatwork.list_rooms():
-        if ROOM_NAME not in str(room.get("name") or ""):
+    for room in chatwork.list_rooms(all_rooms=True):
+        name = str(room.get("name") or "")
+        if ROOM_NAME not in name and not (room.get("type") == "direct" and name == DIRECT_NAME):
             continue
         rid = str(room["room_id"])
         for f in _get(f"/rooms/{rid}/files") or []:
@@ -389,10 +392,42 @@ def pull(db: Session, sku: str) -> ImageDelivery:
     if not files:
         raise ValueError("画像が入っていません")
     d = take(db, _SKU.match(f["filename"]).group(1), f["filename"], [fid], files, "full")
+    if d.status == "nolisting":     # 名指しで取り込んだ本人が send_live で送る
+        return d
     row = db.get(AmazonListing, d.listing_id) if d.listing_id else None
     _notify(d, len(files), _title(db, row, ""),
             json.loads(d.plan or "{}").get("warn") or [])
     return d
+
+
+def send_live(db: Session, d: ImageDelivery, slots: dict) -> dict:
+    """ツールに出品の記録が無い商品（Excelで登録した a07 など）の画像を差し替える。
+
+    slots は {子のSKU: [画像のid, …]}。先頭がメイン、残りがサブの1枚目から。
+    Amazonは後から画像を取りに来るので、預かった画像はここでは消さない。
+    """
+    from app.api.routes import amazon_listings as al
+    from app.services import amazon_api
+    if d.status != "nolisting":
+        raise ValueError("この画像は、ここからは送れません")
+    base = al._public_base()
+    if not base:
+        raise ValueError("画像の公開URLが設定されていません")
+    tok = {i: t for i, t in db.query(ImageDeliveryFile.id, ImageDeliveryFile.token)
+           .filter(ImageDeliveryFile.delivery_id == d.id).all()}
+    if not slots:
+        raise ValueError("送り先がありません")
+    for sku, ids in slots.items():
+        if norm(sku) != norm(d.sku):
+            raise ValueError(f"{sku} は別の商品です")
+        if not 1 <= len(ids) <= 9 or len(set(ids)) != len(ids) or any(i not in tok for i in ids):
+            raise ValueError(f"{sku} の並びが正しくありません")
+    out = {}
+    for sku, ids in slots.items():
+        out[sku] = amazon_api.patch_listing_images(
+            sku, {n: f"{base}/api/amazon-listings/public-image/in/{tok[i]}"
+                  for n, i in enumerate(ids)}, clear=True)
+    return out
 
 
 # ---------------------------------------------------------------- 画面に出す

@@ -65,6 +65,19 @@ def apply_(did: int, body: ApplyIn, tasks: BackgroundTasks, db: Session = Depend
     return r
 
 
+class LiveIn(BaseModel):
+    slots: dict[str, list[int]]
+
+
+@router.post("/{did:int}/send-live")
+def send_live(did: int, body: LiveIn, db: Session = Depends(get_db)):
+    """ツールに出品の記録が無い商品の、出品中の画像を差し替える。"""
+    try:
+        return image_intake.send_live(db, _one(db, did), body.slots)
+    except ValueError as e:
+        raise HTTPException(400, str(e))
+
+
 @router.get("/{did:int}/amazon")
 def amazon(did: int, db: Session = Depends(get_db)):
     """送ったあとの、Amazonでの状態。"""
