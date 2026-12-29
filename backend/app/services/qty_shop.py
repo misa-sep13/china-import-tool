@@ -103,7 +103,8 @@ def shop_of(db: Session, research_id: str, kids: list) -> dict:
             return (page(x) or {}).get("skus") or []
         mix = [] if cn or not p else set_mix.resolve(
             (research.get("kidMix") or {}).get(key), key, sets.get(key),
-            set_mix.variant_of(plan, key), p.get("skus") or [], skus_at)
+            set_mix.variant_of(plan, key), p.get("skus") or [], skus_at,
+            colors=set_mix.same_color(plan, cn_names))
         hits = [(taotaro.match_sku(skus_at(m["url"]) if m.get("url") else p["skus"],
                                    "", "", m["cn"]), m["qty"]) for m in mix]
         if hits and all(h for h, _ in hits):

@@ -3677,9 +3677,10 @@ def _mix_of(db: Session, row: AmazonListing, src: dict, main: dict, c, url: str)
         return []
     extras = any(not a.get("only") or label in a["only"] for a in src.get("accessories") or [])
     size = set_mix.size_for(label, c.set_size, (main or {}).get("qty"))
-    return set_mix.resolve(None, label, size,
-                           set_mix.variant_of(qty_shop._plan(db, row.research_id), label),
-                           _skus_at(url), _skus_at, extras)
+    plan = qty_shop._plan(db, row.research_id)
+    return set_mix.resolve(None, label, size, set_mix.variant_of(plan, label),
+                           _skus_at(url), _skus_at, extras,
+                           set_mix.same_color(plan, src.get("cn_names")))
 
 
 def _skus_at(url: str) -> list:

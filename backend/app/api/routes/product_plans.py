@@ -55,6 +55,7 @@ class ContentsIn(BaseModel):
     main_url: str = ""
     kids: list[KidIn] = []       # 中身を自動で決めたい子
     urls: list[str] = []         # 選択肢だけ要る店
+    cn_names: dict = {}          # もう決まっているほかの子の中国語名
 
 
 @router.post("/contents")
@@ -88,7 +89,8 @@ def contents(body: ContentsIn, db: Session = Depends(get_db)):
         if pages.get(home) is None:
             continue
         out[k.label] = set_mix.fill(k.label, set_mix.size_for(k.label, k.set_size, k.sheet_qty), set_mix.variant_of(plan, k.label),
-                                    pages[home], lambda u: pages.get(u) or [], k.extras)
+                                    pages[home], lambda u: pages.get(u) or [], k.extras,
+                                    set_mix.same_color(plan, body.cn_names))
     return {"kids": out, "pages": {u: None if s is None else set_mix.options(s)[:150]
                                    for u, s in pages.items()}}
 

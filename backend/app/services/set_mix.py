@@ -61,12 +61,9 @@ def options(skus: list) -> list:
     return out
 
 
-def guess(label: str, set_size, reason: str, skus: list) -> list:
-    """決められるときだけ中身を返す。当てずっぽうでは返さない。"""
-    if not is_mix(label):
-        return []
-    size = _int(set_size)
-    opts = options(skus)
+def from_reason(set_size, reason: str, skus: list) -> list:
+    """クロコが理由に書いた「灰色×1＋绿色×1」。個数の合計が入数と合うときだけ。"""
+    size, opts = _int(set_size), options(skus)
     # 長い名前から見る（「深蓝色」を「蓝色」と取り違えない）
     rest, found = str(reason or ""), {}
     for o in sorted(opts, key=lambda o: -len(o["cn"])):
@@ -77,6 +74,17 @@ def guess(label: str, set_size, reason: str, skus: list) -> list:
             rest = rest[:m.start()] + "、" + rest[m.end():]
     if len(found) > 1 and size and sum(found.values()) == size:
         return [{"cn": o["cn"], "qty": found[o["cn"]]} for o in opts if o["cn"] in found]
+    return []
+
+
+def guess(label: str, set_size, reason: str, skus: list) -> list:
+    """決められるときだけ中身を返す。当てずっぽうでは返さない。"""
+    if not is_mix(label):
+        return []
+    rows = from_reason(set_size, reason, skus)
+    if rows:
+        return rows
+    size, opts = _int(set_size), options(skus)
     m = re.search(r"(\d+)\s*色", label)
     n = _int(m.group(1)) if m else 0
     size = size if size > 1 else n
@@ -132,7 +140,24 @@ def _packed(cn: str, n: int) -> bool:
     return n > 1 and bool(re.search(rf"(?<!\d){n}\s*(?:个|只|件|条|支|本|片|双|套|装|入|pcs|p\b)", cn, re.I))
 
 
-def fill(label: str, set_size, variant: dict, skus: list, page=None, extras: bool = False) -> dict:
+def same_color(plan: dict, cn_names: dict) -> dict:
+    """同じ商品のほかの子で決まっている {色の名前: 中国語名}。
+
+    「グレー4個セット」が浅灰色なら、「グレー2個・ブルー2個セット」のグレーも浅灰色。
+    同じ色に2つの中国語名があるときは使わない。
+    """
+    got = {}
+    for v in (plan or {}).get("variants") or []:
+        if isinstance(v, dict) and v.get("cn") and not v.get("url"):
+            got.setdefault(_core(str(v.get("label") or ""))[0], set()).add(str(v["cn"]).strip())
+    for k, cn in (cn_names or {}).items():
+        if str(cn or "").strip():
+            got[_core(k)[0]] = {str(cn).strip()}      # シートで人が直したほうが正しい
+    return {k: next(iter(s)) for k, s in got.items() if k and len(s) == 1}
+
+
+def fill(label: str, set_size, variant: dict, skus: list, page=None, extras: bool = False,
+         colors: dict = None) -> dict:
     """1つの子の中身を行にして返す。{rows, done, why}
 
     決められない行は cn を空にして、要る行数だけ用意する（人は選ぶだけにする）。
@@ -153,7 +178,11 @@ def fill(label: str, set_size, variant: dict, skus: list, page=None, extras: boo
     if cn and known(cn, url):
         return {"rows": [{"cn": cn, "qty": size or 1, **({"url": url} if url else {})}],
                 "done": True, "why": "クロコの構成案から入れました"}
-    rows = guess(label, size, v.get("reason"), skus)
+    def find(name):
+        cn = (colors or {}).get(name) or ""
+        return cn if cn and known(cn, "") else _find(name, skus)
+
+    rows = from_reason(size, v.get("reason"), skus) or guess(label, size, v.get("reason"), skus)
     if rows:
         return {"rows": rows, "done": True, "why": "セットの名前と1688の選択肢から入れました"}
 
@@ -166,7 +195,7 @@ def fill(label: str, set_size, variant: dict, skus: list, page=None, extras: boo
                 "why": f"{k}色のうち、どの色を入れるか選んでください"}
     parts = [x for x in re.split(r"[&＆＋+・と]", re.sub(r"[（(].*?[）)]", "", label or "")) if x.strip()]
     if len(parts) > 1 and not extras:
-        got = [(_find(_core(x)[0], skus), _core(x)[1], x.strip()) for x in parts]
+        got = [(find(_core(x)[0]), _core(x)[1], x.strip()) for x in parts]
         # 「・」「と」は品名の中にも出る。どれか1つは色として当たったときだけ分ける
         if any(g[0] for g in got) or re.search(r"[&＆＋+]", label):
             counted = [g[1] for g in got]
@@ -183,21 +212,22 @@ def fill(label: str, set_size, variant: dict, skus: list, page=None, extras: boo
                     "why": "名前の色と1688の選択肢から入れました" if done
                     else "空いている行を選んでください（別の店で買う物は、その店のURLを入れると選べます）"}
     opts = options(skus)
-    cn = _find(name, skus) or (opts[0]["cn"] if len(opts) == 1 else "")
+    cn = find(name) or (opts[0]["cn"] if len(opts) == 1 else "")
     qty = size or (1 if _packed(cn, n) else n) or 1
     return {"rows": [{"cn": cn, "qty": qty}], "done": bool(cn),
             "why": "名前と1688の選択肢から入れました" if cn else "1688の選択肢から選んでください"}
 
 
 def variant_of(plan: dict, label: str) -> dict:
+    key = "".join(str(label or "").split())      # 前の案は「透明 2個セット」のように空白がある
     return next((v for v in (plan or {}).get("variants") or []
-                 if isinstance(v, dict) and str(v.get("label") or "") == label), {})
+                 if isinstance(v, dict) and "".join(str(v.get("label") or "").split()) == key), {})
 
 
 def resolve(saved, label: str, set_size, variant: dict, skus: list, page=None,
-            extras: bool = False) -> list:
+            extras: bool = False, colors: dict = None) -> list:
     """シートで選んだもの → 自動で決まるもの。選びかけ・決まらないときは空。"""
     if saved:
         return clean(saved)
-    got = fill(label, set_size, variant, skus, page, extras)
+    got = fill(label, set_size, variant, skus, page, extras, colors)
     return got["rows"] if got["done"] else []

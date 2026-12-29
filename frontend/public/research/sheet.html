@@ -10816,7 +10816,8 @@ if(FIREBASE_CONFIG.databaseURL){
     const main = (research.mainUrl || '').trim() || allUrls1688(research)[0] || '';
     const r = await fetch(API_BASE + '/product-plans/contents', {method: 'POST',
       headers: Object.assign({'Content-Type': 'application/json'}, apiHeaders()),
-      body: JSON.stringify({research_id: String(research.id), main_url: main, kids: kids, urls: urls})});
+      body: JSON.stringify({research_id: String(research.id), main_url: main, kids: kids, urls: urls,
+        cn_names: research.cnNames || {}})});
     if(!r.ok) throw new Error(r.status);
     const d = await r.json();
     Object.keys(d.pages || {}).forEach(u => { if(d.pages[u]) SHOP_OPTS[u] = d.pages[u]; });
