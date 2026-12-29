@@ -293,6 +293,27 @@ def _targets(im, folder):
     return out or [FOLDER]
 
 
+def _permit_targets(im, folder):
+    """許可書を探すフォルダ。指定が無ければ、受信トレイと「輸入許可書」フォルダ。
+
+    メールソフトの振り分けで許可書が専用フォルダへ移ると、受信トレイだけでは
+    拾えない（2026-12-28のTL2603972）。フォルダ名は変形UTF-7なので日本語に戻して探す。
+    """
+    out = _targets(im, folder)
+    if folder:
+        return out
+    try:
+        typ, boxes = im.list()
+    except Exception:
+        return out
+    for b in boxes or []:
+        line = b.decode(errors="replace") if isinstance(b, bytes) else str(b)
+        raw = mailer._list_name(line)
+        if raw and raw not in out and "輸入許可" in _utf7_decode(raw):
+            out.append(raw)
+    return out
+
+
 def _open(im, folder, readonly=True):
     if im.select(f'"{folder}"', readonly=readonly)[0] != "OK":
         raise PermitMailError(
@@ -464,8 +485,8 @@ def scan(days: int = 60, folder: str = None, stats: dict = None):
     stats = stats if stats is not None else {}
     stats.update({"folders": [], "messages": 0, "pdfs": 0, "unreadable": 0})
     try:
-        targets = _targets(im, folder)
-        cap = MAX_MESSAGES_ALL if len(targets) > 1 else MAX_MESSAGES
+        targets = _permit_targets(im, folder)
+        cap = MAX_MESSAGES_ALL if folder == ALL else MAX_MESSAGES
         stats["folders"] = [_utf7_decode(t) for t in targets]
 
         def handle(msg, box):
