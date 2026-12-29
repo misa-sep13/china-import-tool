@@ -25,6 +25,17 @@ MAX_TRY = 3
 COUNT_NAMES = ("unit_count", "number_of_items", "number_of_pieces")
 # 色名に「替えロール付き」「2個セットのみ」などとあれば、中身が子ごとに違う
 _MIXED = re.compile(r"[+＋]|付き|のみ|セット")
+# 「グレー4本セット」「4色セット」は、数が入数と同じなら入数を言い直しただけ
+_COUNT_SET = re.compile(r"(\d+)\s*(?:本|個|枚|色|冊|点|組|足|袋)?\s*セット")
+# 保証内容は、これまで聞かれた6商品すべてで社長が30日間と答えている（2026-12-30）
+WARRANTY = "30日間保証"
+
+
+def is_mixed(name: str, size: int) -> bool:
+    """色・種類の名前から、子ごとに中身が違いそうか。"""
+    rest = _COUNT_SET.sub(lambda m: "" if int(m.group(1)) == size else m.group(0), name or "")
+    return bool(_MIXED.search(rest))
+
 
 # 1688の素材の言い方 → 日本語（Amazonの選択肢にあるほうを使う）
 _MATERIALS = (
@@ -155,7 +166,7 @@ def values(db: Session, row: AmazonListing, kids: list, need: list) -> tuple:
     size = {c.id: int(c.set_size or base) for c in kids}
     acc = [a for a in research.get("accessories") or []
            if isinstance(a, dict) and (a.get("jpName") or a.get("name"))]
-    mixed = any(_MIXED.search((c.axis1 or "") + (c.axis2 or "")) for c in kids)
+    mixed = any(is_mixed((c.axis1 or "") + (c.axis2 or ""), size[c.id]) for c in kids)
 
     def put(name, by_kid, why):
         vals = set(by_kid.values())
@@ -173,6 +184,8 @@ def values(db: Session, row: AmazonListing, kids: list, need: list) -> tuple:
                 note[n] = "色・種類の名前に「付き」「セット」などがあり、中身が決めきれません"
                 continue
             put(n, {c.id: str(size[c.id]) for c in kids}, "入数")
+        elif n == "warranty_description":
+            same[n], src[n] = WARRANTY, "いつもの保証"
         elif n == "included_components":
             if any(not (a.get("jpName") or "").strip() for a in acc):
                 note[n] = "付属品の日本語名が空です"
