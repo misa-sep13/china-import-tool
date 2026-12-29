@@ -274,15 +274,21 @@ def _receipt_days(db: Session, today: date) -> tuple:
 
 # ---------- まとめ ----------
 
-def _items(x: dict, idx, names: dict) -> list:
-    """便の中身を自社の商品名で。"""
+def _items(x: dict, idx, names: dict, rakuten: bool = False) -> list:
+    """便の中身を自社の商品名で。
+
+    同じSKUがAmazonと楽天の両方のマスタにあることがある（y27など）。
+    楽天の便は楽天の名前を先に見る。
+    """
     from app.api.routes.welfare import _match_product
     from app.services import taotaro
     rows: dict = {}
     lines = taotaro._summary(x)["lines"]
     for o, line in zip(x.get("orders") or [], lines):
         memo = line["customer_memo"]
-        if memo in names:
+        # URLからの推測は、どちらのマスタにもSKUが無いときだけ
+        in_rakuten = rakuten and memo.lower() in idx[3]
+        if memo in names and not in_rakuten:
             sku, name = memo, names[memo]
         else:
             p, _ = _match_product(line, *idx)
@@ -304,10 +310,11 @@ def _send(x: dict, idx, names) -> dict:
     dates = step_dates(ev, taotaro.delivered_at(x))
     dates["ordered"] = _jst_day(taotaro._ts(x.get("created_at")))
     state = x.get("state")
+    dest = "fba" if taotaro.destination(x) == "fba" else "rakuten"
     return {
         "sid": x.get("sid"), "sn": x.get("sn") or "", "state": state,
         "state_label": taotaro.SEND_ORDER_STATES.get(state, ""),
-        "dest": "fba" if taotaro.destination(x) == "fba" else "rakuten",
+        "dest": dest,
         "consignee": x.get("consignee") or "",
         "mode": _mode_of(x.get("delivery_name")), "carrier": x.get("delivery_name") or "",
         "weight": x.get("count_weight"), "url": x.get("shipping_website_url") or "",
@@ -315,7 +322,7 @@ def _send(x: dict, idx, names) -> dict:
         "bundle_with": (taotaro.bundle_target(x)
                         or taotaro.bundle_target({"sid": x.get("sid"), "remark": x.get("sn")})),
         "bundled": [],
-        "events": ev, "dates": dates, "items": _items(x, idx, names),
+        "events": ev, "dates": dates, "items": _items(x, idx, names, dest == "rakuten"),
     }
 
 

@@ -1,6 +1,7 @@
 from sqlalchemy import Column, Integer, String, Float, Boolean, DateTime, Text
 from sqlalchemy.sql import func
 from app.core.database import Base
+from app.core.old_brand import CleanName
 
 class Product(Base):
     __tablename__ = "products"
@@ -10,7 +11,7 @@ class Product(Base):
     sku = Column(String, unique=True, index=True)
     fnsku = Column(String, index=True)
     asin = Column(String, index=True)
-    name = Column(String)
+    name = Column(CleanName)                # 旧ブランド名は読むときに落ちる
     amazon_url = Column(String)
     buy_url = Column(String)        # 仕入れURL（1688/TAOBao）
     supplier = Column(String, default="タオタロウ")  # 仕入先

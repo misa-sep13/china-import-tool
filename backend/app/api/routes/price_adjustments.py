@@ -20,6 +20,9 @@ def list_adjustments(status: str = "pending", db: Session = Depends(get_db)):
     result = []
     for log in logs:
         product = db.query(Product).filter(Product.id == log.product_id).first()
+        # 旧アカウントなど、マスタから外した商品の提案は出さない
+        if product and not product.is_active:
+            continue
         # 変更後の利益率を計算
         profit_rate_after = None
         if product and product.price and product.fba_fee:
