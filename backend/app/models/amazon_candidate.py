@@ -15,7 +15,7 @@ class AmazonCandidate(Base):
     id = Column(Integer, primary_key=True)
     asin = Column(String, unique=True, index=True, nullable=False)
     keyword = Column(String)          # 見つけた検索語
-    source = Column(String)           # own（うちの商品から広げた）/ aba（ブランド分析の伸びている言葉）
+    source = Column(String)           # own（うちの商品から広げた）/ aba（伸びている言葉）/ scout（セラースカウト）
     seed = Column(String)             # 広げる元（うちのSKUや元の言葉）
     title = Column(Text)
     image = Column(Text)
@@ -32,3 +32,14 @@ class AmazonCandidate(Base):
     status_note = Column(Text)
     created_at = Column(DateTime(timezone=True), server_default=func.now())
     updated_at = Column(DateTime(timezone=True), server_default=func.now(), onupdate=func.now())
+
+
+class ScoutCheck(Base):
+    """セラースカウトの商品を、クロコが見た記録。同じ物を2回見ないために残す。"""
+    __tablename__ = "scout_checks"
+
+    asin = Column(String, primary_key=True)
+    state = Column(String, index=True)   # drop（外した）/ wait（1ページ目待ち）/ done（候補に入れた）
+    keyword = Column(String)             # 1ページ目を見る語
+    note = Column(Text)                  # 外した理由など
+    checked_at = Column(DateTime(timezone=True))

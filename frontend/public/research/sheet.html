@@ -14574,7 +14574,7 @@ if(FIREBASE_CONFIG.databaseURL){
       try{
         items = (await (await fetch(CAND + '?status=new', {cache:'no-store', headers: apiHeaders()})).json()).items || [];
       }catch(e){ list.textContent = '読めませんでした'; return; }
-      list.textContent = items.length ? '' : 'いまは候補がありません。クロコが毎日10件まで足していきます。';
+      list.textContent = items.length ? '' : 'いまは候補がありません。クロコが1時間おきに探して足していきます。';
       items.forEach(c => {
         const card = el('div');
         card.style.cssText = 'display:flex;gap:12px;border-top:1px solid #e5e7eb;padding:10px 0';
@@ -14595,7 +14595,8 @@ if(FIREBASE_CONFIG.databaseURL){
           + (c.bought ? '　過去1か月で' + c.bought + '点以上' : '')
           + (c.same_count != null ? '　同じ形 ' + c.same_count : '')
           + '　「' + (c.keyword || '') + '」' + (c.volume ? '（週' + c.volume.toLocaleString('ja-JP') + '回）' : '')
-          + (c.source === 'aba' ? '　📈伸びている言葉' : c.source === 'own' ? '　🔗うちの商品の関連' + (c.seed ? '（' + c.seed + '）' : '') : '')));
+          + (c.source === 'aba' ? '　📈伸びている言葉' : c.source === 'own' ? '　🔗うちの商品の関連' + (c.seed ? '（' + c.seed + '）' : '')
+            : c.source === 'scout' ? '　🔎セラースカウトから' + (c.seed ? '（' + c.seed + '）' : '') : '')));
         if(c.summary){ const s1 = el('div', null, c.summary); s1.style.color = '#0f172a'; body.appendChild(s1); }
         (c.notes || []).forEach(n => { const d = el('div', null, n); d.style.cssText = 'font-size:12px;color:#475569'; body.appendChild(d); });
         const acts = el('div'); acts.style.cssText = 'display:flex;gap:8px;margin-top:6px';

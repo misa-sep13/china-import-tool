@@ -17,6 +17,7 @@ from app.api.routes import rakuten_shipping_daily
 from app.api.routes import amazon_sales
 from app.api.routes import season as season_routes
 from app.api.routes import amazon_serp as amazon_serp_routes
+from app.api.routes import scout_sift
 from app.api.routes import rakuten_ads
 from app.api.routes import inventory_snapshots
 from app.api.routes import material_costs
@@ -3100,6 +3101,7 @@ app.include_router(fba_plan.router, prefix="/api")
 app.include_router(inventory_snapshots.router, prefix="/api")
 app.include_router(material_costs.router, prefix="/api")
 app.include_router(cost_histories.router, prefix="/api")
+app.include_router(scout_sift.router, prefix="/api")
 app.include_router(amazon_candidates.router, prefix="/api")   # /candidates を先に（amazon_research の /{id} 系に食われないように）
 app.include_router(amazon_research.router, prefix="/api")
 app.include_router(repack.router, prefix="/api")

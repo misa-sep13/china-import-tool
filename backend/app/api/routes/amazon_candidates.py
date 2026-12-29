@@ -17,7 +17,7 @@ from pydantic import BaseModel
 from sqlalchemy.orm import Session
 
 from app.core.database import get_db
-from app.models.amazon_candidate import AmazonCandidate
+from app.models.amazon_candidate import AmazonCandidate, ScoutCheck
 
 router = APIRouter(prefix="/amazon-research", tags=["amazon-research"])
 
@@ -170,6 +170,9 @@ def add_candidates(body: CandsIn, db: Session = Depends(get_db)):
                 setattr(c, k, v)
         if it.notes is not None:
             c.notes = json.dumps(it.notes, ensure_ascii=False)
+    # セラースカウトから待っていた物は、候補に入ったので済みにする
+    db.query(ScoutCheck).filter(ScoutCheck.asin.in_(added + updated), ScoutCheck.state == "wait").update(
+        {ScoutCheck.state: "done"}, synchronize_session=False)
     db.commit()
     try:
         _fill_images(db, db.query(AmazonCandidate)

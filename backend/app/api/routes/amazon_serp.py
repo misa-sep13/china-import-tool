@@ -120,10 +120,12 @@ class RequestIn(BaseModel):
     keywords: list[str]
     force: bool = False
     front: bool = False         # 候補探しの長い列を飛ばして先に読む（精査で使う）
+    mid: bool = False           # 精査の次に読む（セラースカウトで残った物。有望と分かっている）
 
 
 # 先に読む印。列を足さず、頼んだ日時を昔の日付にして見分ける
 FRONT_AT = datetime(2000, 1, 1, tzinfo=timezone.utc)
+MID_AT = datetime(2000, 1, 2, tzinfo=timezone.utc)
 
 
 @router.post("/request")
@@ -131,6 +133,7 @@ def request_serp(req: RequestIn, db: Session = Depends(get_db)):
     """キーワードの1ページ目を頼む。24時間以内に読めたものは頼み直さない。"""
     now = datetime.now(timezone.utc)
     added, fresh = [], []
+    early = FRONT_AT if req.front else MID_AT if req.mid else None
     kws = [k.strip() for k in req.keywords if k and k.strip()]
     kws = ["dp:" + k[3:].strip().upper() if k.lower().startswith("dp:") else k for k in kws]
     for kw in kws:
@@ -138,8 +141,9 @@ def request_serp(req: RequestIn, db: Session = Depends(get_db)):
                 .order_by(AmazonSerp.id.desc()).first())
         if last and not req.force:
             if last.status == "pending":
-                if req.front:
-                    last.requested_at = FRONT_AT
+                # 精査で頼んだ語（front）を、あとから mid で後ろへ下げない
+                if req.front or (req.mid and not (last.requested_at and last.requested_at.year <= 2000)):
+                    last.requested_at = early
                     added.append(kw)
                 continue
             if (last.status == "done" and last.fetched_at and not _bad_dp(last)
@@ -148,7 +152,7 @@ def request_serp(req: RequestIn, db: Session = Depends(get_db)):
                 fresh.append(kw)
                 continue
         db.add(AmazonSerp(keyword=kw, status="pending",
-                          requested_at=FRONT_AT if req.front else now))
+                          requested_at=early or now))
         added.append(kw)
     db.commit()
     return {"added": added, "already_fresh": fresh}
@@ -186,7 +190,8 @@ def queue(db: Session = Depends(get_db)):
     # レビュー（dp:）は候補の最後の確認なので、検索語の列に並ばせず先に読む
     row = (db.query(AmazonSerp).filter(AmazonSerp.status == "pending")
            .order_by(AmazonSerp.keyword.startswith("dp:").desc(),
-                     (AmazonSerp.requested_at == FRONT_AT).desc(), AmazonSerp.id).first())
+                     (AmazonSerp.requested_at == FRONT_AT).desc(),
+                     (AmazonSerp.requested_at == MID_AT).desc(), AmazonSerp.id).first())
     return {"keywords": [row.keyword] if row else [], "pending": pending}
 
 
@@ -362,12 +367,6 @@ async def sheet(keyword: str, mark: str = "", organic: int = 0, cols: int = 6,
       届き方：P＝早く届く（primeと同じ扱い）／x＝海外発送など遅い／?＝案内なし
     mark にASINを入れるとその枠を赤で囲む（ライバル品）。organic=1 で広告を外す。
     """
-    import asyncio
-    import io
-    import httpx
-    from fastapi.responses import Response
-    from PIL import Image, ImageDraw, ImageFont
-
     r = (db.query(AmazonSerp).filter(AmazonSerp.keyword == keyword.strip())
          .order_by(AmazonSerp.id.desc()).first())
     if not r or not r.items:
@@ -376,7 +375,16 @@ async def sheet(keyword: str, mark: str = "", organic: int = 0, cols: int = 6,
     if organic:
         items = [it for it in items if not it.get("sponsored")]
     items = items[:80]
-    marks = {m.strip() for m in mark.split(",") if m.strip()}
+    return await photo_sheet(items, {m.strip() for m in mark.split(",") if m.strip()}, cols)
+
+
+async def photo_sheet(items: list, marks: set, cols: int = 6):
+    """商品の写真を1枚のPNGに並べる（セラースカウトのふるいでも使う）。"""
+    import asyncio
+    import io
+    import httpx
+    from fastapi.responses import Response
+    from PIL import Image, ImageDraw, ImageFont
 
     async def fetch(client, url):
         url = _thumb_url(url)
