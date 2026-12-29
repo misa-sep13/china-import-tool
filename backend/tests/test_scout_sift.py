@@ -90,4 +90,12 @@ assert q() == ["精査"]
 req(keywords=["普通"], mid=True)
 db.query(AmazonSerp).filter(AmazonSerp.keyword == "精査").delete(); db.commit()
 assert q() == ["普通"]
+
+# 急がない語は40語まで。精査・スカウト・レビューは満杯でも入る
+db.query(AmazonSerp).delete(); db.commit()
+r = req(keywords=[f"語{i}" for i in range(45)])
+assert len(r["added"]) == 40 and len(r["queue_full"]) == 5
+assert req(keywords=["別"])["queue_full"] == ["別"]
+assert req(keywords=["別"], mid=True)["added"] and req(keywords=["精"], front=True)["added"]
+assert req(keywords=["dp:B000000001"])["added"]
 print("すべてOK")

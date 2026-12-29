@@ -127,12 +127,19 @@ class RequestIn(BaseModel):
 FRONT_AT = datetime(2000, 1, 1, tzinfo=timezone.utc)
 MID_AT = datetime(2000, 1, 2, tzinfo=timezone.utc)
 
+# 急がない検索語をためておく上限。1時間に3語ほどしか読めないので、これ以上足しても
+# 読む頃には古くなる。精査・セラースカウト・レビュー（dp:）は数えない
+WAIT_MAX = 40
+
 
 @router.post("/request")
 def request_serp(req: RequestIn, db: Session = Depends(get_db)):
     """キーワードの1ページ目を頼む。24時間以内に読めたものは頼み直さない。"""
     now = datetime.now(timezone.utc)
-    added, fresh = [], []
+    added, fresh, full = [], [], []
+    room = WAIT_MAX - (db.query(AmazonSerp).filter(
+        AmazonSerp.status == "pending", ~AmazonSerp.keyword.startswith("dp:"),
+        AmazonSerp.requested_at > MID_AT).count())
     early = FRONT_AT if req.front else MID_AT if req.mid else None
     kws = [k.strip() for k in req.keywords if k and k.strip()]
     kws = ["dp:" + k[3:].strip().upper() if k.lower().startswith("dp:") else k for k in kws]
@@ -151,11 +158,16 @@ def request_serp(req: RequestIn, db: Session = Depends(get_db)):
                     < timedelta(hours=STALE_HOURS_DP if kw.startswith("dp:") else STALE_HOURS)):
                 fresh.append(kw)
                 continue
+        if not early and not req.force and not kw.startswith("dp:"):
+            if room <= 0:
+                full.append(kw)
+                continue
+            room -= 1
         db.add(AmazonSerp(keyword=kw, status="pending",
                           requested_at=early or now))
         added.append(kw)
     db.commit()
-    return {"added": added, "already_fresh": fresh}
+    return {"added": added, "already_fresh": fresh, "queue_full": full}
 
 
 @router.get("/queue")
