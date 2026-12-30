@@ -348,6 +348,90 @@ def get_reviews(asin: str, db: Session = Depends(get_db)):
     }
 
 
+# ── 読み終わったのに、クロコがまだ候補を選んでいない語 ──────────────
+# クロコは毎回まっさらな状態で走るので、前に頼んだ語を覚えていない。頼んだ語が読まれるのは
+# 半日ほど先なので、覚えておくのはこちらの役目（2026-12-30、夜に読めた31語が全部見られていなかった）
+UNSEEN_FROM = datetime(2026, 12, 29, 14, 30, tzinfo=timezone.utc)   # これより前の語は見終わっている
+UNSEEN_DAYS = 7
+
+
+def _num(v) -> Optional[float]:
+    import re
+    m = re.search(r"\d+(?:\.\d+)?", str(v if v is not None else "").replace(",", ""))
+    return float(m.group()) if m else None
+
+
+def _picks(items: list, known: set) -> list:
+    """1ページ目から、数字の条件に合う物だけ残す（写真と中身を見て決めるのはクロコ）。"""
+    out, got = [], set()
+    for it in items or []:
+        a = (it.get("asin") or "").upper()
+        if not a or a in got or a in known or it.get("sponsored"):
+            continue
+        rev, star, price, b = (_num(it.get(k)) for k in ("reviews", "rating", "price", "bought"))
+        if not rev or rev > 50 or (star or 0) < 3.8 or (price or 0) < 500:
+            continue
+        # 販売数が出ていない物は、早く届いてレビュー5件以上なら残す
+        if (b < 50) if b is not None else not (it.get("fast") and rev >= 5):
+            continue
+        got.add(a)
+        out.append({k: it.get(k) for k in ("pos", "asin", "title", "image", "price", "rating",
+                                           "reviews", "bought", "fast")})
+    return out
+
+
+@router.get("/unseen")
+def unseen(limit: int = 4, db: Session = Depends(get_db)):
+    """読み終わったのに、まだ候補を選んでいない語を古い順に返す。
+
+    精査（front）とセラースカウト（mid）で頼んだ語は、それぞれの担当が見るので出さない。
+    条件に合う物が1つも無い語は、ここで見終わったことにする。
+    """
+    from app.api.routes.scout_sift import _known
+    now = datetime.now(timezone.utc)
+    rows = (db.query(AmazonSerp)
+            .filter(AmazonSerp.status == "done", AmazonSerp.seen_at.is_(None),
+                    ~AmazonSerp.keyword.startswith("dp:"),
+                    AmazonSerp.requested_at > MID_AT,
+                    AmazonSerp.fetched_at >= max(UNSEEN_FROM, now - timedelta(days=UNSEEN_DAYS)))
+            .order_by(AmazonSerp.fetched_at))
+    limit = max(1, min(limit, 10))
+    known, out, empty = _known(db), [], []
+    ids = [i for (i,) in rows.with_entities(AmazonSerp.id).all()]
+    for i in ids:
+        if len(out) >= limit:
+            break
+        r = db.get(AmazonSerp, i)
+        p = _picks(_out(r)["items"], known)
+        if p:
+            out.append({"keyword": r.keyword, "fetched_at": r.fetched_at.isoformat(), "picks": p})
+        else:
+            r.seen_at = now
+            empty.append(r.keyword)
+    if empty:
+        db.commit()
+    waiting = (db.query(AmazonSerp).filter(
+        AmazonSerp.status == "pending", ~AmazonSerp.keyword.startswith("dp:"),
+        AmazonSerp.requested_at > MID_AT).count())
+    return {"items": out, "left": len(ids) - len(empty), "empty": empty,
+            "waiting": waiting, "room": max(0, WAIT_MAX - waiting)}
+
+
+class SeenIn(BaseModel):
+    keywords: list[str]
+
+
+@router.post("/seen")
+def seen(req: SeenIn, db: Session = Depends(get_db)):
+    """候補を選び終えた語に印を付ける（次から unseen に出ない）。"""
+    kws = [k.strip() for k in req.keywords if k and k.strip()]
+    n = (db.query(AmazonSerp)
+         .filter(AmazonSerp.keyword.in_(kws), AmazonSerp.status == "done", AmazonSerp.seen_at.is_(None))
+         .update({AmazonSerp.seen_at: datetime.now(timezone.utc)}, synchronize_session=False))
+    db.commit()
+    return {"seen": n}
+
+
 @router.get("")
 def get_serp(keyword: str, db: Session = Depends(get_db)):
     """いちばん新しい結果。"""

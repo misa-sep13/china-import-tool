@@ -23,3 +23,4 @@ class AmazonSerp(Base):
     debug = Column(Text)            # 広告・primeの見分けを確かめる手がかり（最初の数件）
     requested_at = Column(DateTime(timezone=True), server_default=func.now())
     fetched_at = Column(DateTime(timezone=True))
+    seen_at = Column(DateTime(timezone=True))      # クロコが候補を選び終えた日時（空＝まだ見ていない）
