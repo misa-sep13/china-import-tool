@@ -384,20 +384,24 @@ def _picks(items: list, known: set) -> list:
 def unseen(limit: int = 4, db: Session = Depends(get_db)):
     """読み終わったのに、まだ候補を選んでいない語を古い順に返す。
 
-    精査（front）とセラースカウト（mid）で頼んだ語は、それぞれの担当が見るので出さない。
+    精査（front）で頼んだ語は出さない。セラースカウト（mid）は目当ての1商品しか見ないので、
+    そちらが見終わったら（wait が無くなったら）、同じページのほかの商品のために出す。
     条件に合う物が1つも無い語は、ここで見終わったことにする。
     """
     from app.api.routes.scout_sift import _known
+    from app.models.amazon_candidate import ScoutCheck
     now = datetime.now(timezone.utc)
+    scouting = {(k or "").strip() for (k,) in
+                db.query(ScoutCheck.keyword).filter(ScoutCheck.state == "wait").all()}
     rows = (db.query(AmazonSerp)
             .filter(AmazonSerp.status == "done", AmazonSerp.seen_at.is_(None),
                     ~AmazonSerp.keyword.startswith("dp:"),
-                    AmazonSerp.requested_at > MID_AT,
+                    AmazonSerp.requested_at > FRONT_AT,
                     AmazonSerp.fetched_at >= max(UNSEEN_FROM, now - timedelta(days=UNSEEN_DAYS)))
             .order_by(AmazonSerp.fetched_at))
     limit = max(1, min(limit, 10))
     known, out, empty = _known(db), [], []
-    ids = [i for (i,) in rows.with_entities(AmazonSerp.id).all()]
+    ids = [i for i, k in rows.with_entities(AmazonSerp.id, AmazonSerp.keyword).all() if k not in scouting]
     for i in ids:
         if len(out) >= limit:
             break

@@ -10,13 +10,13 @@ from datetime import datetime, timedelta, timezone
 sys.path.insert(0, os.path.dirname(__file__))
 from test_scout_sift import S, c          # 同じ土台（メモリ上のDB）を使う
 from app.api.routes import amazon_serp as m
-from app.models.amazon_candidate import AmazonCandidate
+from app.models.amazon_candidate import AmazonCandidate, ScoutCheck
 from app.models.amazon_serp import AmazonSerp
 
 m.UNSEEN_FROM = datetime(2020, 1, 1, tzinfo=timezone.utc)
 now = datetime.now(timezone.utc)
 d = S()
-for t in (AmazonSerp, AmazonCandidate):
+for t in (AmazonSerp, AmazonCandidate, ScoutCheck):
     d.query(t).delete()
 
 
@@ -37,17 +37,19 @@ add("古い語", [it("B0OK000001"), it("B0OK000001"), it("B0AD000001", sponsored
 add("全部外れる語", [it("B0REV00002", reviews=300)], 90)
 add("精査の語", [it("B0FRONT001")], 80, m.FRONT_AT)
 add("スカウトの語", [it("B0MID00001")], 80, m.MID_AT)
+add("スカウト済みの語", [it("B0MID00002")], 3, m.MID_AT)
+d.add(ScoutCheck(asin="B0MID00001", state="wait", keyword="スカウトの語"))
 add("dp:B0OK000001", [{"body": "x"}], 80)
 add("待ちの語", [], 0, status="pending")
 d.add(AmazonCandidate(asin="B0KNOWN001", status="skip"))
 d.commit()
 
 r = c.get("/amazon-serp/unseen").json()
-assert [x["keyword"] for x in r["items"]] == ["古い語", "新しい語"], r
+assert [x["keyword"] for x in r["items"]] == ["古い語", "新しい語", "スカウト済みの語"], r
 assert [p["asin"] for p in r["items"][0]["picks"]] == ["B0OK000001"], r["items"][0]
-assert r["empty"] == ["全部外れる語"] and r["left"] == 2 and r["waiting"] == 1 and r["room"] == 39, r
-assert c.get("/amazon-serp/unseen?limit=1").json()["left"] == 2
+assert r["empty"] == ["全部外れる語"] and r["left"] == 3 and r["waiting"] == 1 and r["room"] == 39, r
+assert c.get("/amazon-serp/unseen?limit=1").json()["left"] == 3
 assert c.post("/amazon-serp/seen", json={"keywords": ["古い語", "待ちの語"]}).json() == {"seen": 1}
 r = c.get("/amazon-serp/unseen").json()
-assert [x["keyword"] for x in r["items"]] == ["新しい語"] and r["empty"] == [], r
+assert [x["keyword"] for x in r["items"]] == ["新しい語", "スカウト済みの語"] and r["empty"] == [], r
 print("UNSEEN OK")
