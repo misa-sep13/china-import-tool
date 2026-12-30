@@ -3693,7 +3693,7 @@ def _skus_at(url: str) -> list:
 
 def _master_rows(db: Session, row: AmazonListing, src: dict) -> dict:
     """商品マスタに作る予定の中身を組み立てる。まだ書き込まない。"""
-    from app.services import set_mix, taotaro
+    from app.services import set_mix, set_note, taotaro
     from app.services.accessories import _offer
     parts = src.get("parts") or []
     urls = [u for u in (src.get("urls_1688") or []) if u]
@@ -3812,6 +3812,14 @@ def _master_rows(db: Session, row: AmazonListing, src: dict) -> dict:
                 "supplier_spec": m["cn"], "price": m["price"],
                 "name": f"{(row.parent_sku or '').strip()} {m['cn']}（セット用）".strip(),
                 "only": [c.axis1 or ""]})
+        spec_cn = ((mix[0]["cn"] if mix else "")
+                   or (src.get("cn_names") or {}).get(c.axis1 or "")
+                   or (src.get("cn_name") or "").strip() or spec)
+        n_set = (mix[0]["qty"] if mix
+                 else int(c.set_size or (main or {}).get("qty") or 1))
+        # この子と一緒に頼む物（付け先が決まっていれば、その色だけ）
+        mine = [x for x in components
+                if not x.get("only") or (c.axis1 or "") in x["only"]]
         out.append({
             "sku": c.sku,
             "name": (c.title or row.title or "").strip(),
@@ -3822,9 +3830,7 @@ def _master_rows(db: Session, row: AmazonListing, src: dict) -> dict:
             # いると、どちらのSKUを買うか決められないため
             "mix": set_mix.text([{**m, "url": m["url"] if _offer(m["url"]) != _offer(buy_url) else ""}
                                  for m in mix]),
-            "spec": ((mix[0]["cn"] if mix else "")
-                     or (src.get("cn_names") or {}).get(c.axis1 or "")
-                     or (src.get("cn_name") or "").strip() or spec),
+            "spec": spec_cn,
             # 色ごとのURL。基本は同じページだが、「本体+替えロール2個付き」と
             # 「替えロール10個のみ」のように別ページになることがある
             "buy_url": mix[0]["url"] if mix else kid_url,
@@ -3835,14 +3841,15 @@ def _master_rows(db: Session, row: AmazonListing, src: dict) -> dict:
             # 子ごとの入数があればそれ。シートは商品ごとに1つしか持てず、
             # 1冊と2冊セットが同じ商品にあると全部に同じ入数が入っていた
             # 組み合わせのセットは、本体（1つ目の色）の数だけ。残りは付属品の数で頼む
-            "set_size": (mix[0]["qty"] if mix
-                         else int(c.set_size or (main or {}).get("qty") or 1)),
+            "set_size": n_set,
             "selling_price": c.price or row.price,
             "cost_jpy": _kid_cost(db, src, main, c, yuan, other),
             "fba_fee": src.get("fee"),
             "asin": c.asin or "",
-            # ⑦で書いた備考。全SKU共通で同じものを入れる
-            "note": (row.master_note or "").strip(),
+            # セットの中身（自動）＋⑦で書いた備考（全SKU共通）
+            "note": set_note.join(
+                set_note.line(spec, spec_cn, n_set, mine),
+                row.master_note),
             "delivery_note": (row.delivery_note or "").strip(),
             # 消した商品（is_active=False）は一覧に出ないので、
             # 「既にあります」と言われると直しようがなかった。

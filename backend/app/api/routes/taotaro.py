@@ -19,7 +19,7 @@ from sqlalchemy.orm import Session
 from app.core.database import get_db
 from app.models.order_history import OrderHistory
 from app.models.product import Product
-from app.services import accessories, taotaro
+from app.services import accessories, set_note, taotaro
 from app.services.activity_log import get_actor
 
 router = APIRouter(prefix="/taotaro", tags=["taotaro"])
@@ -624,6 +624,12 @@ def order_preview(req: PreviewRequest, db: Session = Depends(get_db)):
     for it in _expand_for_order(req.items, db):
         it = SimpleNamespace(**it)
         product = it.product
+        # 一緒に頼む物の行には、本体の備考にある「【4色セット用】…で1セット」を
+        # 付ける。付けないと、同じ色の4本セット用と見分けが付かない（a037）
+        set_line = ""
+        if it.origin_sku and (it.is_accessory or it.sku != it.origin_sku):
+            origin = db.query(Product).filter(Product.sku == it.origin_sku).first()
+            set_line = set_note.pick(origin.note if origin else "")
         row = {
             "sku": it.sku, "name": it.name, "qty": it.qty,
             "buy_url": it.buy_url, "color": it.color, "size": it.size,
@@ -649,10 +655,10 @@ def order_preview(req: PreviewRequest, db: Session = Depends(get_db)):
             # 商品マスタの単価（元）。仕入先の実売価と大きく違えば、
             # 円で入れてしまっている可能性がある
             "master_price": (product.price if product else None),
-            "note": " / ".join([x for x in [
+            "note": set_note.join(set_line, " / ".join([x for x in [
                 str((product.customer_memo if product else "") or "").strip(),
                 str((product.note if product else "") or "").strip(),
-            ] if x]),
+            ] if x])),
         }
         url = (it.buy_url or (product.buy_url if product else "") or "").strip()
         if not url:
