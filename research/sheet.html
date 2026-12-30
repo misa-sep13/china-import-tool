@@ -10571,10 +10571,11 @@ if(FIREBASE_CONFIG.databaseURL){
         + '　' + (c.buy_url || 'URLなし（このままだと発注できません）')));
     });
 
-    const note = (((p.rows || [])[0] || {}).note || '').trim();
-    if(note){
-      box.appendChild(el('div', 'reg-issue', '備考（全SKUに入れます）：' + note));
-    }
+    // 備考はSKUごとに違う（セットの中身が自動で入る）。発注の備考にもこのまま載る
+    (p.rows || []).forEach(r => {
+      const note = (r.note || '').trim();
+      if(note) box.appendChild(el('div', 'reg-issue', '備考（' + r.sku + '）：' + note));
+    });
 
     const go = el('button', 'primary', 'この内容で商品マスタに登録する');
     go.dataset.writes = '1';
