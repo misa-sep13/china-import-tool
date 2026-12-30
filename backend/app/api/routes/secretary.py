@@ -564,6 +564,12 @@ def update_notify(payload: NotifyPatch, db: Session = Depends(get_db)):
     return _notify_out(conf)
 
 
+@router.get("/notify/accounts")
+def notify_accounts():
+    """LINEのアカウント（予備も）が使える状態か。知らせは送らない。"""
+    return {"items": secretary_line.check_accounts()}
+
+
 @router.post("/notify/test")
 def test_notify(db: Session = Depends(get_db)):
     """いまの内容で1通送ってみる。やることが無くても送る。"""

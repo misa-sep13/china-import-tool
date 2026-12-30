@@ -54,6 +54,30 @@ def _accounts() -> list:
     return out
 
 
+def check_accounts() -> list:
+    """各アカウントで送れる状態かを、知らせを送らずに確かめる。トークンは返さない。"""
+    def get(path, token):
+        try:
+            r = httpx.get("https://api.line.me/v2/bot/" + path, timeout=10,
+                          headers={"Authorization": f"Bearer {token}"})
+            return r.status_code, (r.json() if r.status_code == 200 else {})
+        except Exception as e:
+            return type(e).__name__, {}
+
+    out = []
+    for n, token, target in _accounts():
+        if not token:
+            continue
+        info, who = get("info", token)
+        friend, _ = get(f"profile/{target}", token)
+        _, quota = get("message/quota", token)
+        _, used = get("message/quota/consumption", token)
+        out.append({"no": n, "token_ok": info == 200, "name": who.get("displayName"),
+                    "friend_ok": friend == 200, "status": [info, friend],
+                    "limit": quota.get("value"), "used": used.get("totalUsage")})
+    return out
+
+
 def _post(token: str, target: str, body: str) -> None:
     try:
         r = httpx.post(
