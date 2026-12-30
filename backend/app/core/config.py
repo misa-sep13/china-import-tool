@@ -54,6 +54,16 @@ class Settings(BaseSettings):
     # ブラウザには渡さずサーバーで持つ（Chatworkと同じ扱い）
     LINE_CHANNEL_TOKEN: Optional[str] = None
     LINE_TO: Optional[str] = None            # 送り先のユーザーID（Uから始まる）
+    # 予備のアカウント。上の無料枠（月200通）を使い切ったら、2→5の順に送る。
+    # 送り先IDは、同じプロバイダーのアカウントなら上と同じなので空でよい
+    LINE_CHANNEL_TOKEN_2: Optional[str] = None
+    LINE_TO_2: Optional[str] = None
+    LINE_CHANNEL_TOKEN_3: Optional[str] = None
+    LINE_TO_3: Optional[str] = None
+    LINE_CHANNEL_TOKEN_4: Optional[str] = None
+    LINE_TO_4: Optional[str] = None
+    LINE_CHANNEL_TOKEN_5: Optional[str] = None
+    LINE_TO_5: Optional[str] = None
 
     # Gemini（Google AI Studio）。A+やサムネの画像を作るのに使う。
     # キーはそのまま課金につながるのでサーバー側だけで持つ

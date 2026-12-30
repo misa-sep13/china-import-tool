@@ -1806,6 +1806,12 @@ async def _qty_order_retry():
                 db.rollback()
                 logger.warning(f"[scheduler] 夜の知らせのまとめ送りでエラー: {e}")
             try:
+                from app.services import secretary_line
+                secretary_line.flush_held(db)   # LINEの上限で送れなかった知らせ
+            except Exception as e:
+                db.rollback()
+                logger.warning(f"[scheduler] 上限で送れなかった知らせの送り直しでエラー: {e}")
+            try:
                 from app.services import qty_remind
                 n = qty_remind.step(db)
                 if n:

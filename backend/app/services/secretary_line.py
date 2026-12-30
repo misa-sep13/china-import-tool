@@ -7,6 +7,7 @@
 渡さずここで持つ（Chatworkと同じ扱い）。
 """
 import logging
+import threading
 from datetime import date
 
 import httpx
@@ -23,6 +24,7 @@ PUSH_URL = "https://api.line.me/v2/bot/message/push"
 TIMEOUT = 30
 # LINEの1通の上限は5000字。超えると丸ごと弾かれるので手前で切る
 MAX_CHARS = 4500
+LIMIT = 5000
 
 
 class LineError(Exception):
@@ -38,21 +40,25 @@ def is_configured() -> bool:
     return bool(settings.LINE_CHANNEL_TOKEN and settings.LINE_TO)
 
 
-def push(text: str, to: str = None) -> dict:
-    """1通送る。"""
-    if not settings.LINE_CHANNEL_TOKEN:
-        raise LineError("LINEのトークンが未設定です（LINE_CHANNEL_TOKEN）")
-    target = to or settings.LINE_TO
-    if not target:
-        raise LineError("LINEの送り先が未設定です（LINE_TO）")
+def _accounts() -> list:
+    """送る順の (番号, トークン, 送り先)。番号は設定名の末尾と同じ。1つ目がいつものアカウントで、残りは予備。
 
-    from app.services import line_links
-    text = line_links.external(text)
-    body = text if len(text) <= MAX_CHARS else text[:MAX_CHARS - 20] + "\n…（長いので省略）"
+    毎回1つ目から試すので、月が変わって無料枠が戻れば、自動でいつものアカウントに戻る。
+    """
+    out = [(1, settings.LINE_CHANNEL_TOKEN, settings.LINE_TO)]
+    for n in range(2, 6):
+        token = (getattr(settings, f"LINE_CHANNEL_TOKEN_{n}", None) or "").strip()
+        if token:
+            out.append((n, token, (getattr(settings, f"LINE_TO_{n}", None) or "").strip()
+                        or settings.LINE_TO))
+    return out
+
+
+def _post(token: str, target: str, body: str) -> None:
     try:
         r = httpx.post(
             PUSH_URL, timeout=TIMEOUT,
-            headers={"Authorization": f"Bearer {settings.LINE_CHANNEL_TOKEN}",
+            headers={"Authorization": f"Bearer {token}",
                      "Content-Type": "application/json"},
             json={"to": target, "messages": [{"type": "text", "text": body}]},
         )
@@ -75,7 +81,106 @@ def push(text: str, to: str = None) -> dict:
             detail = (r.text or "")[:120]
         raise LineError(f"LINEが受け付けませんでした（{r.status_code} {detail}）",
                         status=r.status_code)
-    return {"ok": True}
+
+
+def _send(body: str) -> int:
+    """1つ目から順に試し、送れたアカウントの番号を返す。
+
+    次へ移るのは、1つ目が上限（429）のときと、予備がLINEに断られたとき。
+    つながらなかったときは届いている場合があるので、二重に送らないよう次へ移らない。
+    """
+    full = None
+    for n, token, target in _accounts():
+        try:
+            _post(token, target, body)
+            return n
+        except LineError as e:
+            if e.status == 429:
+                full = full or e
+            elif n == 1 or not e.status:
+                raise
+            logger.warning(f"[line] {n}つ目のアカウントで送れません: {e.message}")
+    raise full
+
+
+def push(text: str, key: str = None) -> dict:
+    """1通送る。どのアカウントも上限なら、ためておいて送れるようになってから送る。
+
+    key を付けた知らせは、ためるときに同じ key の古いものと入れ替える（毎朝の知らせなど）。
+    """
+    if not settings.LINE_CHANNEL_TOKEN:
+        raise LineError("LINEのトークンが未設定です（LINE_CHANNEL_TOKEN）")
+    if not settings.LINE_TO:
+        raise LineError("LINEの送り先が未設定です（LINE_TO）")
+
+    from app.services import line_links
+    text = line_links.external(text)
+    body = text if len(text) <= MAX_CHARS else text[:MAX_CHARS - 20] + "\n…（長いので省略）"
+    try:
+        return {"ok": True, "account": _send(body)}
+    except LineError as e:
+        if e.status != 429 or not _hold(body, key):
+            raise
+        return {"ok": True, "held": True}
+
+
+# ── 上限で送れなかった知らせをためて、あとで送る ──────────────
+HELD_KEY = "line_held"
+HELD_TRY_KEY = "line_held_try"
+HELD_MAX = 200
+HELD_HEAD = "📮 LINEの上限で送れなかった知らせです\n\n"
+HELD_SEP = "\n\n────────\n"
+_held_lock = threading.Lock()
+
+
+def _hold(body: str, key: str = None) -> bool:
+    """ためられたら True。呼び出し元の保存と混ざらないよう、別の接続で書く。"""
+    from app.core.database import SessionLocal
+    from app.services.reconcile_watch import _get, _set
+    db = None
+    try:
+        with _held_lock:
+            db = SessionLocal()
+            held = [h for h in _get(db, HELD_KEY, []) or [] if not (key and h.get("k") == key)]
+            _set(db, HELD_KEY, (held + [{"t": body, "k": key}])[-HELD_MAX:])
+        return True
+    except Exception as e:
+        logger.warning(f"[line] 知らせをためられませんでした: {e}")
+        return False
+    finally:
+        if db:
+            db.close()
+
+
+def flush_held(db: Session, now=None) -> int:
+    """ためた知らせを、なるべく少ない通数にまとめて送る。送れた件数を返す。
+
+    夜中は鳴らさない。まだ上限のままなら、次は1時間後に試す。
+    """
+    from app.services.reconcile_watch import _get, _set
+    now = now or svc.now_jst()
+    if not is_configured() or not 8 <= now.hour < 23:
+        return 0
+    hour = now.strftime("%Y-%m-%d %H")
+    sent = 0
+    while True:
+        with _held_lock:
+            db.expire_all()
+            held = _get(db, HELD_KEY, []) or []
+            if not held or (not sent and _get(db, HELD_TRY_KEY) == hour):
+                return sent
+            body, n = HELD_HEAD + held[0]["t"], 1
+            while n < len(held) and len(body) + len(HELD_SEP) + len(held[n]["t"]) <= MAX_CHARS:
+                body += HELD_SEP + held[n]["t"]
+                n += 1
+            try:
+                _send(body[:LIMIT])
+            except LineError as e:
+                logger.warning(f"[line] ためた知らせをまだ送れません: {e.message}")
+                _set(db, HELD_TRY_KEY, hour)
+                return sent
+            _set(db, HELD_KEY, held[n:])
+            sent += n
 
 
 def _yen(n) -> str:
@@ -217,7 +322,7 @@ def daily_tick(db: Session) -> dict:
         text = "おはようございます。今日やることはありません。"
 
     try:
-        push(text)
+        push(text, key="daily")
     except LineError as e:
         conf.last_error = e.message[:300]
         db.commit()

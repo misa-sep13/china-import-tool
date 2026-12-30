@@ -697,6 +697,7 @@ function NotifyPanel({ notify, onChanged }) {
           LINEのトークンがまだ入っていません。サーバーの環境変数に
           <b> LINE_CHANNEL_TOKEN </b>（LINE公式アカウントのチャネルアクセストークン）と
           <b> LINE_TO </b>（送り先のユーザーID）を入れてください。
+          予備のアカウントは<b> LINE_CHANNEL_TOKEN_2 </b>と<b> LINE_TO_2 </b>です（5まで）。
           トークンは「そのアカウントとして送れる権限」そのものなので、画面では預かりません。
         </div>
       )}
