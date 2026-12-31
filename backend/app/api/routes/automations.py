@@ -60,7 +60,7 @@ _JOBS = [
         "switch": "auto_receive_on_delivery",
     },
     {
-        "id": "permit_cost", "link": "/import-permits", "area": "rakuten", "every": "2時間",
+        "id": "permit_cost", "link": "/import-permits", "area": "rakuten", "every": "毎日 17時すぎ",
         "name": "輸入許可書を拾って原価を出す",
         "what": "通関業者のメールから許可書を取り込み、どの便のものかを"
                 "貨物重量と箱数で当て、インボイスをAPIで落として原価を計算・保存します。"

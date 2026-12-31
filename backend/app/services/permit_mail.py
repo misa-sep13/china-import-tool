@@ -18,6 +18,7 @@ import os
 import quopri
 import re
 import ssl
+import time
 from datetime import datetime, timedelta
 from email.header import decode_header, make_header
 
@@ -450,7 +451,23 @@ def debug_folder(folder: str, last: int = 15, try_num: str = "") -> dict:
             pass
 
 
-def _walk(im, folder, days, cap, handle):
+# 許可書のメールは1MBも無い。動画や商品画像の付いた重いメールまで毎回丸ごと
+# 落としていて、取り込みが終わらなくなった（2026-12-30・31に在庫同期まで止まった）
+PERMIT_MAIL_BYTES = 10 * 1024 * 1024
+PERMIT_SCAN_SEC = 5 * 60
+
+
+def _mail_size(im, num) -> int:
+    try:
+        typ, d = im.fetch(num, "(RFC822.SIZE)")
+        blob = b" ".join(x[0] if isinstance(x, tuple) else x for x in (d or []) if x)
+        m = re.search(rb"RFC822\.SIZE\s+(\d+)", blob)
+        return int(m.group(1)) if m else 0
+    except Exception:
+        return 0
+
+
+def _walk(im, folder, days, cap, handle, max_bytes=0, deadline=0, stats=None):
     """1フォルダぶんを見る。開けないフォルダは飛ばす。
 
     権限の無いフォルダや、一覧には出るが実体の無いものがある。
@@ -462,6 +479,15 @@ def _walk(im, folder, days, cap, handle):
         return 0
     seen = 0
     for num in _recent_nums(im, days, cap):
+        if deadline and time.monotonic() > deadline:
+            # 新しいものから見ているので、残るのは古いメールだけ
+            if stats is not None:
+                stats["timeout"] = True
+            break
+        if max_bytes and _mail_size(im, num) > max_bytes:
+            if stats is not None:
+                stats["too_big"] = stats.get("too_big", 0) + 1
+            continue
         msg = _fetch_message(im, num)
         if msg is None:
             continue
@@ -523,7 +549,10 @@ def scan(days: int = 60, folder: str = None, stats: dict = None):
                 })
 
         for box in targets:
-            stats["messages"] += _walk(im, box, days, cap, handle)
+            stats["messages"] += _walk(im, box, days, cap, handle,
+                                       max_bytes=PERMIT_MAIL_BYTES,
+                                       deadline=time.monotonic() + PERMIT_SCAN_SEC,
+                                       stats=stats)
     finally:
         try:
             im.logout()

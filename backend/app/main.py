@@ -1965,14 +1965,34 @@ async def _watch_permits():
     """輸入許可書を拾い、原価の計算まで進める。
 
     許可書は通関業者のメールで届く。拾うのは手動のボタンしか無かったので、
-    1日1回こちらから見に行く。拾えたら、その許可書の便を当てて原価を出す。
+    1日1回（夕方5時以降）こちらから見に行く。拾えたら、その許可書の便を当てて
+    原価を出す。動かす前に今日の印を付けるので、途中で固まっても、再起動の
+    たびに同じところで固まることはない。
     """
+    def _due():
+        from app.core.database import SessionLocal
+        from app.services.reconcile_watch import _get, _set
+        now = dt.now(JST)
+        if now.hour < 17:
+            return False
+        db = SessionLocal()
+        try:
+            if _get(db, "permit_watch_day") == now.date().isoformat():
+                return False
+            _set(db, "permit_watch_day", now.date().isoformat())
+            return True
+        finally:
+            db.close()
+
+    if not await asyncio.to_thread(_due):
+        return
+
     def _fetch():
         from app.core.database import SessionLocal
         from app.api.routes.import_permits import fetch_mail, FetchIn
         db = SessionLocal()
         try:
-            return fetch_mail(FetchIn(), db)
+            return fetch_mail(FetchIn(days=14), db)
         finally:
             db.close()
 
@@ -2674,7 +2694,7 @@ _mem_peak = 0.0
 # 止まる（2026-12-30の13:10に固まり、在庫同期・広告・売上の取り込みが翌日まで
 # 止まった）。レポートを待つものだけ長くする
 _JOB_LIMIT_MIN = 30
-_JOB_LIMITS = {"Amazon日別実績": 90, "Amazon広告の自動運用": 60}
+_JOB_LIMITS = {"Amazon日別実績": 90, "Amazon広告の自動運用": 60, "輸入許可書の取り込み": 12}
 # 固まった巡回。裏の糸は止められず残るので、再起動するまで同じものは呼ばない
 # （呼ぶたびに糸が埋まり、結局ぜんぶ止まるため）。_NEVER_SKIP は糸を使わない
 _stuck_jobs: set = set()
@@ -2759,7 +2779,10 @@ async def _scheduler_loop():
             logger.warning(f"[mem] 定時: {_rss_mb():.0f}MB / 512MB "
                            f"（OSへ返した {freed:.0f}MB・"
                            f"これまでの最大 {_mem_peak:.0f}MB）")
-        await _job("在庫同期", _sync_rakuten_stock())
+        # ふだんは直近15分の注文だけ見る。前の巡回が長引いて間が空いたときは、
+        # その間の注文が漏れるので、止まっていたところまでさかのぼる
+        from app.services import stock_sync_watch
+        await _job("在庫同期", _sync_rakuten_stock(catch_up=stock_sync_watch.gap_min() >= 10))
         await _job("RMS在庫取得", _pull_rms_stock())
         # 月末の在庫を自動で確定する。押し忘れるとその月の棚卸高が残らない
         try:
@@ -2785,9 +2808,9 @@ async def _scheduler_loop():
         # まだで発注できなかったものを見直す。揃っていれば発注する
         if tick % 10 == 3:
             await _job("初回発注の登録待ち", _qty_order_retry())
-        # 2時間ごと: 輸入許可書をメールから拾い、原価の計算まで進める。
-        # メールは1日に何度も来るものではないので、これくらいで足りる
-        if tick % 120 == 20:
+        # 1日1回（夕方5時以降）: 輸入許可書をメールから拾い、原価の計算まで進める。
+        # 1時間ごとに見に来て、今日の分が済んでいれば何もしない
+        if tick % 60 == 20:
             await _job("輸入許可書の取り込み", _watch_permits())
         # 1時間ごとに見に行き、前回から20時間経っていたら走る。
         # 再起動で tick が戻っても、何度も走らないようにするため

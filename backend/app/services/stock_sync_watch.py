@@ -26,6 +26,11 @@ def beat() -> None:
     _state["beat"] = time.time()
 
 
+def gap_min() -> float:
+    """最後に在庫同期ができてから何分たったか。"""
+    return (time.time() - _state["beat"]) / 60 if _state["beat"] else 0.0
+
+
 def running(name: str) -> None:
     """いま動いている処理の名前。止まったときに、何で止まったかを書くため。"""
     _state["running"] = name
