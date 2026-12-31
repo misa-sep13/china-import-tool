@@ -926,6 +926,8 @@ async def _sync_rakuten_stock(catch_up: bool = False):
             settings.rms_service_secret, settings.rms_license_key,
             minutes=_minutes_since_last_order() if catch_up else 15
         )
+        from app.services import stock_sync_watch
+        stock_sync_watch.beat()
         if not order_nums:
             return
 
@@ -2707,6 +2709,8 @@ async def _job(name: str, coro):
     if name in _stuck_jobs:
         coro.close()
         return
+    from app.services import stock_sync_watch
+    stock_sync_watch.running(name)
     before = _rss_mb()
     limit = _JOB_LIMITS.get(name, _JOB_LIMIT_MIN)
     try:
@@ -2886,6 +2890,8 @@ async def _scheduler_loop():
 @asynccontextmanager
 async def lifespan(app):
     _migrate()
+    from app.services import stock_sync_watch
+    stock_sync_watch.start()      # 在庫同期が止まったらLINEへ。列とは別の糸で見る
     task = asyncio.create_task(_scheduler_loop())
     yield
     task.cancel()
