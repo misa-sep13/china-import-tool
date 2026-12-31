@@ -214,6 +214,13 @@ def send(db: Session, row: AmazonListing, c: dict = None) -> str:
     return nonce
 
 
+def _wait_sig(c: dict) -> str:
+    """待っているあいだの控え。中身が同じでも、止めている理由が変われば見直す
+    （画像の見比べが終わった、など中身に出ない理由があるため）。"""
+    why = hashlib.sha1("\n".join(c["blocking"]).encode()).hexdigest()[:8]
+    return f"{c['sig']}|{why}"
+
+
 def after_check(db: Session, row: AmazonListing, checked: list, ask: list) -> str:
     """Amazonの検証のあと。合格なら知らせ、足りなければ直るのを待つ。"""
     from app.services import auto_master
@@ -224,7 +231,7 @@ def after_check(db: Session, row: AmazonListing, checked: list, ask: list) -> st
     ng = [f"{x.get('sku')}：{i.get('message') if isinstance(i, dict) else i}"[:150]
           for x in checked if not x.get("ok") for i in (x.get("issues") or ["検証に通りません"])[:2]]
     if ask or c["blocking"] or ng:
-        _put(db, WAIT, row.id, c["sig"])
+        _put(db, WAIT, row.id, _wait_sig(c))
         if not ask:             # ask は auto_attrs が聞いている
             auto_master._notify(db, row, "⚠️ Amazonに出品する前に、直すところがあります",
                                 ["・" + x for x in (c["blocking"] + ng)[:8]]
@@ -314,7 +321,7 @@ def step(db: Session) -> int:
         row = db.get(AmazonListing, int(k))
         if row is None or _listed(_kids(db, int(k))):
             _put(db, WAIT, k, None)
-        elif content(db, row)["sig"] != sig:
+        elif _wait_sig(content(db, row)) != sig:
             _put(db, WAIT, k, None)
             auto_attrs.queue(db, int(k))    # 次の回で検証し直す
             n += 1

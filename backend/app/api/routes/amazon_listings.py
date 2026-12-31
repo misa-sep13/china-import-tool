@@ -1285,7 +1285,8 @@ def _problems(row: AmazonListing, db: Session) -> list:
                    ImageRequest.is_deleted == False)  # noqa: E712
            .order_by(ImageRequest.id.desc()).first()) if row.research_id else None
     if req:
-        if (req.status or "requested") in ("requested", "working", "review"):
+        # 画像がまだ無いうちは見比べるものも無いので止めない（届いたらLINEから足す）
+        if imgs and (req.status or "requested") in ("requested", "working", "review"):
             p.append("商品画像と実物の見比べが終わっていません。「画像作成の依頼」で"
                      "見比べて「画像制作完了」にしてください")
         bad = image_facts.size_conflict(
