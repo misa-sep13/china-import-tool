@@ -1965,7 +1965,7 @@ async def _watch_permits():
     """輸入許可書を拾い、原価の計算まで進める。
 
     許可書は通関業者のメールで届く。拾うのは手動のボタンしか無かったので、
-    1日1回（夕方5時以降）こちらから見に行く。拾えたら、その許可書の便を当てて
+    1日1回（深夜2〜4時台）こちらから見に行く。拾えたら、その許可書の便を当てて
     原価を出す。動かす前に今日の印を付けるので、途中で固まっても、再起動の
     たびに同じところで固まることはない。
     """
@@ -1973,7 +1973,7 @@ async def _watch_permits():
         from app.core.database import SessionLocal
         from app.services.reconcile_watch import _get, _set
         now = dt.now(JST)
-        if now.hour < 17:
+        if not 2 <= now.hour < 5:
             return False
         db = SessionLocal()
         try:

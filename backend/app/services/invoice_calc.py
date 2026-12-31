@@ -765,6 +765,52 @@ def parse_permit_columns(text: str) -> list[dict]:
     return columns
 
 
+# 明細がこの行数までは全組合せを調べる。行が1つ増えるごとに重くなり、61行の便
+# （2026-12-31 の VIP6004091377）では終わらず、定時の処理ごと止まった
+_BRUTE_MAX = 30
+
+
+def _subset_many(amounts: list[float], target: float, deltas: list[float]) -> list[int] | None:
+    """明細が多いときの部分集合探し。選び方は全組合せと同じ（誤差が小さい順→品目数が少ない順）。
+
+    「作れる合計」を0.01元きざみのビットで持ち、1行ずつ足していく。
+    行数に比例した手間で済む。戻り値は amounts の位置。
+    """
+    fen = [round(a * 100) for a in amounts]
+    use = [i for i, f in enumerate(fen) if f > 0]
+    goal = round(target * 100)
+    if goal <= 0 or not use:
+        return None
+    mask = (1 << (goal + 11)) - 1
+    reach = 1
+    for i in use:
+        reach |= (reach << fen[i]) & mask
+    aim = next((goal + d for d in sorted((round(x * 100) for x in deltas), key=abs)
+                if goal + d > 0 and (reach >> (goal + d)) & 1), None)
+    if aim is None:
+        return None
+    mask = (1 << (aim + 1)) - 1
+    # layers[c][k] = 先頭k行からちょうどc品を選んで作れる合計
+    layers = [[1] * (len(use) + 1)]
+    kept = 0
+    while not (layers[-1][-1] >> aim) & 1:
+        prev, cur = layers[-1], [0]
+        for k, i in enumerate(use):
+            cur.append(cur[-1] | ((prev[k] << fen[i]) & mask))
+        layers.append(cur)
+        kept += sum(x.bit_length() for x in cur) // 8
+        if kept > 60 * 1024 * 1024:
+            return None     # メモリを使いすぎる前にやめる（最後の欄に回る）
+    out, rest, k = [], aim, len(use)
+    for c in range(len(layers) - 1, 0, -1):
+        while (layers[c][k - 1] >> rest) & 1:
+            k -= 1
+        k -= 1
+        out.append(use[k])
+        rest -= fen[use[k]]
+    return sorted(out)
+
+
 def match_items_to_columns(
     items: list[dict], columns: list[dict]
 ) -> list[int | None]:
@@ -802,6 +848,9 @@ def match_items_to_columns(
         k = len(indices)
         if k == 0:
             return None
+        if k > _BRUTE_MAX:
+            hit = _subset_many([item_amounts[i] for i in indices], target, _MATCH_DELTAS)
+            return None if hit is None else [indices[j] for j in hit]
         half = k // 2
         left_indices = indices[:half]
         right_indices = indices[half:]
