@@ -1626,7 +1626,7 @@
             <tr><td>2. レビュー数</td><td><b>50件以下</b><br>（2,000円以上は100件以下）</td>
               <td>商品ページの評価件数。<b>少ないほど良い</b>（積み上がっていると後から勝ちにくい）</td></tr>
             <tr><td>3. 販売数</td><td><b>月50個以上</b></td>
-              <td><b>「過去1か月で〇点以上購入されました」</b>（100個でも1,000個でもOK）。その商品が売れていなくても、同一商品を売る別セラーが売れていることがあるので確認する</td></tr>
+              <td><b>「過去1か月で〇点以上購入されました」</b>（100個でも1,000個でもOK）。その商品が売れていなくても、同一商品を売る別セラーが売れていることがあるので確認する。<br><b>🌱伸び始めの市場</b>（検索が伸びていて、1ページ目の上位10件の半分以上がレビュー50件以下）だけは、50個未満でもOK。混む前に入るための枠なので、初回は少なめの数にする</td></tr>
             <tr><td>4. 粗利</td><td><b>30%以上、かつ1個500円以上</b><br>（1,000円未満は30%以上だけ）</td>
               <td>タオタロウオーダーアシストで原価を見てシートに入力。目安は第0章（1,500円→13元 / 2,000円→22元 / 3,000円→35元）。<b>1,500円未満はシートの計算した粗利率で判断</b>（目安表はありません）</td></tr>
             <tr><td>5. 競合</td><td><b>1ページ目に5セラー以下</b></td>
@@ -3223,7 +3223,7 @@ if(FIREBASE_CONFIG.databaseURL){
         d.style.cssText = 'border:1px solid #dbe3f0;background:#f8fafc;border-radius:8px;padding:8px 12px;margin:8px 0;font-size:13px;line-height:1.8';
         const sm = document.createElement('summary');
         sm.style.cssText = 'cursor:pointer;font-weight:700';
-        sm.textContent = '🤖 クロコの下調べ' + ((research.rows || []).length > 1 ? '（' + c.asin + '）' : '');
+        sm.textContent = '🤖 クロコの下調べ' + (c.source === 'sprout' ? '　🌱伸び始めの市場' : '') + ((research.rows || []).length > 1 ? '（' + c.asin + '）' : '');
         d.appendChild(sm);
         if(c.summary) d.appendChild(el('div', null, c.summary));
         (c.notes || []).forEach(n => d.appendChild(el('div', null, '・' + n)));
@@ -14599,7 +14599,18 @@ if(FIREBASE_CONFIG.databaseURL){
         items = (await (await fetch(CAND + '?status=new', {cache:'no-store', headers: apiHeaders()})).json()).items || [];
       }catch(e){ list.textContent = '読めませんでした'; return; }
       list.textContent = items.length ? '' : 'いまは候補がありません。クロコが1時間おきに探して足していきます。';
-      items.forEach(c => {
+      // 🌱は売れ始める前に入る枠。販売数が少なくても載るので、いつもの候補と分けて先に出す
+      const sprouts = items.filter(c => c.source === 'sprout');
+      if(sprouts.length) items = sprouts.concat(items.filter(c => c.source !== 'sprout'));
+      items.forEach((c, i) => {
+        if(sprouts.length && (i === 0 || i === sprouts.length)){
+          const h = el('div', null, i === 0
+            ? '🌱 伸び始めの市場（' + sprouts.length + '件）　検索が伸びていて、まだ強い商品が少ない市場です。月50個未満の商品も入ります。初回は少なめの数で'
+            : 'いつもの候補（' + (items.length - sprouts.length) + '件）');
+          h.style.cssText = 'font-size:13px;font-weight:700;border-radius:6px;padding:6px 10px;margin:8px 0;'
+            + (i === 0 ? 'background:#ecfdf5;color:#065f46' : 'background:#f1f5f9;color:#334155');
+          list.appendChild(h);
+        }
         const card = el('div');
         card.style.cssText = 'display:flex;gap:12px;border-top:1px solid #e5e7eb;padding:10px 0';
         const a = document.createElement('a');
@@ -14620,7 +14631,8 @@ if(FIREBASE_CONFIG.databaseURL){
           + (c.same_count != null ? '　同じ形 ' + c.same_count : '')
           + '　「' + (c.keyword || '') + '」' + (c.volume ? '（週' + c.volume.toLocaleString('ja-JP') + '回）' : '')
           + (c.source === 'aba' ? '　📈伸びている言葉' : c.source === 'own' ? '　🔗うちの商品の関連' + (c.seed ? '（' + c.seed + '）' : '')
-            : c.source === 'scout' ? '　🔎セラースカウトから' + (c.seed ? '（' + c.seed + '）' : '') : '')));
+            : c.source === 'scout' ? '　🔎セラースカウトから' + (c.seed ? '（' + c.seed + '）' : '')
+            : c.source === 'sprout' ? '　🌱伸び始めの市場' : '')));
         if(c.summary){ const s1 = el('div', null, c.summary); s1.style.color = '#0f172a'; body.appendChild(s1); }
         (c.notes || []).forEach(n => { const d = el('div', null, n); d.style.cssText = 'font-size:12px;color:#475569'; body.appendChild(d); });
         const acts = el('div'); acts.style.cssText = 'display:flex;gap:8px;margin-top:6px';
