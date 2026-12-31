@@ -52,4 +52,41 @@ assert c.get("/amazon-serp/unseen?limit=1").json()["left"] == 3
 assert c.post("/amazon-serp/seen", json={"keywords": ["古い語", "待ちの語"]}).json() == {"seen": 1}
 r = c.get("/amazon-serp/unseen").json()
 assert [x["keyword"] for x in r["items"]] == ["新しい語", "スカウト済みの語"] and r["empty"] == [], r
+
+# 🌱伸び始めの市場：弱い1ページ目＋検索の伸びで、月50個未満も残す
+d.query(AmazonSerp).delete()
+weak = [it(f"B0WEAK000{i}", bought=None, reviews=3 + i) for i in range(5)] + [
+    it(f"B0BIG0000{i}", reviews=900) for i in range(5)]
+strong = [it("B0ONLY0001", bought=None, reviews=4)] + [it(f"B0BIG0000{i}", reviews=900) for i in range(9)]
+add("伸びる語", weak, 50)
+add("伸びない語", weak, 40)
+add("調べられない語", weak, 30)
+add("強い語", strong, 20)
+add("普通も混ざる語", weak[:4] + [it("B0GOOD0001")] + weak[5:], 10)
+d.commit()
+rise = {"伸びる語": True, "調べられない語": None}
+real_rise = m._rise
+m._rise = lambda k: {"rising": rise.get(k, False)}
+r = c.get("/amazon-serp/unseen").json()
+got = {x["keyword"]: x for x in r["items"]}
+assert list(got) == ["伸びる語", "普通も混ざる語"], r
+assert got["伸びる語"]["market"]["sprout"] and all(p["few_sales"] for p in got["伸びる語"]["picks"]), got
+assert len(got["伸びる語"]["picks"]) == 5
+assert [p["asin"] for p in got["普通も混ざる語"]["picks"]] == ["B0GOOD0001"]
+assert not got["普通も混ざる語"]["market"]["sprout"]
+assert "伸びない語" in r["empty"] and "強い語" in r["empty"], r
+# 検索の伸び：先月・3か月前の両方より1割以上よい順位のときだけ
+from app.services import tool4seller
+def term(t, a, b, q):
+    return {"searchTerm": t, "searchFrequencyRank": a, "prevMonthSearchFrequencyRank": b,
+            "prevQuarterSearchFrequencyRank": q}
+tool4seller.aba_terms = lambda k, page, size: {"result": [
+    term("別の語", 1, 9, 9), term("伸び 語", 5281, 12967, 28939), term("横ばい", 1811, 2362, 1762),
+    term("前が空", 100, None, "")]}
+assert real_rise("伸び語")["rising"] is True
+assert real_rise("横ばい")["rising"] is False and real_rise("前が空")["rising"] is False
+assert real_rise("無い語") == {"rising": False}
+def boom(*a): raise Exception("x")
+tool4seller.aba_terms = boom
+assert real_rise("伸び語") == {"rising": None}
 print("UNSEEN OK")

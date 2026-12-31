@@ -15,7 +15,7 @@ class AmazonCandidate(Base):
     id = Column(Integer, primary_key=True)
     asin = Column(String, unique=True, index=True, nullable=False)
     keyword = Column(String)          # 見つけた検索語
-    source = Column(String)           # own（うちの商品から広げた）/ aba（伸びている言葉）/ scout（セラースカウト）
+    source = Column(String)           # own（うちの商品から広げた）/ aba（伸びている言葉）/ scout（セラースカウト）/ sprout（🌱伸び始めの市場）
     seed = Column(String)             # 広げる元（うちのSKUや元の言葉）
     title = Column(Text)
     image = Column(Text)

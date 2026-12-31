@@ -361,8 +361,66 @@ def _num(v) -> Optional[float]:
     return float(m.group()) if m else None
 
 
-def _picks(items: list, known: set) -> list:
-    """1ページ目から、数字の条件に合う物だけ残す（写真と中身を見て決めるのはクロコ）。"""
+# ── 🌱伸び始めの市場（2027-01-01 社長と決めた） ──────────────
+# 検索が伸びていて、まだ強い商品が並んでいない市場。混む前に入るために、
+# ここだけは月50個未満の商品も残す。値段・星・レビュー数の条件は同じ。
+TOP_N = 10          # 広告を除いた上位何件で見るか
+WEAK_REV = 50       # レビューがこの件数以下なら弱い商品とみる
+RISE_LOOKUPS = 6    # 1回の呼び出しで検索の伸びを調べる語の上限（外部に聞くため）
+
+
+def _market(items: list) -> dict:
+    """上位の商品のうち、レビューの少ない物がどれだけあるか。半分以上なら弱い市場。"""
+    top, got = [], set()
+    for it in items or []:
+        a = (it.get("asin") or "").upper()
+        if not a or a in got or it.get("sponsored"):
+            continue
+        got.add(a)
+        top.append(_num(it.get("reviews")) or 0)
+        if len(top) >= TOP_N:
+            break
+    weak = sum(1 for n in top if n <= WEAK_REV)
+    # レビュー数が1件も読めていないページは、読み損ないなので弱いとみなさない
+    return {"top": len(top), "few_reviews": weak,
+            "weak": len(top) >= 6 and any(top) and weak * 2 >= len(top)}
+
+
+def _rise(keyword: str) -> dict:
+    """検索順位が先月・3か月前より上がっているか（数字は小さいほど検索が多い）。
+
+    rising: True / False。調べられなかったときは None。
+    """
+    from app.services import tool4seller
+    key = "".join(keyword.split()).lower()
+    rows = []
+    try:
+        # 似た言葉も検索の多い順に混ざって返る。同じ言葉が埋もれていたら次のページまで見る
+        for page in (1, 2):
+            got = tool4seller.aba_terms(keyword, page, 100).get("result") or []
+            rows += got
+            if len(got) < 100 or any("".join(str(x.get("searchTerm") or "").split()).lower() == key
+                                     for x in got):
+                break
+    except Exception:
+        return {"rising": None}
+    for x in rows:
+        if "".join(str(x.get("searchTerm") or "").split()).lower() != key:
+            continue
+        now, mon, qua = (_num(x.get(k)) for k in (
+            "searchFrequencyRank", "prevMonthSearchFrequencyRank", "prevQuarterSearchFrequencyRank"))
+        prev = [p for p in (mon, qua) if p]
+        # 週ごとの小さな揺れを伸びと見ないよう、1割以上の上昇を条件にする
+        return {"rank": now, "prev_month": mon, "prev_quarter": qua,
+                "rising": bool(now and prev and all(now <= p * 0.9 for p in prev))}
+    return {"rising": False}
+
+
+def _picks(items: list, known: set, few_sales: bool = False) -> list:
+    """1ページ目から、数字の条件に合う物だけ残す（写真と中身を見て決めるのはクロコ）。
+
+    few_sales=True なら、販売数が足りない物も few_sales の印を付けて残す（🌱用）。
+    """
     from app.api.routes.scout_sift import PRICE_MAX, PRICE_MIN, rev_max
     out, got = [], set()
     for it in items or []:
@@ -374,11 +432,15 @@ def _picks(items: list, known: set) -> list:
                 or not PRICE_MIN <= (price or 0) <= PRICE_MAX):
             continue
         # 販売数が出ていない物は、早く届いてレビュー5件以上なら残す
-        if (b < 50) if b is not None else not (it.get("fast") and rev >= 5):
+        few = (b < 50) if b is not None else not (it.get("fast") and rev >= 5)
+        if few and (not few_sales or it.get("fast") is False):
             continue
         got.add(a)
-        out.append({k: it.get(k) for k in ("pos", "asin", "title", "image", "price", "rating",
-                                           "reviews", "bought", "fast")})
+        p = {k: it.get(k) for k in ("pos", "asin", "title", "image", "price", "rating",
+                                    "reviews", "bought", "fast")}
+        if few:
+            p["few_sales"] = True
+        out.append(p)
     return out
 
 
@@ -389,6 +451,7 @@ def unseen(limit: int = 4, db: Session = Depends(get_db)):
     精査（front）で頼んだ語は出さない。セラースカウト（mid）は目当ての1商品しか見ないので、
     そちらが見終わったら（wait が無くなったら）、同じページのほかの商品のために出す。
     条件に合う物が1つも無い語は、ここで見終わったことにする。
+    market.sprout=True は🌱伸び始めの市場（検索が伸びていて、上位の半分以上がレビュー50件以下）。
     """
     from app.api.routes.scout_sift import _known
     from app.models.amazon_candidate import ScoutCheck
@@ -402,15 +465,32 @@ def unseen(limit: int = 4, db: Session = Depends(get_db)):
                     AmazonSerp.fetched_at >= max(UNSEEN_FROM, now - timedelta(days=UNSEEN_DAYS)))
             .order_by(AmazonSerp.fetched_at))
     limit = max(1, min(limit, 10))
-    known, out, empty = _known(db), [], []
+    known, out, empty, lookups, down = _known(db), [], [], 0, False
     ids = [i for i, k in rows.with_entities(AmazonSerp.id, AmazonSerp.keyword).all() if k not in scouting]
     for i in ids:
         if len(out) >= limit:
             break
         r = db.get(AmazonSerp, i)
-        p = _picks(_out(r)["items"], known)
+        items = _out(r)["items"]
+        mk = _market(items)
+        p = _picks(items, known, few_sales=mk["weak"])
+        if p and mk["weak"]:
+            if lookups >= RISE_LOOKUPS:
+                break                       # 残りは次の回
+            if down:
+                mk["rising"] = None         # 相手が落ちている間は聞き続けない
+            else:
+                lookups += 1
+                mk.update(_rise(r.keyword))
+                down = mk["rising"] is None
+            if not mk["rising"]:
+                p = [x for x in p if not x.get("few_sales")]
+                if not p and mk["rising"] is None:
+                    continue                # 伸びを調べられなかっただけ。次の回に見直す
+        mk["sprout"] = bool(mk["weak"] and mk.get("rising"))
         if p:
-            out.append({"keyword": r.keyword, "fetched_at": r.fetched_at.isoformat(), "picks": p})
+            out.append({"keyword": r.keyword, "fetched_at": r.fetched_at.isoformat(),
+                        "market": mk, "picks": p})
         else:
             r.seen_at = now
             empty.append(r.keyword)
