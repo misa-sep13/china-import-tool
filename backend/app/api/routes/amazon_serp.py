@@ -363,13 +363,15 @@ def _num(v) -> Optional[float]:
 
 def _picks(items: list, known: set) -> list:
     """1ページ目から、数字の条件に合う物だけ残す（写真と中身を見て決めるのはクロコ）。"""
+    from app.api.routes.scout_sift import PRICE_MAX, PRICE_MIN, rev_max
     out, got = [], set()
     for it in items or []:
         a = (it.get("asin") or "").upper()
         if not a or a in got or a in known or it.get("sponsored"):
             continue
         rev, star, price, b = (_num(it.get(k)) for k in ("reviews", "rating", "price", "bought"))
-        if not rev or rev > 50 or (star or 0) < 3.8 or (price or 0) < 500:
+        if (not rev or rev > rev_max(price) or (star or 0) < 3.8
+                or not PRICE_MIN <= (price or 0) <= PRICE_MAX):
             continue
         # 販売数が出ていない物は、早く届いてレビュー5件以上なら残す
         if (b < 50) if b is not None else not (it.get("fast") and rev >= 5):

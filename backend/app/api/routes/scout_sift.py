@@ -13,7 +13,7 @@ from typing import List, Optional
 
 from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel
-from sqlalchemy import func
+from sqlalchemy import and_, func, or_
 from sqlalchemy.orm import Session
 
 from app.core.database import get_db
@@ -23,11 +23,19 @@ from app.models.scout import ScoutProduct, ScoutSeller
 
 router = APIRouter(prefix="/amazon-research", tags=["amazon-research"])
 
-SALES_MIN, REV_MAX, PRICE_MIN, PRICE_MAX, RATING_MIN = 50, 50, 500, 4000, 3.8
+# 2027-01-01 社長：中心は1,800〜5,000円。500円台は扱わない。749円・999円の薄い物は良ければ続ける。
+# 2,000円以上は、レビュー100件までの相手なら狙う
+SALES_MIN, REV_MAX, PRICE_MIN, PRICE_MAX, RATING_MIN = 50, 50, 600, 5000, 3.8
+HIGH_PRICE, REV_MAX_HIGH = 2000, 100
+
+
+def rev_max(price) -> int:
+    return REV_MAX_HIGH if (price or 0) >= HIGH_PRICE else REV_MAX
+
 
 # 売れた個数だけで並べると安い物ばかりになる（最初の回は残した4件が全部900円以下）。
 # 値段の帯ごとに売れている順で並べ、1件ずつ順に取る（2026-12-30 社長「バランスよく」）
-BANDS = (1000, 2000)                 # 1,000円未満／1,000円台／2,000円以上
+BANDS = (1000, 1800, 3000)           # 1,000円未満／1,000〜1,799円／1,800〜2,999円／3,000円以上
 
 
 def balanced(rows: list) -> list:
@@ -83,7 +91,9 @@ def scout_next(limit: int = 36, db: Session = Depends(get_db)):
     P = ScoutProduct
     # 同じASINを何社も売っていることがあるので、いちばん新しく見た行を使う
     rows = (db.query(P.asin, P.seller_id, P.title, P.price, P.sales_min, P.reviews, P.rating, P.last_seen)
-            .filter(P.sales_min >= SALES_MIN, P.reviews >= 1, P.reviews <= REV_MAX,
+            .filter(P.sales_min >= SALES_MIN, P.reviews >= 1,
+                    or_(P.reviews <= REV_MAX,
+                        and_(P.price >= HIGH_PRICE, P.reviews <= REV_MAX_HIGH)),
                     P.price >= PRICE_MIN, P.price <= PRICE_MAX, P.rating >= RATING_MIN)
             .order_by(P.last_seen.desc()).all())
     known, seen, left = _known(db), set(), []
