@@ -879,10 +879,37 @@ def _get_component_parent_skus(products) -> set:
                 parent_skus.add(c_sku)
     return parent_skus
 
-async def _sync_rakuten_stock():
+def _minutes_since_last_order() -> int:
+    """最後に注文を処理してから何分たったか（15分〜5日）。
+
+    ふだんは直近15分の注文しか見ない。サーバーや巡回がそれより長く止まると、
+    その間の注文が在庫から引かれないままになる（2026-12-30の13時から約22時間）。
+    処理済みの印は7日で消えるので、二重に引かないよう5日より前へは戻らない。
+    """
+    from sqlalchemy import func as F
+    from app.core.database import SessionLocal
+    from app.models.processed_order import ProcessedOrder
+    db = SessionLocal()
+    try:
+        last = db.query(F.max(ProcessedOrder.created_at)).scalar()
+    finally:
+        db.close()
+    if last is None:
+        return 15
+    if last.tzinfo is None:
+        last = last.replace(tzinfo=timezone.utc)
+    gap = int((dt.now(timezone.utc) - last).total_seconds() // 60) + 30
+    return max(15, min(gap, 5 * 24 * 60))
+
+
+async def _sync_rakuten_stock(catch_up: bool = False):
     """1分ごと: 受注を検知し、単品在庫を減算（キャンセルは戻す）、セット在庫を再計算する。
     処理済み注文はDBに永続化（再起動時の二重減算を防止）。
-    RMS_PUSH_ENABLED=trueの場合、在庫変更をRMSにpushする。"""
+    RMS_PUSH_ENABLED=trueの場合、在庫変更をRMSにpushする。
+
+    catch_up=True は起動時の1回だけ。止まっていた間の注文までさかのぼる。
+    セットの中身でない単品は楽天の在庫が正しい（このあとの取得で上書きされる）ので、
+    ここでは引かず、古い数を楽天へ送ることもしない。"""
     from app.core.database import SessionLocal
     from app.models.rakuten_settings import RakutenSettings
     from app.models.rakuten_product import RakutenProduct
@@ -896,10 +923,17 @@ async def _sync_rakuten_stock():
             return
 
         orders_by_num, order_nums, cancelled_nums = await fetch_recent_orders(
-            settings.rms_service_secret, settings.rms_license_key, minutes=15
+            settings.rms_service_secret, settings.rms_license_key,
+            minutes=_minutes_since_last_order() if catch_up else 15
         )
         if not order_nums:
             return
+
+        pooled = None
+        if catch_up:
+            _ps = db.query(RakutenProduct).filter(RakutenProduct.is_active == True).all()
+            pooled = (_get_component_parent_skus(_ps)
+                      | {p.sku for p in _ps if p.set_components or p.is_component})
 
         processed_orders = _load_processed_orders(db)
 
@@ -923,10 +957,14 @@ async def _sync_rakuten_stock():
 
             if prev_state is None and cur_state == "active":
                 for sku, qty in skus.items():
+                    if pooled is not None and sku not in pooled:
+                        continue
                     new_sold[sku] = new_sold.get(sku, 0) + qty
             elif prev_state is None and cur_state == "cancelled":
                 pass
             elif prev_state == "active" and cur_state == "cancelled":
+                if catch_up:
+                    continue        # 30分ごとのキャンセル再チェックに任せる
                 for sku, qty in skus.items():
                     new_cancelled[sku] = new_cancelled.get(sku, 0) + qty
 
@@ -2630,6 +2668,33 @@ def _trim_memory() -> float:
 _MEM_WARN_MB = 460.0
 _mem_peak = 0.0
 
+# 1本の巡回にかけてよい時間（分）。返事を待ったまま固まると、後ろの巡回が全部
+# 止まる（2026-12-30の13:10に固まり、在庫同期・広告・売上の取り込みが翌日まで
+# 止まった）。レポートを待つものだけ長くする
+_JOB_LIMIT_MIN = 30
+_JOB_LIMITS = {"Amazon日別実績": 90, "Amazon広告の自動運用": 60}
+# 固まった巡回。裏の糸は止められず残るので、再起動するまで同じものは呼ばない
+# （呼ぶたびに糸が埋まり、結局ぜんぶ止まるため）。_NEVER_SKIP は糸を使わない
+_stuck_jobs: set = set()
+_NEVER_SKIP = {"在庫同期", "RMS在庫取得", "止まっていた間の注文"}
+
+
+def _where_stuck() -> str:
+    """裏の糸がいまどこで止まっているか。自分たちのコードの行だけ拾う。"""
+    import sys
+    import traceback
+    out = []
+    for frame in list(sys._current_frames().values()):
+        fs = traceback.extract_stack(frame)
+        if any(f.name == "_where_stuck" for f in fs):
+            continue
+        ours = [f"{os.path.basename(f.filename)}:{f.lineno} {f.name}"
+                for f in fs if f"{os.sep}app{os.sep}" in f.filename
+                and not f.filename.endswith("main.py")]
+        if ours:
+            out.append(" > ".join(ours[-3:]) + f"（{fs[-1].name}）")
+    return " ／ ".join(out)[:600]
+
 
 async def _job(name: str, coro):
     """巡回を1本走らせて、増えたメモリを記録する。
@@ -2639,9 +2704,20 @@ async def _job(name: str, coro):
     例外はここで止める（1本の失敗で巡回全体が止まらないように）。
     """
     global _mem_peak
+    if name in _stuck_jobs:
+        coro.close()
+        return
     before = _rss_mb()
+    limit = _JOB_LIMITS.get(name, _JOB_LIMIT_MIN)
     try:
-        await coro
+        await asyncio.wait_for(coro, timeout=limit * 60)
+    except asyncio.TimeoutError:
+        where = _where_stuck()
+        logger.error(f"[scheduler] {name} が{limit}分たっても終わらないので飛ばします: {where}")
+        if name not in _NEVER_SKIP:
+            _stuck_jobs.add(name)
+        _log_auto("scheduler_stuck", "both",
+                  f"「{name}」が固まったので飛ばしました（次の再起動まで休み）：{where}", "error")
     except Exception as e:
         logger.warning(f"[scheduler] {name} でエラー: {e}")
     finally:
@@ -2665,7 +2741,9 @@ async def _scheduler_loop():
     ここでは実行しない。GitHub Actionsの日次ワークフロー(rakuten-sales-sync.yml)が
     毎日JST3:00に実行し、集計結果だけを /rms/sales/apply で受け取る。"""
     await _seed_processed_orders()
-    await _pull_rms_stock()
+    # 止まっていた間の注文を先に引く。先に楽天の在庫を取ると、単品の数がずれる
+    await _job("止まっていた間の注文", _sync_rakuten_stock(catch_up=True))
+    await _job("RMS在庫取得", _pull_rms_stock())
     tick = 0
     while True:
         await asyncio.sleep(60)
@@ -2709,7 +2787,9 @@ async def _scheduler_loop():
             await _job("輸入許可書の取り込み", _watch_permits())
         # 1時間ごとに見に行き、前回から20時間経っていたら走る。
         # 再起動で tick が戻っても、何度も走らないようにするため
-        if tick % 60 == 0:
+        # 起動から早めに呼ぶ。60分目だと、反映の多い日は毎回その前に
+        # 再起動して、いつまでも番が来なかった
+        if tick % 60 == 8:
             await _job("Amazon日別実績", _sync_amazon_daily_sales())
         # 1時間ごとに見に行き、前回から20時間経っていたら走る。
         # FBAに納品済みの発注を発注済から外す（二重計上で発注が止まるため）

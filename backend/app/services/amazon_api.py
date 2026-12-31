@@ -48,7 +48,8 @@ def _get_access_token() -> str:
         method="POST",
         headers={"Content-Type": "application/x-www-form-urlencoded"}
     )
-    with urllib.request.urlopen(req) as res:
+    # 時間切れを付けないと、返事が来ないときに定時の処理ごと止まる
+    with urllib.request.urlopen(req, timeout=30) as res:
         result = json.loads(res.read())
 
     _token_cache["token"] = result["access_token"]
