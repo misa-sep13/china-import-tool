@@ -453,7 +453,7 @@ def debug_folder(folder: str, last: int = 15, try_num: str = "") -> dict:
 
 # 許可書のメールは1MBも無い。動画や商品画像の付いた重いメールまで毎回丸ごと
 # 落としていて、取り込みが終わらなくなった（2026-12-30・31に在庫同期まで止まった）
-PERMIT_MAIL_BYTES = 10 * 1024 * 1024
+PERMIT_MAIL_BYTES = 3 * 1024 * 1024
 PERMIT_SCAN_SEC = 5 * 60
 
 
