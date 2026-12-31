@@ -2529,6 +2529,7 @@ def launch_view(listing_id: int, db: Session = Depends(get_db)):
         x = kids.get(k["sku"])
         k["status"], k["asin"] = (x.status or "", x.asin or "") if x else ("", "")
     return {**c, "warnings": ready_notice.warnings(c), "kind": e.get("kind") or "list",
+            "noticed_at": e.get("at"),      # 「出品する」のLINEを出した時刻（まだなら空）
             "state": e.get("state") or "", "submit_wait": auto_submit.state(db, listing_id)}
 
 
