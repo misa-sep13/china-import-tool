@@ -1015,16 +1015,129 @@
   .fc-url input{width:100%;padding:10px;font-size:16px;border:1px solid var(--line-2);border-radius:var(--r-sm);}
   @media (max-width:640px){
     body.focus .research{padding:12px 10px;}
-    body.focus .research-head{flex-wrap:wrap;}
-    body.focus .research-title,body.focus .research-comment{flex:1 1 100%;width:100%;min-width:0;}
+    body:is(.focus,.mob) .research-head{flex-wrap:wrap;}
+    body:is(.focus,.mob) .research-title,body:is(.focus,.mob) .research-comment{flex:1 1 100%;width:100%;min-width:0;}
     /* 指で押せる大きさ。16pxより小さい欄は、押すと画面が勝手に拡大される */
-    body.focus button{min-height:38px;}
-    body.focus button.mini{min-height:34px;padding:5px 10px;font-size:12px;}
-    body.focus input:not([type=checkbox]):not([type=radio]):not([type=file]),
-    body.focus textarea,body.focus select{font-size:16px!important;max-width:100%;}
-    body.focus .rv-view{font-size:14px;}
-    body.focus .rv-foot>div{flex-wrap:wrap;}
-    body.focus .rv-foot button.primary,body.focus .rg-next button.primary{width:100%;min-height:46px;font-size:15px;}
+    body:is(.focus,.mob) button{min-height:38px;}
+    body:is(.focus,.mob) button.mini{min-height:34px;padding:5px 10px;font-size:12px;}
+    body:is(.focus,.mob) input:not([type=checkbox]):not([type=radio]):not([type=file]),
+    body:is(.focus,.mob) textarea,body:is(.focus,.mob) select{font-size:16px!important;max-width:100%;}
+    body:is(.focus,.mob) .rv-view{font-size:14px;}
+    body:is(.focus,.mob) .rv-foot>div{flex-wrap:wrap;}
+    body:is(.focus,.mob) .rv-foot button.primary,body:is(.focus,.mob) .rg-next button.primary{width:100%;min-height:46px;font-size:15px;}
+  }
+  /* ===== スマホ（一覧はカード、押すと1商品だけを開く） ===== */
+  .mob-only,.mob-nav,.mob-act{display:none;}
+  @media (max-width:640px){
+    body.mob{padding:0 8px 24px;}
+    body.mob.mob-detail{padding-bottom:86px;}
+    body.mob>header{display:none;}
+    body.mob.mob-more>header{display:block;}
+    body.mob .toolbar{margin:0 -8px 10px;padding:8px;gap:8px;flex-wrap:wrap;}
+    body.mob .toolbar button{min-height:42px;font-size:13px;}
+    body.mob .mob-only{display:inline-block;}
+    body.mob:not(.mob-more) #csvBtn,body.mob:not(.mob-more) #printBtn,body.mob:not(.mob-more) #shareBtn,
+    body.mob:not(.mob-more) #backupBtn,body.mob:not(.mob-more) #bkStatus{display:none;}
+    body.mob #addResearchBtn{order:2;font-size:0;padding:0 14px;}
+    body.mob #addResearchBtn::before{content:"＋ 追加";font-size:13px;}
+    body.mob #crocoCandBtn{order:1;flex:1 1 auto;}
+    body.mob #mobMoreBtn{order:3;min-width:46px;}
+    body.mob .status-filter{order:4;flex:1 1 100%;max-width:100%;overflow-x:auto;flex-wrap:nowrap;scrollbar-width:none;}
+    body.mob .status-filter::-webkit-scrollbar{display:none;}
+    body.mob .status-filter button{flex:0 0 auto;white-space:nowrap;padding:8px 13px;}
+    body.mob .sku-search{order:5;flex:1 1 150px;width:auto;min-width:0;max-width:none;height:42px;font-size:16px;}
+    body.mob #saveStatus{order:6;font-size:10.5px;max-width:45%;}
+    body.mob.mob-detail .toolbar>*:not(.mob-nav):not(#saveStatus){display:none!important;}
+    body.mob.mob-detail #saveStatus{flex:1 1 100%;max-width:none;text-align:right;margin:-4px 0 0;}
+    body.mob.mob-detail .mob-nav{display:flex;gap:8px;align-items:center;width:100%;order:0;}
+    .mob-nav .pos{flex:1;text-align:center;font-size:13px;font-weight:700;color:var(--ink-2);}
+    /* 一覧のカード */
+    .mcard{background:var(--surface);border:1px solid var(--line);border-radius:12px;padding:12px;margin-bottom:10px;box-shadow:var(--sh-1);}
+    .mcard-top{display:flex;gap:11px;cursor:pointer;}
+    .mcard-img{width:84px;height:84px;flex:0 0 84px;object-fit:contain;border:1px solid var(--line);border-radius:8px;background:#fff;}
+    .mcard-main{flex:1;min-width:0;}
+    .mcard-tags{display:flex;flex-wrap:wrap;gap:5px;font-size:11px;margin-bottom:4px;align-items:center;}
+    .mcard-tags .tag{background:var(--surface-3);color:var(--ink-2);border-radius:999px;padding:2px 9px;font-weight:700;}
+    .mcard-tags .tag.todo{background:#fef3c7;color:#92400e;}
+    .mcard-tags .croco-v{font-size:11.5px;}
+    .mcard-t{font-size:14px;font-weight:700;line-height:1.45;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden;overflow-wrap:anywhere;}
+    .mcard-n{font-size:12.5px;color:var(--ink-2);margin-top:4px;line-height:1.6;}
+    .mcard-n b{color:var(--ink);} .mcard-n b.neg{color:var(--danger);}
+    .mcard-s{font-size:13px;line-height:1.65;margin-top:8px;cursor:pointer;}
+    .mcard-ng{font-size:12px;color:#991b1b;margin-top:4px;line-height:1.6;}
+    .mcard-act{display:flex;gap:8px;margin-top:10px;}
+    .mcard-act button{flex:1;min-height:44px;font-size:14px;}
+    .mcard-act button.primary{flex:1.5;}
+    /* 下に固定する判断ボタン */
+    body.mob.mob-detail .mob-act.on{display:flex;gap:8px;position:fixed;left:0;right:0;bottom:0;z-index:40;
+      padding:9px 10px calc(9px + env(safe-area-inset-bottom));background:rgba(255,255,255,.96);border-top:1px solid var(--line-2);}
+    .mob-act button{flex:1;min-height:50px;font-size:15px;}
+    .mob-act button.primary{flex:1.6;}
+    .mob-toast{position:fixed;left:10px;right:10px;bottom:78px;z-index:60;background:#1e293b;color:#fff;border-radius:10px;
+      padding:9px 9px 9px 14px;display:flex;align-items:center;gap:10px;font-size:13px;box-shadow:var(--sh-4);}
+    .mob-toast span{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;}
+    .mob-toast button{min-height:38px;flex:0 0 auto;}
+    /* 1商品を開いたとき */
+    body.mob .research{padding:12px 10px;border-radius:12px;}
+    body.mob .research-move,body.mob .research-meta,body.mob .legend{display:none!important;}
+    body.mob .research-status{flex:1 1 100%;}
+    body.mob .research-status select{width:100%;min-height:44px;}
+    body.mob .croco{font-size:13px;line-height:1.7;margin-top:0;}
+    body.mob .croco-phs{flex-wrap:nowrap;overflow-x:auto;padding-bottom:6px;}
+    body.mob .croco-ph{flex:0 0 132px;}
+    body.mob .croco-kw,body.mob .plan-t{display:block;overflow-x:auto;}
+    body.mob .plan-go-wait button.primary{width:100%;min-height:50px;font-size:15px;}
+    body.mob .brief-cell{flex:1 1 100%;min-width:0;}
+    body.mob .brief-cell input{width:100%!important;}
+    body.mob .analyze>summary{padding-top:13px;padding-bottom:13px;font-size:14px;}
+    body.mob .research-foot{flex-wrap:wrap;}
+    .factor-panel{width:auto;max-width:calc(100vw - 16px);left:8px!important;right:8px;}
+    .go-f{display:block;font-size:12px;font-weight:700;color:var(--ink-2);margin-top:8px;}
+    .go-f input{width:100%;min-height:44px;padding:8px 10px;border:1px solid var(--line-2);border-radius:var(--r-sm);}
+    .go-hint{font-size:12px;color:#b45309;font-weight:600;}
+    body.mob .title-line{flex-wrap:wrap;}
+    body.mob .title-line .tl-title{flex:1 1 100%;width:100%;min-width:0;}
+    /* 横に長い表を、1項目ずつ縦に並べる */
+    .research .table-wrap{overflow:visible;max-height:none;border:none;background:none;}
+    .research .table-wrap table{min-width:0!important;display:block;}
+    .research .table-wrap thead,.research .table-wrap colgroup{display:none;}
+    .research .table-wrap tbody{display:block;}
+    .research .table-wrap tbody tr{display:grid;grid-template-columns:repeat(6,minmax(0,1fr));gap:8px;
+      border:1px solid var(--line-2);border-radius:10px;padding:10px;margin-bottom:10px;}
+    .research .table-wrap tbody td{display:block;position:static;grid-column:span 3;border:1px solid var(--line);
+      border-radius:8px;padding:6px 7px;min-width:0;text-align:left;box-shadow:none;}
+    body:not(.cols-all) .research .table-wrap tbody td.x-col{display:none;}
+    .research .table-wrap tbody td::before{content:attr(data-l);display:block;font-size:11px;font-weight:700;
+      color:var(--ink-2);margin-bottom:3px;}
+    .research .table-wrap td[data-k=image],.research .table-wrap td[data-k=asin]{order:1;}
+    .research .table-wrap td[data-k=amount],.research .table-wrap td[data-k=rate],.research .table-wrap td[data-k=cost]{order:2;grid-column:span 2;font-size:15px;}
+    .research .table-wrap td[data-k=urls1688]{order:3;grid-column:1/-1;}
+    .research .table-wrap td[data-k=parts],.research .table-wrap td[data-k=extra]{order:4;}
+    body:not(.cols-all) .research .table-wrap td[data-k=parts]{grid-column:1/-1;}
+    .research .table-wrap td[data-k=note]{order:5;grid-column:1/-1;}
+    .research .table-wrap td[data-k=price]{order:6;}
+    .research .table-wrap td[data-k=monthlySales],.research .table-wrap td[data-k=reviewCount],.research .table-wrap td[data-k=reviewRate]{order:7;}
+    .research .table-wrap td[data-k=winningFactors]{order:8;grid-column:1/-1;}
+    .research .table-wrap td[data-k=competitor]{order:9;grid-column:1/-1;}
+    .research .table-wrap td{order:10;}
+    .research .table-wrap td.row-actions{order:20;grid-column:1/-1;border:none;text-align:right;padding:0;}
+    .research .table-wrap td.row-actions button::after{content:" この候補の行を削除";}
+    .research .table-wrap .openlink{font-size:13px;padding:6px 4px;}
+    body.mob .cols-bar{flex-wrap:wrap;}
+    /* クロコの候補の一覧 */
+    .cand-ov{padding:0!important;}
+    .cand-box{border-radius:0!important;padding:0 12px 24px!important;min-height:100%;}
+    .cand-head{position:sticky;top:0;background:#fff;z-index:2;padding:10px 0;}
+    .cand-head button{min-height:40px;}
+    .cand-card{flex-wrap:wrap;}
+    .cand-card img{width:92px!important;height:92px!important;}
+    .cand-t{display:-webkit-box;-webkit-line-clamp:3;-webkit-box-orient:vertical;overflow:hidden;font-size:14px;}
+    .cand-body{display:contents;}
+    .cand-main{flex:1;min-width:0;font-size:13px;line-height:1.65;}
+    .cand-more{flex:1 1 100%;font-size:13px;line-height:1.7;}
+    .cand-act{flex:1 1 100%;}
+    .cand-act button{flex:1;min-height:46px;font-size:14px;}
+    .cand-act button.primary{flex:1.6;}
   }
   @media print{
     body{background:#fff;padding:0;font-size:10px;}
@@ -1366,6 +1479,7 @@
 
 <div class="toolbar">
   <button class="primary" id="addResearchBtn">＋ 新しいリサーチを追加</button>
+  <button id="mobMoreBtn" class="mob-only" title="為替・マニュアル・CSVなど">⋯</button>
   <button id="crocoCandBtn" title="クロコがAmazonの1ページ目から見つけた候補。選んでシートに入れ、1688を探してください" style="display:none">🤖クロコの候補</button>
   <span class="status-filter" id="statusFilter" title="リサーチ枠をステータスで絞り込みます">
     <button data-f="all">すべて</button>
@@ -2374,6 +2488,8 @@ if(FIREBASE_CONFIG.databaseURL){
   function redrawResearch(id){
     const old = container.querySelector('.research[data-rid="' + CSS.escape(id) + '"]');
     const r = state.researches.find(x => String(x.id) === id);
+    const card = r && container.querySelector('.mcard[data-mid="' + CSS.escape(id) + '"]');
+    if(card) card.replaceWith(buildMobCard(r));
     if(!old || !r) return true;
     if(old.contains(document.activeElement) && isEditing()) return false;
     const st = openStateOf(old);
@@ -4672,7 +4788,13 @@ if(FIREBASE_CONFIG.databaseURL){
       }
     }};
     rowRefreshers.push(entry);
-    [...tr.children].forEach((td, i) => { if(isXCol(i)) td.classList.add('x-col'); });
+    const autoCols = [['kg', '決済重量'], ['both', '原価の内訳'], ['cost', '原価'], ['amount', '広告前粗利'], ['rate', '粗利率'], ['', '']];
+    [...tr.children].forEach((td, i) => {
+      if(isXCol(i)) td.classList.add('x-col');
+      // スマホでは見出しの行が無いので、項目名をマス自身に持たせる
+      const [k, l] = i < COLS.length ? [COLS[i].key, COLS[i].label] : autoCols[i - COLS.length];
+      td.dataset.k = k; td.dataset.l = l;
+    });
     return tr;
   }
 
@@ -12780,6 +12902,33 @@ if(FIREBASE_CONFIG.databaseURL){
     // 書き込むたびに印を付け直す。画面が描き直されたら止める
     const timer = setInterval(() => { if(!box.isConnected){ clearInterval(timer); return; } draw(); }, 1500);
     box.appendChild(list);
+    // スマホでは、書く欄が離れていて探しにくいので、ここでそのまま書けるようにする
+    if(isMob()){
+      const put = (label, value, ph, on) => {
+        const w = el('label', 'go-f', label), i = document.createElement('input');
+        i.type = 'text'; i.value = value || ''; i.placeholder = ph;
+        i.addEventListener('input', () => { on(i.value, i); draw(); scheduleSave(); });
+        w.appendChild(i); box.appendChild(w);
+        return i;
+      };
+      const row = (research.rows || []).find(r => (r.urls1688 || []).some(u => (u || '').trim())) || (research.rows || [])[0];
+      const hint = el('div', 'go-hint');
+      if(row){
+        const ui = put('1688 URL', (row.urls1688 || []).find(u => (u || '').trim()) || '', '商品ページのURLを貼る', v => {
+          // アプリの「共有」は文章ごと貼られるので、URLだけを取り出す
+          const hit = v.match(/https?:\/\/[^\s　]+/);
+          const url = hit ? hit[0] : '';
+          const us = (row.urls1688 || []).slice(), at = Math.max(0, us.findIndex(u => (u || '').trim()));
+          us[at] = url; row.urls1688 = us;
+          hint.textContent = !v.trim() || /offer\/\d+|offerId=\d+/i.test(url) ? ''
+            : '商品ページのURL（…/offer/数字.html）が確実です。短いリンクは、クロコが読めないことがあります';
+        });
+        ui.addEventListener('change', () => { ui.value = (row.urls1688 || []).find(u => (u || '').trim()) || ''; });
+        box.appendChild(hint);
+      }
+      put('親SKU（空なら自動）', research.parentSku, '例：a038', v => { research.parentSku = v; });
+      put('バリエーション・補足', research.imgNote, '例：黒と白の2色', v => { research.imgNote = v; });
+    }
     const btn = el('button', 'primary', '🐊 書き込んだので、クロコに進めてもらう');
     btn.dataset.writes = '1';
     btn.style.marginTop = '8px';
@@ -13299,6 +13448,59 @@ if(FIREBASE_CONFIG.databaseURL){
     }catch(e){ /* 精査が読めなくてもシートは使える */ }
   }
 
+  // 枠のステータスを変える（PCのプルダウンとスマホのボタンの両方から呼ぶ）
+  function setResearchStatus(research, v){
+    const before = research.status;
+    research.status = (v === 'active') ? '' : v;
+    // 採用にした時刻を残す。あとから採用したものを上に出すため。
+    // 採用より先の工程（発注済みなど）へ進んでも、最初に採用した
+    // ときの時刻を保つ（進めるたびに順番が動くと探しにくい）
+    const nowAdopted = ADOPTED_STATUSES.indexOf(research.status) >= 0;
+    const wasAdopted = ADOPTED_STATUSES.indexOf(before) >= 0;
+    if(nowAdopted && !wasAdopted) research.adoptedAt = Date.now();
+    // 採用を外したら、手で決めた並びも捨てる。
+    // 残しておくと、あとでもう一度採用したときに
+    // 昔の位置へ戻ってしまう
+    if(!nowAdopted){ research.adoptedAt = null; research.rank = null; }
+    // 採用になったら状況確認シートに1行作る。
+    // ここで作っておかないと、外注さんは
+    // 「今何をやる商品なのか」をチャットで聞くしかなくなる。
+    // 同じ枠から二重には作らない（サーバー側で見ている）。
+    // 失敗してもリサーチの作業は止めない
+    if(nowAdopted && !wasAdopted && API_BASE){
+      fetch(API_BASE + '/work-status/sync', {
+        method: 'POST', headers: apiHeaders(),
+        body: JSON.stringify({
+          channel: 'amazon',
+          research_id: String(research.id || ''),
+          sku: (research.parentSku || '').trim(),
+          name: (shortName(research) || research.title || '').trim(),
+        }),
+      }).catch(() => {});
+    }
+    // Amazon商品登録済みにしたら、出品画像を小さくする。
+    // 画像はDBにbase64で預かっていて1商品で数MBになる。登録が済めば
+    // 手元には「どの写真を使ったか」が分かる大きさがあればよい。
+    // 消さずに縮めるのは、作り直せない写真があるため。
+    // 失敗してもリサーチの作業は止めない
+    // 採用にしたら、出品原稿（STEP1→2→3）をクロコに頼んでおく
+    // 先に材料（キーワード・サジェスト・認証・レビューの頼み）をそろえてから頼む
+    // クロコが書き始めるのは「書き込んだので、クロコに進めてもらう」を押してから（buildGo）。
+    // 採用にした瞬間に始めると、SKU・URL・バリエーションを書く前の中身で組んでしまう
+    if(nowAdopted && !wasAdopted){
+      if(needsGo(research)) research.waitGo = true;
+      autoGatherMaterials(research).catch(() => {});
+    }
+    if(!nowAdopted) delete research.waitGo;
+    if(research.status === 'listed' && before !== 'listed' && API_BASE){
+      fetch(API_BASE + '/amazon-listings/archive-images', {
+        method: 'POST', headers: apiHeaders(),
+        body: JSON.stringify({research_id: String(research.id || '')}),
+      }).catch(() => {});
+    }
+    render(); scheduleSave();
+  }
+
   function buildResearch(research){
     const box = el('div', 'research');
     box.dataset.rid = research.id;
@@ -13361,55 +13563,7 @@ if(FIREBASE_CONFIG.databaseURL){
     stSel.dataset.st = st;
     stSel.title = 'この枠のステータス（工程）。ツールバーの絞り込みと対応し、枠の色も変わります';
     stSel.addEventListener('change', () => {
-      const before = research.status;
-      research.status = (stSel.value === 'active') ? '' : stSel.value;
-      // 採用にした時刻を残す。あとから採用したものを上に出すため。
-      // 採用より先の工程（発注済みなど）へ進んでも、最初に採用した
-      // ときの時刻を保つ（進めるたびに順番が動くと探しにくい）
-      const nowAdopted = ADOPTED_STATUSES.indexOf(research.status) >= 0;
-      const wasAdopted = ADOPTED_STATUSES.indexOf(before) >= 0;
-      if(nowAdopted && !wasAdopted) research.adoptedAt = Date.now();
-      // 採用を外したら、手で決めた並びも捨てる。
-      // 残しておくと、あとでもう一度採用したときに
-      // 昔の位置へ戻ってしまう
-      if(!nowAdopted){ research.adoptedAt = null; research.rank = null; }
-      // 採用になったら状況確認シートに1行作る。
-      // ここで作っておかないと、外注さんは
-      // 「今何をやる商品なのか」をチャットで聞くしかなくなる。
-      // 同じ枠から二重には作らない（サーバー側で見ている）。
-      // 失敗してもリサーチの作業は止めない
-      if(nowAdopted && !wasAdopted && API_BASE){
-        fetch(API_BASE + '/work-status/sync', {
-          method: 'POST', headers: apiHeaders(),
-          body: JSON.stringify({
-            channel: 'amazon',
-            research_id: String(research.id || ''),
-            sku: (research.parentSku || '').trim(),
-            name: (shortName(research) || research.title || '').trim(),
-          }),
-        }).catch(() => {});
-      }
-      // Amazon商品登録済みにしたら、出品画像を小さくする。
-      // 画像はDBにbase64で預かっていて1商品で数MBになる。登録が済めば
-      // 手元には「どの写真を使ったか」が分かる大きさがあればよい。
-      // 消さずに縮めるのは、作り直せない写真があるため。
-      // 失敗してもリサーチの作業は止めない
-      // 採用にしたら、出品原稿（STEP1→2→3）をクロコに頼んでおく
-      // 先に材料（キーワード・サジェスト・認証・レビューの頼み）をそろえてから頼む
-      // クロコが書き始めるのは「書き込んだので、クロコに進めてもらう」を押してから（buildGo）。
-      // 採用にした瞬間に始めると、SKU・URL・バリエーションを書く前の中身で組んでしまう
-      if(nowAdopted && !wasAdopted){
-        if(needsGo(research)) research.waitGo = true;
-        autoGatherMaterials(research).catch(() => {});
-      }
-      if(!nowAdopted) delete research.waitGo;
-      if(research.status === 'listed' && before !== 'listed' && API_BASE){
-        fetch(API_BASE + '/amazon-listings/archive-images', {
-          method: 'POST', headers: apiHeaders(),
-          body: JSON.stringify({research_id: String(research.id || '')}),
-        }).catch(() => {});
-      }
-      render(); scheduleSave();
+      setResearchStatus(research, stSel.value);
     });
     stBox.appendChild(stSel);
 
@@ -13635,6 +13789,12 @@ if(FIREBASE_CONFIG.databaseURL){
       info.appendChild(ib);
       box.appendChild(info);
       if(FOCUS.panel === 'url'){ first.open = false; head.after(buildFocusUrl(research)); }
+    }
+
+    // スマホでは、名前と判断を先に見せて、画像外注へ渡す情報は材料の上へ下げる
+    if(isMob()){
+      const bf = box.querySelector(':scope > .brief'), an = box.querySelector(':scope > .analyze');
+      if(bf && an) box.insertBefore(bf, an);
     }
 
     const delFoot = el('div', 'research-foot');
@@ -14209,6 +14369,168 @@ if(FIREBASE_CONFIG.databaseURL){
     bar.appendChild(document.getElementById('saveStatus'));
     document.body.insertBefore(bar, document.body.firstChild);
   }
+  // ---- スマホ ----------------------------------------------------------------
+  // 一覧は軽いカードだけを描き、押した1商品だけを全部描く。
+  // 全部の枠を描くと、縦に長すぎて目当ての物に届かないため。PCの画面はそのまま
+  const mobMq = window.matchMedia('(max-width:640px)');
+  const isMob = () => mobMq.matches && !FOCUS.id;
+  let MOB_ID = '', mobY = 0, mobToastEl = null, mobToastT = null;
+  const mobNav = el('div', 'mob-nav'), mobAct = el('div', 'mob-act');
+  function mobOpen(id, replace){
+    if(!MOB_ID) mobY = window.scrollY;
+    MOB_ID = String(id);
+    try{ history[replace ? 'replaceState' : 'pushState']({mob: MOB_ID}, ''); }catch(e){}
+    render(); window.scrollTo(0, 0);
+  }
+  function mobBack(){
+    // 戻るボタンと同じ道を通す（履歴が余ると、次に「戻る」を押しても動かない）
+    if(history.state && history.state.mob) history.back();
+    else mobShow('');
+  }
+  function mobShow(id){
+    MOB_ID = id; render(); window.scrollTo(0, id ? 0 : mobY);
+  }
+  window.addEventListener('popstate', e => {
+    if(isMob()) mobShow((e.state && e.state.mob) || '');
+  });
+  mobMq.addEventListener('change', () => { if(!isEditing()) render(); });
+  function mobToast(text, undo){
+    if(mobToastEl) mobToastEl.remove();
+    clearTimeout(mobToastT);
+    const t = mobToastEl = el('div', 'mob-toast');
+    t.appendChild(el('span', null, text));
+    const b = el('button', null, '元に戻す');
+    b.addEventListener('click', () => { t.remove(); undo(); });
+    t.appendChild(b);
+    document.body.appendChild(t);
+    mobToastT = setTimeout(() => t.remove(), 7000);
+  }
+  // 不採用・保留・採用。不採用と保留は、押したら次の商品へ進む
+  function mobJudge(research, v){
+    const name = shortName(research) || research.title || '無題';
+    if(v === 'adopted'){
+      if(!ask('「' + name + '」を採用にしますか？')) return;
+      setResearchStatus(research, v);
+      const go = container.querySelector('.plan-go-wait');
+      if(go) go.scrollIntoView({block: 'center'});
+      return;
+    }
+    const keep = {status: research.status, adoptedAt: research.adoptedAt, rank: research.rank, waitGo: research.waitGo};
+    const list = listedResearches(), i = list.indexOf(research);
+    const next = list[i + 1] || list[i - 1];
+    const y = window.scrollY, detail = !!MOB_ID;
+    setResearchStatus(research, v);
+    const left = listedResearches();
+    if(detail && left.indexOf(research) < 0){
+      if(next && left.indexOf(next) >= 0) mobOpen(next.id, true); else mobBack();
+    }else if(!detail) window.scrollTo(0, y);
+    mobToast(STATUS_LABEL[v] + 'にしました：' + name, () => {
+      // 保存の取り込みで入れ物が作り直されていることがあるので、idで取り直す
+      const r = state.researches.find(x => String(x.id) === String(research.id));
+      if(!r) return;
+      Object.keys(keep).forEach(k => { if(keep[k] === undefined) delete r[k]; else r[k] = keep[k]; });
+      const y2 = window.scrollY;
+      render(); scheduleSave(); window.scrollTo(0, y2);
+    });
+  }
+  function mobButtons(research, last, onLast){
+    const st = resStatus(research), out = [];
+    [['rejected', '不採用'], ['hold', '保留']].forEach(([v, l]) => {
+      if(st === v) return;
+      const b = el('button', v === 'rejected' ? 'danger' : '', l);
+      b.addEventListener('click', () => mobJudge(research, v));
+      out.push(b);
+    });
+    const p = el('button', 'primary', last);
+    p.addEventListener('click', onLast);
+    out.push(p);
+    return out;
+  }
+  function buildMobCard(research){
+    const c = CROCO[research.id], st = resStatus(research), rows = research.rows || [];
+    const box = el('div', 'mcard');
+    box.dataset.mid = research.id;
+    const open = () => mobOpen(research.id);
+    const top = el('div', 'mcard-top');
+    const pic = (rows.find(r => r.image) || {}).image;
+    if(pic){
+      const img = document.createElement('img');
+      img.className = 'mcard-img'; img.loading = 'lazy'; img.referrerPolicy = 'no-referrer'; img.src = pic;
+      top.appendChild(img);
+    }else top.appendChild(el('div', 'mcard-img'));
+    const main = el('div', 'mcard-main');
+    const tags = el('div', 'mcard-tags');
+    if(c) tags.appendChild(el('span', 'croco-v ' + (c.verdict || ''), CROCO_V[c.verdict] || c.verdict));
+    if(statusFilter === 'all' || skuQuery) tags.appendChild(el('span', 'tag', STATUS_LABEL[st]));
+    if((research.parentSku || '').trim()) tags.appendChild(el('span', 'tag', research.parentSku.trim()));
+    if(research.waitGo && st === 'adopted') tags.appendChild(el('span', 'tag todo', '✍ 書き込み待ち'));
+    else if(st !== 'rejected' && !has1688(research)) tags.appendChild(el('span', 'tag todo', '1688 URLなし'));
+    if(tags.childNodes.length) main.appendChild(tags);
+    main.appendChild(el('div', 'mcard-t', research.title || (rows[0] || {}).competitor || '（名前なし）'));
+    // 粗利は、計算できる候補のうちいちばん良いもの
+    let best = null;
+    rows.forEach(r => {
+      const p = computeProfit(r, computeCost(r));
+      if(p.rate != null && (!best || p.rate > best.p.rate)) best = {r, p};
+    });
+    const r0 = best ? best.r : rows[0] || {};
+    const n = el('div', 'mcard-n');
+    n.appendChild(document.createTextNode([
+      has(r0.price) ? '¥' + Number(r0.price).toLocaleString('ja-JP') : '',
+      has(r0.monthlySales) ? '月' + r0.monthlySales + '個' : '',
+      has(r0.reviewCount) ? 'レビュー' + r0.reviewCount : ''].filter(Boolean).join('・')));
+    if(best){
+      n.appendChild(document.createElement('br'));
+      n.appendChild(document.createTextNode('粗利 '));
+      n.appendChild(el('b', best.p.amount < 0 ? 'neg' : '', fmtMoney(best.p.amount) + '（' + fmtRate(best.p.rate) + '）'));
+    }
+    main.appendChild(n);
+    top.appendChild(main);
+    top.addEventListener('click', open);
+    box.appendChild(top);
+    if(c && c.summary && st !== 'rejected'){
+      const s = el('div', 'mcard-s', c.summary);
+      s.addEventListener('click', open);
+      box.appendChild(s);
+    }
+    const ng = c && st === 'active' ? (c.checks || []).filter(x => x.ok === false) : [];
+    if(ng.length) box.appendChild(el('div', 'mcard-ng',
+      ng.map(x => '✗ ' + x.label + (x.value != null && x.value !== '' ? '：' + x.value : '')).join('　')));
+    if(st === 'active' || st === 'hold'){
+      const act = el('div', 'mcard-act');
+      mobButtons(research, 'くわしく・採用', open).forEach(b => act.appendChild(b));
+      box.appendChild(act);
+    }
+    return box;
+  }
+  function drawMobBars(){
+    const mob = isMob();
+    if(!mob) MOB_ID = '';
+    document.body.classList.toggle('mob', mob);
+    document.body.classList.toggle('mob-detail', mob && !!MOB_ID);
+    mobNav.textContent = ''; mobAct.textContent = ''; mobAct.classList.remove('on');
+    if(!mob || !MOB_ID) return;
+    const list = listedResearches(), i = list.findIndex(r => String(r.id) === MOB_ID);
+    const back = el('button', null, '← 一覧');
+    back.addEventListener('click', mobBack);
+    mobNav.appendChild(back);
+    mobNav.appendChild(el('span', 'pos', i >= 0 ? (i + 1) + ' / ' + list.length : ''));
+    [['前へ', i - 1], ['次へ', i + 1]].forEach(([l, n]) => {
+      const b = el('button', null, l);
+      b.disabled = i < 0 || !list[n];
+      b.addEventListener('click', () => mobOpen(list[n].id, true));
+      mobNav.appendChild(b);
+    });
+    const r = state.researches.find(x => String(x.id) === MOB_ID);
+    if(r && ADOPTED_STATUSES.indexOf(r.status) < 0){
+      mobButtons(r, '採用にする', () => mobJudge(r, 'adopted')).forEach(b => mobAct.appendChild(b));
+      mobAct.classList.add('on');
+    }
+  }
+  document.querySelector('.toolbar').prepend(mobNav);
+  document.body.appendChild(mobAct);
+  document.getElementById('mobMoreBtn').addEventListener('click', () => document.body.classList.toggle('mob-more'));
+
   // 仕入れ先のURLの入れ替え。表は横に長くスマホでは触れないので、欄を1つだけ出す
   function buildFocusUrl(research){
     const box = el('div', 'fc-url');
@@ -14321,6 +14643,11 @@ if(FIREBASE_CONFIG.databaseURL){
   // 手で動かしてあれば rank、無ければ adoptedAt（新しいほど上）。
   function visibleResearches(){
     if(FOCUS.id) return state.researches.filter(r => String(r.id) === FOCUS.id);
+    if(isMob() && MOB_ID) return state.researches.filter(r => String(r.id) === MOB_ID);
+    return listedResearches();
+  }
+  // 絞り込みに合う枠を、見せる順に並べたもの
+  function listedResearches(){
     const adoptedRank = r => (ADOPTED_STATUSES.indexOf(r.status) >= 0 ? 0 : 1);
     const key = r => (r.rank != null ? r.rank : -(r.adoptedAt || 0));
     return state.researches.filter(matchesFilter).sort((a, b) => {
@@ -14335,8 +14662,9 @@ if(FIREBASE_CONFIG.databaseURL){
     rowUpdaters = [];
     rowRefreshers = [];
     container.innerHTML = '';
-    const vis = visibleResearches();
-    vis.forEach(r => container.appendChild(buildResearch(r)));
+    drawMobBars();
+    const vis = visibleResearches(), cards = isMob() && !MOB_ID;
+    vis.forEach(r => container.appendChild(cards ? buildMobCard(r) : buildResearch(r)));
     if(!vis.length){
       container.appendChild(el('div', 'filter-empty',
         FOCUS.id ? 'この商品はシートにありません（読み込み中か、消されています）。' : skuQuery
@@ -14425,6 +14753,7 @@ if(FIREBASE_CONFIG.databaseURL){
       try{ localStorage.setItem(FILTER_KEY, statusFilter); }catch(e){}
     }
     render(); scheduleSave();
+    if(isMob()){ mobOpen(state.researches[0].id); return; }
     window.scrollTo({top: 0, behavior:'smooth'});
   });
 
@@ -14574,14 +14903,14 @@ if(FIREBASE_CONFIG.databaseURL){
       }
     }
     async function open(){
-      const ov = el('div');
+      const ov = el('div', 'cand-ov');
       ov.style.cssText = 'position:fixed;inset:0;background:rgba(15,23,42,.45);z-index:9999;display:flex;align-items:flex-start;justify-content:center;overflow:auto;padding:30px 10px';
-      const box = el('div');
+      const box = el('div', 'cand-box');
       box.style.cssText = 'background:#fff;border-radius:10px;max-width:1100px;width:100%;padding:16px 18px;box-shadow:0 10px 40px rgba(0,0,0,.25)';
       ov.appendChild(box);
       ov.addEventListener('click', e => { if(e.target === ov) ov.remove(); });
       document.body.appendChild(ov);
-      const head = el('div');
+      const head = el('div', 'cand-head');
       head.style.cssText = 'display:flex;align-items:center;gap:10px;margin-bottom:6px';
       head.appendChild(el('b', null, '🤖 クロコの候補'));
       const close = el('button', 'mini', '閉じる');
@@ -14611,7 +14940,7 @@ if(FIREBASE_CONFIG.databaseURL){
             + (i === 0 ? 'background:#ecfdf5;color:#065f46' : 'background:#f1f5f9;color:#334155');
           list.appendChild(h);
         }
-        const card = el('div');
+        const card = el('div', 'cand-card');
         card.style.cssText = 'display:flex;gap:12px;border-top:1px solid #e5e7eb;padding:10px 0';
         const a = document.createElement('a');
         a.href = 'https://www.amazon.co.jp/dp/' + encodeURIComponent(c.asin);
@@ -14620,12 +14949,15 @@ if(FIREBASE_CONFIG.databaseURL){
         img.src = c.image || ''; img.referrerPolicy = 'no-referrer'; img.loading = 'lazy';
         img.style.cssText = 'width:110px;height:110px;object-fit:contain;border:1px solid #e5e7eb;border-radius:6px;background:#fff';
         a.appendChild(img); card.appendChild(a);
-        const body = el('div'); body.style.cssText = 'flex:1;min-width:0;font-size:13px;line-height:1.7';
+        const body = el('div', 'cand-body'); body.style.cssText = 'flex:1;min-width:0;font-size:13px;line-height:1.7';
+        // スマホでは、写真の横に名前と数字、その下に幅いっぱいで説明とボタンを置く
+        const main = el('div', 'cand-main'), more = el('div', 'cand-more');
+        body.appendChild(main); body.appendChild(more);
         const mark = c.verdict === 'go' ? '◎' : c.verdict === 'maybe' ? '○' : '';
-        const t = el('div', null, (mark ? mark + ' ' : '') + (c.title || c.asin));
-        t.style.cssText = 'font-weight:700';
-        body.appendChild(t);
-        body.appendChild(el('div', null,
+        const t = el('div', 'cand-t', (mark ? mark + ' ' : '') + (c.title || c.asin));
+        t.style.fontWeight = '700';
+        main.appendChild(t);
+        main.appendChild(el('div', null,
           yenOf(c.price) + '　★' + (c.rating ?? '—') + '（' + (c.reviews ?? '—') + '件）'
           + (c.bought ? '　過去1か月で' + c.bought + '点以上' : '')
           + (c.same_count != null ? '　同じ形 ' + c.same_count : '')
@@ -14633,9 +14965,9 @@ if(FIREBASE_CONFIG.databaseURL){
           + (c.source === 'aba' ? '　📈伸びている言葉' : c.source === 'own' ? '　🔗うちの商品の関連' + (c.seed ? '（' + c.seed + '）' : '')
             : c.source === 'scout' ? '　🔎セラースカウトから' + (c.seed ? '（' + c.seed + '）' : '')
             : c.source === 'sprout' ? '　🌱伸び始めの市場' : '')));
-        if(c.summary){ const s1 = el('div', null, c.summary); s1.style.color = '#0f172a'; body.appendChild(s1); }
-        (c.notes || []).forEach(n => { const d = el('div', null, n); d.style.cssText = 'font-size:12px;color:#475569'; body.appendChild(d); });
-        const acts = el('div'); acts.style.cssText = 'display:flex;gap:8px;margin-top:6px';
+        if(c.summary){ const s1 = el('div', null, c.summary); s1.style.color = '#0f172a'; more.appendChild(s1); }
+        (c.notes || []).forEach(n => { const d = el('div', null, n); d.style.cssText = 'font-size:12px;color:#475569'; more.appendChild(d); });
+        const acts = el('div', 'cand-act'); acts.style.cssText = 'display:flex;gap:8px;margin-top:6px';
         const take = el('button', 'primary', 'シートに入れる');
         take.onclick = async () => { take.disabled = true; await takeIn(c); card.remove(); refreshCount(); };
         const skip = el('button', 'mini', '見送り');
