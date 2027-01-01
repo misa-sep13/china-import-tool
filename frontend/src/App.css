@@ -271,7 +271,10 @@ input:focus, select:focus, textarea:focus { border-color: #e94560; }
   .modal { padding: 18px 14px; }
   .research-page { height: calc(100dvh - 70px); }
   .main-content:has(.research-page) { padding: 54px 6px 0; }
-  .tab-scroll { overflow-x: auto; }
+  .tab-scroll { overflow-x: auto; scrollbar-width: none; }
+  .tab-scroll::-webkit-scrollbar { display: none; }
+  .research-page .tab-scroll { gap: 6px !important; margin-bottom: 6px !important; }
+  .research-page .tab-scroll .btn { padding: 7px 11px; font-size: 12.5px; }
   .tab-scroll > * { flex-shrink: 0; }
   /* 16pxより小さい欄は、押すと画面が勝手に拡大される */
   .main-content input:not([type=checkbox]):not([type=radio]),
