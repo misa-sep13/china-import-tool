@@ -1066,7 +1066,7 @@
     .mcard-s{font-size:13px;line-height:1.65;margin-top:8px;cursor:pointer;}
     .mcard-ng{font-size:12px;color:#991b1b;margin-top:4px;line-height:1.6;}
     .mcard-act{display:flex;gap:8px;margin-top:10px;}
-    .mcard-act button{flex:1;min-height:44px;font-size:14px;}
+    .mcard-act button{flex:1;min-height:44px;font-size:14px;padding-left:4px;padding-right:4px;white-space:nowrap;}
     .mcard-act button.primary{flex:1.5;}
     /* 下に固定する判断ボタン */
     body.mob.mob-detail .mob-act.on{display:flex;gap:8px;position:fixed;left:0;right:0;bottom:0;z-index:40;
@@ -13385,7 +13385,7 @@ if(FIREBASE_CONFIG.databaseURL){
   // 1ページ目の写真。クロコが選んだ物だけ大きく出し、全部はボタンで開く
   const CROCO_PH_KIND = {rival:'ライバル品', same:'同じ形（数えた）', caution:'注意（数えない）'};
   const crocoFast = f => f === true ? '早く届く' : f === false ? '海外発送など' : '届く日不明';
-  function crocoPhCard(it){
+  function crocoPhCard(it, official){
     const a = document.createElement('a');
     a.className = 'croco-ph ' + (it.kind || '');
     a.href = 'https://www.amazon.co.jp/dp/' + encodeURIComponent(it.asin || '');
@@ -13396,29 +13396,39 @@ if(FIREBASE_CONFIG.databaseURL){
     a.appendChild(img);
     const t = el('div', 't');
     t.appendChild(el('span', 'k', CROCO_PH_KIND[it.kind] || it.kind || ''));
-    t.appendChild(el('div', null, (it.price || '-') + '・レビュー' + (it.reviews == null ? '0' : it.reviews)));
-    t.appendChild(el('div', 'n', (it.pos ? it.pos + '位' : '') + (it.sponsored ? '（広告）' : '') + '・' + crocoFast(it.fast)));
+    if(official){   // 公式の検索ではレビュー数・届く早さ・広告が分からない（0件と書かない）
+      t.appendChild(el('div', null, it.price ? '¥' + Number(it.price).toLocaleString() : '-'));
+      t.appendChild(el('div', 'n', [it.pos ? it.pos + '番目' : '', it.brand || ''].filter(Boolean).join('・')));
+    } else {
+      t.appendChild(el('div', null, (it.price || '-') + '・レビュー' + (it.reviews == null ? '0' : it.reviews)));
+      t.appendChild(el('div', 'n', (it.pos ? it.pos + '位' : '') + (it.sponsored ? '（広告）' : '') + '・' + crocoFast(it.fast)));
+    }
     if(it.note) t.appendChild(el('div', 'n', it.note));
     a.appendChild(t);
     return a;
   }
   function buildCrocoPhotos(ph){
     const wrap = el('div');
-    const head = el('div', 'croco-ph-title', '📷 1ページ目（「' + (ph.keyword || '') + '」で検索）でクロコが見た物');
-    const btn = el('button', null, '1ページ目を全部見る');
+    // 競合が多くて公式の検索だけで決めた枠は、keyword の終わりに「（公式の検索）」が付く
+    const kw = String(ph.keyword || '').replace(/\s*（公式の検索）\s*$/, '');
+    const official = kw !== String(ph.keyword || '');
+    const label = official ? '公式の検索を全部見る' : '1ページ目を全部見る';
+    const head = el('div', 'croco-ph-title', '📷 ' + (official ? 'Amazon公式の検索' : '1ページ目') + '（「' + kw + '」で検索）でクロコが見た物');
+    const btn = el('button', null, label);
     head.appendChild(btn);
     wrap.appendChild(head);
     const row = el('div', 'croco-phs');
     const order = {rival:0, same:1, caution:2};
     ph.items.slice().sort((a, b) => (order[a.kind] ?? 9) - (order[b.kind] ?? 9))
-      .forEach(it => row.appendChild(crocoPhCard(it)));
+      .forEach(it => row.appendChild(crocoPhCard(it, official)));
     wrap.appendChild(row);
     let all = null;
     btn.onclick = async () => {
-      if(all){ all.remove(); all = null; btn.textContent = '1ページ目を全部見る'; return; }
+      if(all){ all.remove(); all = null; btn.textContent = label; return; }
       btn.textContent = '読み込み中…';
       try{
-        const r = await fetch(API_BASE + '/amazon-serp?keyword=' + encodeURIComponent(ph.keyword || ''), {headers: apiHeaders()});
+        const r = await fetch(API_BASE + '/amazon-serp' + (official ? '/official' : '') + '?keyword=' + encodeURIComponent(kw), {headers: apiHeaders()});
+        if(!r.ok) throw new Error(r.status);
         const d = await r.json();
         all = el('div', 'croco-all');
         (d.items || []).forEach(it => {

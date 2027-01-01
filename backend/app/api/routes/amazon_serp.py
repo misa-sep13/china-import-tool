@@ -567,6 +567,12 @@ async def sheet(keyword: str, mark: str = "", organic: int = 0, cols: int = 6,
 OFFICIAL_PAGES = 2   # 1回20件なので40件
 
 
+def _small(u: str) -> str:
+    """公式の写真は元の大きさ（2,000px前後）で来るので、小さい版のURLにする。"""
+    import re
+    return re.sub(r"(/images/I/[^/.]+)\.(jpg|jpeg|png)$", r"\1._AC_UL200_.\2", u)
+
+
 def _official_items(keyword: str, pages: int = OFFICIAL_PAGES) -> list:
     """公式の検索で出た商品（最大 pages×20件）。値段が取れなければ空のまま返す。"""
     import urllib.parse
@@ -588,7 +594,7 @@ def _official_items(keyword: str, pages: int = OFFICIAL_PAGES) -> list:
                         if x.get("marketplaceId") == mp), [])
             im = next((x for x in ims if x.get("variant") == "MAIN"), ims[0] if ims else {})
             out.append({"pos": len(out) + 1, "asin": asin, "title": (s.get("itemName") or "")[:120],
-                        "brand": s.get("brand") or "", "image": im.get("link") or "", "price": ""})
+                        "brand": s.get("brand") or "", "image": _small(im.get("link") or ""), "price": ""})
         token = (data.get("pagination") or {}).get("nextToken")
         if not token:
             break

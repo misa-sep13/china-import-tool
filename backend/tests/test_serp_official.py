@@ -55,4 +55,6 @@ for kw, code in (("壊れた語", 502), ("  ", 400)):
         assert 0
     except HTTPException as e:
         assert e.status_code == code
+assert m._small("https://m.media-amazon.com/images/I/71a+b-C.jpg") == "https://m.media-amazon.com/images/I/71a+b-C._AC_UL200_.jpg"
+assert m._small("main-A1") == "main-A1"
 print("OFFICIAL OK")
