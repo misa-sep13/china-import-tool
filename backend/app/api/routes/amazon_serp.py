@@ -560,7 +560,95 @@ async def sheet(keyword: str, mark: str = "", organic: int = 0, cols: int = 6,
     return await photo_sheet(items, {m.strip() for m in mark.split(",") if m.strip()}, cols)
 
 
-async def photo_sheet(items: list, marks: set, cols: int = 6):
+# ── 公式の検索（カタログAPI）で先に数える ──────────────────────
+# 1ページ目は拡張が1時間に1〜3語しか読めないので、まず公式の検索で同じ形の物を数え、
+# 明らかに多い商品は待たずに落とす（2027-01-01に社長と決めた）。
+# レビュー数・販売数・届く早さ・広告かどうかは公式では分からない。
+OFFICIAL_PAGES = 2   # 1回20件なので40件
+
+
+def _official_items(keyword: str, pages: int = OFFICIAL_PAGES) -> list:
+    """公式の検索で出た商品（最大 pages×20件）。値段が取れなければ空のまま返す。"""
+    import urllib.parse
+    from app.services.amazon_api import _call_sp_api, _RESEARCH_MP as mp
+
+    out, token = [], None
+    for _ in range(pages):
+        q = {"marketplaceIds": mp, "keywords": keyword, "includedData": "summaries,images",
+             "pageSize": 20}
+        if token:
+            q["pageToken"] = token
+        data = _call_sp_api("/catalog/2022-04-01/items?" + urllib.parse.urlencode(q))
+        for it in data.get("items") or []:
+            asin = it.get("asin") or ""
+            if not asin or any(x["asin"] == asin for x in out):
+                continue
+            s = next((x for x in it.get("summaries") or [] if x.get("marketplaceId") == mp), {})
+            ims = next((x.get("images") or [] for x in it.get("images") or []
+                        if x.get("marketplaceId") == mp), [])
+            im = next((x for x in ims if x.get("variant") == "MAIN"), ims[0] if ims else {})
+            out.append({"pos": len(out) + 1, "asin": asin, "title": (s.get("itemName") or "")[:120],
+                        "brand": s.get("brand") or "", "image": im.get("link") or "", "price": ""})
+        token = (data.get("pagination") or {}).get("nextToken")
+        if not token:
+            break
+
+    by = {x["asin"]: x for x in out}
+    asins = list(by)
+    for i in range(0, len(asins), 20):
+        p = urllib.parse.urlencode({"MarketplaceId": mp, "Asins": ",".join(asins[i:i + 20])})
+        try:
+            pr = _call_sp_api("/products/pricing/v0/competitivePrice?ItemType=Asin&" + p)
+        except Exception:
+            continue   # 値段は参考なので、取れなくても写真で数えられる
+        for row in pr.get("payload") or []:
+            tgt = by.get(row.get("ASIN") or "")
+            cps = (((row.get("Product") or {}).get("CompetitivePricing") or {})
+                   .get("CompetitivePrices") or [])
+            amt = next((a for a in ((((c.get("Price") or {}).get("ListingPrice") or {}).get("Amount"))
+                                    for c in cps) if a), None)
+            if tgt and amt:
+                tgt["price"] = str(round(float(amt)))
+    return out
+
+
+_official_cache: dict = {}   # 語 → (読んだ時刻, 結果)。一覧と写真で2回引かないため
+
+
+def _official(keyword: str) -> list:
+    now = datetime.now(timezone.utc)
+    kw = keyword.strip()
+    if not kw:
+        raise HTTPException(400, "検索する言葉がありません")
+    for k in [k for k, v in _official_cache.items() if now - v[0] > timedelta(hours=1)]:
+        _official_cache.pop(k, None)
+    if kw not in _official_cache:
+        try:
+            _official_cache[kw] = (now, _official_items(kw))
+        except Exception as e:
+            raise HTTPException(502, f"公式の検索が読めませんでした: {str(e)[:200]}")
+    return _official_cache[kw][1]
+
+
+@router.get("/official")
+def official(keyword: str):
+    """公式の検索で出た商品の一覧。広告・レビュー数・届く早さは分からない。"""
+    items = _official(keyword)
+    return {"keyword": keyword.strip(), "count": len(items), "items": items}
+
+
+@router.get("/official/sheet")
+async def official_sheet(keyword: str, mark: str = "", cols: int = 6):
+    """公式の検索で出た商品の写真を1枚に並べる。"""
+    from starlette.concurrency import run_in_threadpool
+    items = await run_in_threadpool(_official, keyword)
+    if not items:
+        raise HTTPException(404, "公式の検索で1件も出ませんでした")
+    return await photo_sheet(items, {m.strip() for m in mark.split(",") if m.strip()}, cols,
+                             brief=True)
+
+
+async def photo_sheet(items: list, marks: set, cols: int = 6, brief: bool = False):
     """商品の写真を1枚のPNGに並べる（セラースカウトのふるいでも使う）。"""
     import asyncio
     import io
@@ -603,6 +691,8 @@ async def photo_sheet(items: list, marks: set, cols: int = 6):
         price = "".join(ch for ch in (it.get("price") or "") if ch.isdigit())
         fast = {True: "P", False: "x"}.get(it.get("fast"), "?")
         label = f"#{it.get('pos')}{' AD' if it.get('sponsored') else ''} {price} r{it.get('reviews') or 0} {fast}"
+        if brief:   # 公式の検索にはレビュー数・届く早さ・広告が無い
+            label = f"#{it.get('pos')} {price}"
         d.rectangle([x, y + th, x + tw - 1, y + th + lab - 1],
                     fill="#ffe0b2" if it.get("sponsored") else "#eeeeee")
         d.text((x + 4, y + th + 3), label, fill="black", font=font)
