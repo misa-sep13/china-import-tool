@@ -223,7 +223,7 @@ def _wait_sig(c: dict) -> str:
 
 def after_check(db: Session, row: AmazonListing, checked: list, ask: list) -> str:
     """Amazonの検証のあと。合格なら知らせ、足りなければ直るのを待つ。"""
-    from app.services import auto_master
+    from app.services import auto_master, line_links
     if _listed(_kids(db, row.id)):
         _put(db, WAIT, row.id, None)
         return "listed"
@@ -235,6 +235,8 @@ def after_check(db: Session, row: AmazonListing, checked: list, ask: list) -> st
         if not ask:             # ask は auto_attrs が聞いている
             auto_master._notify(db, row, "⚠️ Amazonに出品する前に、直すところがあります",
                                 ["・" + x for x in (c["blocking"] + ng)[:8]]
+                                + (["▼借りた仕様を確かめる\n" + line_links.research(row.research_id, line_links.DRAFT)]
+                                   if any("借りた仕様" in x for x in c["blocking"]) else [])
                                 + ["直すと、もう一度確かめてからお知らせします。"])
         return "waiting"
     _put(db, WAIT, row.id, None)

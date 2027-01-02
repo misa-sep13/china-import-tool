@@ -1296,6 +1296,14 @@ def _problems(row: AmazonListing, db: Session) -> list:
         if bad:
             p.append(bad)
 
+    # 原稿がライバルから借りた仕様。もう出品した商品は止めない（直しや子の登録まで止まるため）
+    if row.research_id and row.status != "submitted":
+        from app.services import borrowed_specs, ready_notice
+        if not ready_notice._listed(kids_):
+            why = borrowed_specs.problem(db, row.research_id)
+            if why:
+                p.append(why)
+
     kids = (db.query(AmazonListingChild)
             .filter(AmazonListingChild.listing_id == row.id).all())
     if not kids:

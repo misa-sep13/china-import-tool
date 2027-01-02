@@ -14,7 +14,7 @@ from sqlalchemy.orm import Session
 
 from app.core.database import get_db
 from app.models.draft_job import DraftJob
-from app.services import draft_apply
+from app.services import borrowed_specs, draft_apply
 
 router = APIRouter(prefix="/draft-jobs", tags=["draft-jobs"])
 
@@ -76,6 +76,25 @@ def list_latest(db: Session = Depends(get_db)):
         if k not in out:
             out[k] = _out(j)
     return out
+
+
+@router.get("/specs/{research_id}")
+def get_specs(research_id: str, db: Session = Depends(get_db)):
+    """原稿がライバルから借りた仕様と、実物で確かめたか。"""
+    return {"items": borrowed_specs.items(db, research_id)}
+
+
+class SpecIn(BaseModel):
+    key: str
+    ok: bool
+
+
+@router.put("/specs/{research_id}")
+def put_spec(research_id: str, body: SpecIn, db: Session = Depends(get_db)):
+    if body.key not in {x["key"] for x in borrowed_specs.items(db, research_id)}:
+        raise HTTPException(409, "原稿が書き直されています。開き直してください")
+    borrowed_specs.confirm(db, research_id, body.key, body.ok)
+    return {"items": borrowed_specs.items(db, research_id)}
 
 
 @router.get("/queue")
@@ -272,10 +291,12 @@ def _notify_ready(db: Session, j: DraftJob) -> None:
         from app.services import croco_notice, line_links, secretary_line
         if not secretary_line.is_configured():
             return
+        n = sum(1 for x in borrowed_specs.items(db, j.research_id) if not x["ok"])
         croco_notice.push(
             db, "📝 出品原稿がそろいました\n" + croco_notice.label_of(db, j.research_id, j.title or "")
             + "\n\n読んで、よければ「🐊 読んだので進める」を押してください"
             "（SKU・商品マスタ→画像外注へ指示書→初回発注数の確認まで進みます）"
+            + (f"\n\n⚠️ ライバルから借りた仕様が{n}件あります。出品までに実物で確かめてください" if n else "")
             + "\n\n▼読んで進める\n" + line_links.research(j.research_id, line_links.DRAFT))
     except Exception:
         pass

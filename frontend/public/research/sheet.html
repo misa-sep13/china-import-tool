@@ -873,6 +873,12 @@
   .rv-ed{display:flex;flex-direction:column;gap:6px;margin-top:6px;}
   .rv-sub{font-size:11px;color:var(--ink-3);font-weight:700;}
   .rv-cnt{font-size:10.5px;color:var(--ink-3);align-self:flex-end;}
+  .rv-specs{border:1px solid #f59e0b;background:#fffbeb;border-radius:var(--r);padding:10px 12px;margin:10px 0;display:flex;flex-direction:column;gap:8px;}
+  .rv-specs.done{border-color:#a7f3d0;background:#f0fdf4;}
+  .rv-spec{display:flex;gap:10px;align-items:flex-start;cursor:pointer;min-height:32px;}
+  .rv-spec input{width:20px;height:20px;flex:none;margin:1px 0 0;}
+  .rv-spec b,.rv-spec small{display:block;overflow-wrap:anywhere;}
+  .rv-spec small{color:#64748b;}
   .rv-foot{border-top:1px solid var(--line);padding-top:12px;display:flex;flex-direction:column;gap:6px;}
   .rv-tools{margin-top:14px;border-top:1px dashed var(--line-2);padding-top:10px;}
   .rv-tools > summary{cursor:pointer;font-size:11.5px;color:var(--ink-3);font-weight:700;}
@@ -8018,6 +8024,7 @@ if(FIREBASE_CONFIG.databaseURL){
           + '3. 画像作成指示書をChatworkで送る（送り先：' + roomName + '）\n'
           + '4. 初回発注数とVINEを聞く（状況確認シートとLINEに届きます）\n\n'
           + (research.handoffAt ? '※前に一度進めています（' + draftWhen(research.handoffAt) + '）。もう一度送ります。\n\n' : '')
+          + (specsLeft() ? '⚠ ライバルから借りた仕様が' + specsLeft() + '件、未確認です。画像にも使われることがあるので、先に確かめるのがおすすめです。\n\n' : '')
           + '発注数に答えるまで、発注はされません。\n'
           + 'よろしいですか？')) return;
       goBtn.disabled = true;
@@ -8254,6 +8261,7 @@ if(FIREBASE_CONFIG.databaseURL){
       if(busy) msgs.unshift('🐊 クロコが毎時45分ごろ（夜中も）に書きます。シートを閉じていても進みます');
       if(research.planStage === 'waiting')
         msgs.unshift('🐊 先に商品構成（色・サイズ・セット）を組んでいます（毎時45分ごろ）。組み終わったら、シートを開いたときに原稿を頼みます');
+      if(!stepFilled.step1() && fewRivalsMsg(research)) msgs.push('⚠ ' + fewRivalsMsg(research));
       if(!has1688(research)) msgs.unshift('⛔ ' + NO_URL_MSG);
       else if(research.waitStock) msgs.unshift('⛔ ' + NO_STOCK_MSG);
       rvMsg.textContent = msgs.join('\n');
@@ -8265,15 +8273,17 @@ if(FIREBASE_CONFIG.databaseURL){
     }
     ['step1', 'step2', 'step3'].forEach(k => {
       const key = draftKey(research.id, k);
-      (DRAFT_VIEWS[key] = DRAFT_VIEWS[key] || new Set()).add(drawChips);
+      (DRAFT_VIEWS[key] = DRAFT_VIEWS[key] || new Set()).add(() => { drawChips(); loadSpecs(); });
     });
     redoAll.addEventListener('click', () => {
       const row = DRAFT_ROWS[draftKey(research.id, 'step1')];
       if(!row) return;
       const filled = stepFilled.step1() || stepFilled.step2() || stepFilled.step3();
+      const few = fewRivalsMsg(research);
+      if(!filled && few && !ask(few + '。\n\nこのまま書かせますか？')) return;
       if(filled && !ask('クロコにSTEP1から書き直させますか？\n\n'
           + '書き直した答えが届くと、今の原稿（タイトル・キーワード・説明・画像指示書）は置き換わります。'
-          + '\n届くまでは今の原稿がそのまま残ります。')) return;
+          + '\n届くまでは今の原稿がそのまま残ります。' + (few ? '\n\n⚠ ' + few + '。' : ''))) return;
       // 構成がまだ無い枠は、先に構成を組ませてから書き直させる（採用時と同じ順）
       if(has1688(research) && !research.planStage && !(PLANS[research.id] && PLANS[research.id].plan)
          && !(research.titleChildren || []).some(c => c && (c.name || '').trim())){
@@ -8422,6 +8432,61 @@ if(FIREBASE_CONFIG.databaseURL){
       edit(ed){ mirror(ed, gTa, 18); },
     });
 
+    // ⚠ ライバルから借りた仕様。確かめるまで、サーバーが出品を止める（services/borrowed_specs.py）
+    const spBox = el('div', 'rv-specs');
+    spBox.style.display = 'none';
+    rv.appendChild(spBox);
+    let specs = [], spFor = '';
+    const specsLeft = () => specs.filter(x => !x.ok).length;
+    function drawSpecs(){
+      spBox.innerHTML = '';
+      spBox.style.display = specs.length ? '' : 'none';
+      if(!specs.length) return;
+      const left = specsLeft();
+      spBox.classList.toggle('done', !left);
+      spBox.appendChild(el('b', null, left ? '⚠ ライバルから借りた仕様（未確認 ' + left + '件）' : '✅ ライバルから借りた仕様は、全部確認済みです'));
+      if(left) spBox.appendChild(el('div', 'an-note',
+        '自社の情報に無いため、ライバルのページから仮に使っています。実物か1688で確かめ、違っていたら上の原稿を直してから印を付けてください。全部済むまで出品されません。'));
+      const msg = el('div', 'an-status warn');
+      specs.forEach(x => {
+        const lab = el('label', 'rv-spec');
+        const cb = document.createElement('input');
+        cb.type = 'checkbox'; cb.checked = !!x.ok;
+        const tx = el('span');
+        tx.appendChild(el('b', null, x.name + (x.value ? '：' + x.value : '')));
+        const why = x.text.split(/[｜|]/).slice(1).join('｜').trim();
+        if(why) tx.appendChild(el('small', null, why));
+        cb.addEventListener('change', async () => {
+          cb.disabled = true;
+          try{
+            const r = await fetch(API_BASE + '/draft-jobs/specs/' + encodeURIComponent(research.id),
+              {method: 'PUT', headers: Object.assign({'Content-Type': 'application/json'}, apiHeaders()),
+               body: JSON.stringify({key: x.key, ok: cb.checked})});
+            const j = await r.json().catch(() => ({}));
+            if(!r.ok) throw new Error(j.detail || r.status);
+            specs = j.items || [];
+            drawSpecs();
+          }catch(e){ cb.checked = !cb.checked; cb.disabled = false; msg.textContent = '保存できませんでした：' + (e.message || e); }
+        });
+        lab.appendChild(cb); lab.appendChild(tx); spBox.appendChild(lab);
+      });
+      spBox.appendChild(msg);
+    }
+    // 借りた仕様が書いてある答えのときだけ読みに行く（枠の数だけ通信しないため）
+    async function loadSpecs(){
+      const js = ['step1', 'step2', 'step3'].map(k => DRAFT_JOBS[draftKey(research.id, k)]).filter(Boolean);
+      const sig = js.map(j => j.id + j.status).join(',');
+      if(!API_BASE || sig === spFor) return;
+      spFor = sig;
+      if(!js.some(j => j.status !== 'applied' || /暫定(採用|利用)/.test(j.answer || ''))){ specs = []; drawSpecs(); return; }
+      try{
+        const r = await fetch(API_BASE + '/draft-jobs/specs/' + encodeURIComponent(research.id), {headers: apiHeaders()});
+        if(!r.ok) throw new Error(r.status);
+        specs = (await r.json()).items || [];
+        drawSpecs();
+      }catch(e){ spFor = ''; }
+    }
+
     // 下：送り先と「読んだので進める」
     const rvFoot = el('div', 'rv-foot');
     const rvFootNote = el('span', 'an-note');
@@ -8431,6 +8496,7 @@ if(FIREBASE_CONFIG.databaseURL){
 
     function refreshRv(){
       items.forEach(it => it.draw());
+      loadSpecs();
       try{ drawChips(); }catch(e){}
       const ready = goRow.style.display !== 'none';
       rvFootNote.textContent = ready ? ''
@@ -12596,6 +12662,16 @@ if(FIREBASE_CONFIG.databaseURL){
   // 在庫を持たない店だけの枠は、サーバーが409で断る。そのときのURLを覚えておき、
   // 入れ替わったら続きから進める（catchUpStock）
   const NO_STOCK_MSG = '在庫を持たない（受注生産の）店なので、原稿は書かせていません。表の「1688 URL」を、在庫のある別の店に入れ替えると、自動で続きを進めます';
+  // ライバルが少ないと、その1人の誤りや書き方がそのまま原稿に写る。止めはせず、頼む前に知らせる
+  const MIN_RIVALS = 3;
+  function rivalCount(research){
+    return new Set(matRows(research).map(r => r.asin.trim().toUpperCase())).size;
+  }
+  function fewRivalsMsg(research){
+    const n = rivalCount(research);
+    return n >= MIN_RIVALS ? '' : 'ライバルが' + n + '人しか入っていません。' + MIN_RIVALS
+      + '人以上のASINを表に入れてから書かせると、共通の不満が分かり、1人の誤った情報に引きずられにくくなります';
+  }
   function stockKey(research){
     return [(research.mainUrl || '').trim()].concat(allUrls1688(research)).filter(Boolean).sort().join('|');
   }
@@ -12892,6 +12968,8 @@ if(FIREBASE_CONFIG.databaseURL){
       const sku = (research.parentSku || '').trim();
       list.textContent = [
         (has1688(research) ? '✅' : '⬜') + ' 1688 URL（必須）',
+        (fewRivalsMsg(research) ? '⬜ ライバル ' + rivalCount(research) + '人（' + MIN_RIVALS + '人以上がおすすめ。表に行を足してASINを入れる）'
+          : '✅ ライバル ' + rivalCount(research) + '人'),
         (sku ? '✅ 親SKU：' + sku : '⬜ 親SKU（空なら、あとで自動で決めます）'),
         (kids().length ? '✅ バリエーション：' + kids().join('・')
           : memo() ? '✅ バリエーション：コメント・商品補足のとおりにクロコが組みます'
@@ -12935,6 +13013,8 @@ if(FIREBASE_CONFIG.databaseURL){
     const msg = el('span', 'an-status');
     btn.addEventListener('click', async () => {
       if(!has1688(research)){ msg.textContent = '1688のURLを入れてから押してください'; msg.classList.add('warn'); return; }
+      const few = fewRivalsMsg(research);
+      if(few && !ask(few + '。\n\nこのまま進めますか？')) return;
       btn.disabled = true; msg.classList.remove('warn'); msg.textContent = '頼んでいます…';
       delete research.waitGo;
       scheduleSave();
@@ -13101,6 +13181,8 @@ if(FIREBASE_CONFIG.databaseURL){
       const j = DRAFT_JOBS[key];
       if(j && j.status === 'ready'
          && !ask('まだ欄に入れていないクロコの答えがあります。捨てて書き直させますか？')) return;
+      const few = kind === 'step1' ? fewRivalsMsg(research) : '';
+      if(few && !ask(few + '。\n\nこのまま書かせますか？')) return;
       request(false);
     });
     viewBtn.addEventListener('click', () => {
