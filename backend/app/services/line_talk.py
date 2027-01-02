@@ -57,6 +57,34 @@ def signature_ok(body: bytes, signature: str) -> bool:
     return hmac.compare_digest(want, signature.encode("utf-8", "replace"))
 
 
+def check_webhook() -> list:
+    """各アカウントのWebhookの設定と、LINEから試しに届けた結果。鍵は返さない。"""
+    from app.services.secretary_line import _accounts
+    base = "https://api.line.me/v2/bot/"
+    out = []
+    for n, token, _ in _accounts():
+        if not token:
+            continue
+        h = {"Authorization": f"Bearer {token}"}
+        row = {"no": n}
+        try:
+            who = httpx.get(base + "info", headers=h, timeout=10).json()
+            row.update(name=who.get("displayName"), basic_id=who.get("basicId"),
+                       chat_mode=who.get("chatMode"))
+            r = httpx.get(base + "channel/webhook/endpoint", headers=h, timeout=10)
+            d = r.json()
+            row.update(url=d.get("endpoint"), active=d.get("active"))
+            if d.get("endpoint"):
+                # 返ってくる番号が401なら、入れた鍵が別のアカウントのもの
+                t = httpx.post(base + "channel/webhook/test", headers=h, json={}, timeout=20).json()
+                row.update(test_ok=t.get("success"), test_status=t.get("statusCode"),
+                           test_reason=t.get("reason"))
+        except Exception as e:
+            row["error"] = type(e).__name__
+        out.append(row)
+    return out
+
+
 def accepts(ev: dict) -> bool:
     """ゆなさん本人が、1対1の画面で送ったメッセージだけ受ける。"""
     src = ev.get("source") or {}

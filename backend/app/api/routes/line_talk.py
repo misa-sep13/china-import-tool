@@ -33,6 +33,12 @@ def state():
     return {"secret": bool(settings.LINE_CHANNEL_SECRET), "croco": svc.croco_ready()}
 
 
+@router.get("/webhook-check")
+def webhook_check():
+    """どのアカウントにWebhookが入っていて、届くか。知らせは送らない。"""
+    return {"items": svc.check_webhook()}
+
+
 @router.post("/take")
 def take(db: Session = Depends(get_db)):
     return svc.take(db)
