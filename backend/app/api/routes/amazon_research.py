@@ -1700,6 +1700,23 @@ def list_reviews(db: Session = Depends(get_db)):
     return {r.research_key: _review_out(r) for r in db.query(AmazonResearchReview).all()}
 
 
+def _too_many_without_proof(checks: list, photos: Optional[dict]) -> bool:
+    """「公式の検索で同じ形が多すぎる」と落とすのに、数えた物が10ブランド分そろっていないか。
+
+    2027-01-02：靴底の滑り止め（型抜き4枚）で、切って使うシートやロールまで同じ形に数えて
+    「15ブランド」と落とした。社長が見たら2〜3人だった。数えた物を出させて、人も見直せるようにする。
+    """
+    hit = any(isinstance(c, dict) and "5セラー" in str(c.get("label") or "") and c.get("ok") is False
+              and "公式の検索" in str(c.get("value") or "") and "社長が確認" not in str(c.get("value") or "")
+              for c in checks)
+    if not hit:
+        return False
+    same = {(i.get("brand") or i.get("asin") or "").strip().lower()
+            for i in ((photos or {}).get("items") or [])
+            if isinstance(i, dict) and i.get("kind") == "same"}
+    return len(same - {""}) < 10
+
+
 @router.put("/reviews/{research_key}")
 def put_review(research_key: str, body: ReviewIn, db: Session = Depends(get_db)):
     from app.models.amazon_research import AmazonResearchReview
@@ -1707,6 +1724,13 @@ def put_review(research_key: str, body: ReviewIn, db: Session = Depends(get_db))
         raise HTTPException(400, "verdict は go / maybe / judge / no のどれかです")
     r = (db.query(AmazonResearchReview)
          .filter(AmazonResearchReview.research_key == research_key).first())
+    shown = body.photos if body.photos is not None else (json.loads(r.photos) if r and r.photos else None)
+    if _too_many_without_proof(body.checks, shown):
+        raise HTTPException(422, (
+            "「同じ形が多すぎる」で落とすときは、数えた物を photos.items に kind=same で10ブランド以上入れてください。"
+            "写真を見直し、ライバルと同じ形だけを数えます。自分で切るシート・ロールと、型抜き済みの物は別の形。"
+            "形・使う場所・セットの中身が違う物も別。色違い・同じブランドは1つ。"
+            "数え直して10未満なら、多すぎるとはせず、1ページ目を頼んで ok=null で待ちます。"))
     if not r:
         r = AmazonResearchReview(research_key=research_key)
         db.add(r)
