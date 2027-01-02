@@ -28,33 +28,57 @@ STALE_HOURS_DP = 24 * 7   # レビューはそう変わらないので1週間
 # 続けて読むとAmazonが検索結果を返さなくなる（2026-12-16に20語を1分ほどで
 # 読ませて、後半10語が丸ごと「検索結果が読めませんでした」になった）。
 # 拡張は5分ごとに queue を見に来るので、直前に読んでからこの秒数が経つまでは
-# 空で返し、1回につき1語だけ読ませる。急がないかわりに弾かれない。
-# 2026-12-28：5分おきに夜通し（19時間で191回）読ませたらロボット確認を出された。
-# 16分以上空けて1語にし、読めなければ間隔を広げる（社長の案）。
-#   直近24時間に読めなかった回数 0回→16分、1回→30分、2回以上→60分
-# 拡張は5分ごとに見に来るので、16分は実際には20分前後になる。
+# 空で返し、1回につき1語だけ読ませる。
+#
+# 待つのは「弾かれたのを解いてもらう」ため。Amazonに「人間ですか？」の確認画面を
+# 出されたらBOTと見なされているので、間を空けてから試すと解けていることがある。
+# なので弾かれていないあいだは短く読み、弾かれたときだけ間を広げる。
+#   2026-12-28：5分おきに夜通し（19時間で191回）読ませたらロボット確認を出された
+#   2026-12-28〜2027-01-02：16分おき（1日63回）では一度も出ていない
+# 5分は速すぎて16分は空きすぎなので、平常は間を取って8分にする（2027-01-02）。
+# 拡張は5分ごとに見に来るので、8分は実際には10分前後になる。
+SERP_GAP_OK_MIN = 8           # 弾かれていないときの間隔
+
+# 弾かれた回数（直近24時間）ごとに空ける分数。1回目→16分、2回目→30分、3回目以降→60分
 SERP_GAPS_MIN = (16, 30, 60)
 
-# 広げても3回続けて読めなければ、Amazonに弾かれているとみて休む時間。
-# 頼みは残しておき、休みが明けたら1語だけ試す（また読めなければ、また休む）。
+# 広げても3回続けて弾かれれば、Amazonに止められているとみて休む時間。
+# 頼みは残しておき、休みが明けたら1語だけ試す（また弾かれれば、また休む）。
 BLOCK_ERRORS = 3
 BLOCK_REST_SEC = 6 * 3600
 
 # これより前の失敗は5分おきに読んでいた頃のものなので数えない
 PACE_FROM = datetime(2026, 12, 27, 23, 30, tzinfo=timezone.utc)
 
+# 「弾かれた」と見なすエラー。ロボット確認はもちろん、検索結果が丸ごと読めないのも
+# 止められている時に出る（2026-12-16）。
+# レビュー（dp:）が読めないのは、レビューが無い／画面の形が変わっただけなので数えない。
+BLOCKED_SIGNS = ("ロボット確認", "検索結果が読めません")
 
-def _pace(statuses: list) -> tuple:
-    """直近24時間の結果（新しい順の done / error）から（空ける秒数, 休み中か）を決める。"""
+
+def _blocked(status: Optional[str], error: Optional[str]) -> bool:
+    """この1件は、Amazonに弾かれたものか。"""
+    return status == "error" and any(s in (error or "") for s in BLOCKED_SIGNS)
+
+
+def _pace(results: list) -> tuple:
+    """直近24時間の結果（新しい順の (status, error)）から（空ける秒数, 休み中か）を決める。
+
+    弾かれていないあいだは SERP_GAP_OK_MIN で読む。弾かれていたら、その回数だけ
+    間を広げて、解けるのを待つ。
+    """
+    blocked = [_blocked(st, er) for st, er in results]
     streak = 0
-    for st in statuses:
-        if st != "error":
+    for b in blocked:
+        if not b:
             break
         streak += 1
     if streak >= BLOCK_ERRORS:
         return BLOCK_REST_SEC, True
-    errors = sum(1 for st in statuses if st == "error")
-    return SERP_GAPS_MIN[min(errors, len(SERP_GAPS_MIN) - 1)] * 60, False
+    times = sum(1 for b in blocked if b)
+    if not times:
+        return SERP_GAP_OK_MIN * 60, False
+    return SERP_GAPS_MIN[min(times - 1, len(SERP_GAPS_MIN) - 1)] * 60, False
 
 
 PRIME_DAYS = 4   # 読んだ日からこの日数以内に届く案内があれば「早く届く」（FBA＝primeと同じ扱い）
@@ -127,7 +151,7 @@ class RequestIn(BaseModel):
 FRONT_AT = datetime(2000, 1, 1, tzinfo=timezone.utc)
 MID_AT = datetime(2000, 1, 2, tzinfo=timezone.utc)
 
-# 急がない検索語をためておく上限。1時間に3語ほどしか読めないので、これ以上足しても
+# 急がない検索語をためておく上限。1時間に6語ほどしか読めないので、これ以上足しても
 # 読む頃には古くなる。精査・セラースカウト・レビュー（dp:）は数えない
 WAIT_MAX = 40
 
@@ -188,10 +212,10 @@ def queue(db: Session = Depends(get_db)):
             last = last.replace(tzinfo=timezone.utc)
         waited = (now - last).total_seconds()
         since = max(now - timedelta(hours=24), PACE_FROM)
-        recent_st = [x[0] for x in db.query(AmazonSerp.status)
+        recent_rs = [(x[0], x[1]) for x in db.query(AmazonSerp.status, AmazonSerp.error)
                      .filter(AmazonSerp.fetched_at >= since)
                      .order_by(AmazonSerp.fetched_at.desc()).all()]
-        gap, resting = _pace(recent_st)
+        gap, resting = _pace(recent_rs)
         if waited < gap:
             # 間が空いてからの見回りで読む
             out = {"keywords": [], "pending": pending, "wait_sec": int(gap - waited),
