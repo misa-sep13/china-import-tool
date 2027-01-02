@@ -26,6 +26,10 @@ router = APIRouter(prefix="/amazon-research", tags=["amazon-research"])
 # また上限を付けるときは数字を入れる（None＝上限なし）。
 DAILY_LIMIT: Optional[int] = None
 
+# 🖼見せ方で勝てる市場（source=image。2027-01-02 社長と決めた）は1日3件まで。
+# 同じ形が5件を超えても残す枠なので、ここだけは数で歯止めをかける
+IMAGE_DAILY_LIMIT = 3
+
 
 def _out(c: AmazonCandidate) -> dict:
     try:
@@ -149,6 +153,8 @@ def add_candidates(body: CandsIn, db: Session = Depends(get_db)):
     jst = timezone(timedelta(hours=9))
     start = datetime.now(jst).replace(hour=0, minute=0, second=0, microsecond=0)
     today = db.query(AmazonCandidate).filter(AmazonCandidate.created_at >= start).count()
+    images = (db.query(AmazonCandidate)
+              .filter(AmazonCandidate.created_at >= start, AmazonCandidate.source == "image").count())
     added, updated, over = [], [], []
     for it in body.items:
         asin = (it.asin or "").strip().upper()
@@ -159,6 +165,11 @@ def add_candidates(body: CandsIn, db: Session = Depends(get_db)):
             if DAILY_LIMIT is not None and today >= DAILY_LIMIT:
                 over.append(asin)
                 continue
+            if it.source == "image":
+                if images >= IMAGE_DAILY_LIMIT:
+                    over.append(asin)
+                    continue
+                images += 1
             c = AmazonCandidate(asin=asin, status="new")
             db.add(c)
             today += 1
