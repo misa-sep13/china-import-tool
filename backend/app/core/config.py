@@ -64,6 +64,12 @@ class Settings(BaseSettings):
     LINE_TO_4: Optional[str] = None
     LINE_CHANNEL_TOKEN_5: Optional[str] = None
     LINE_TO_5: Optional[str] = None
+    # LINEで話しかけてもらうとき、本当にLINEから届いたかを確かめる鍵。
+    # いつものアカウントのチャネルシークレット。空なら受け取らない
+    LINE_CHANNEL_SECRET: Optional[str] = None
+    # LINEの文章をクロコに渡すときに起こす、クラウドの定期タスクの番号と合言葉
+    CROCO_TALK_TRIGGER: Optional[str] = None
+    CROCO_TALK_TOKEN: Optional[str] = None
 
     # Gemini（Google AI Studio）。A+やサムネの画像を作るのに使う。
     # キーはそのまま課金につながるのでサーバー側だけで持つ

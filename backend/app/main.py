@@ -49,6 +49,7 @@ from app.api.routes import qty_asks as qty_ask_routes
 from app.api.routes import product_plans as product_plan_routes
 from app.api.routes import draft_jobs as draft_job_routes
 from app.api.routes import secretary as secretary_routes
+from app.api.routes import line_talk as line_talk_routes
 from app.models import automation_run as automation_run_models
 from app.models import invoice as invoice_models
 from app.models import order_history as order_history_models
@@ -104,6 +105,7 @@ from app.models import qty_ask as qty_ask_models  # noqa: F401
 from app.models import yamato_claim as yamato_claim_models  # noqa: F401
 from app.models import product_plan as product_plan_models  # noqa: F401
 from app.models import draft_job as draft_job_models  # noqa: F401
+from app.models import line_talk as line_talk_models  # noqa: F401
 
 def _migrate():
     from sqlalchemy import text, inspect
@@ -2623,6 +2625,19 @@ async def _taotaro_inquiries():
                   f"（返事が要るもの{out.get('need', 0)}件）")
 
 
+async def _line_talk_retry():
+    """LINEの言葉にクロコの返事が無いとき、もう一度起こす。"""
+    def _run():
+        from app.core.database import SessionLocal
+        from app.services.line_talk import tick
+        db = SessionLocal()
+        try:
+            return tick(db)
+        finally:
+            db.close()
+    await asyncio.to_thread(_run)
+
+
 async def _secretary_notify():
     """秘書の毎朝の知らせ。送る時刻になっていれば1通だけ送る。
 
@@ -2825,6 +2840,7 @@ async def _scheduler_loop():
         # 5分ごと: 秘書の毎朝の知らせ。送る時刻かどうかは中で見る
         if tick % 5 == 0:
             await _job("秘書の知らせ", _secretary_notify())
+            await _job("LINEの返事待ち", _line_talk_retry())
         # 20分ごと: タオタロウの動画をチャットワークへ。
         # 動画は1通数MBあるので、見出しだけ見て新しいものだけ落とす
         if tick % 20 == 0:
@@ -2981,7 +2997,7 @@ _AUTH_OWNER_ONLY_PREFIXES = ("/api/settings", "/api/rakuten/settings",
                             "/api/cost-histories")
 # 外注さんには読ませない。秘書には支払い・給与・税理士とのやり取りまで
 # 並ぶので、画面を隠すだけでなくAPIごと止める
-_AUTH_OWNER_ONLY_READ = ("/api/secretary", "/api/image-intake", "/api/ship-go", "/api/automations",
+_AUTH_OWNER_ONLY_READ = ("/api/secretary", "/api/line-talk", "/api/image-intake", "/api/ship-go", "/api/automations",
                          # 会計は帳簿がまるごと見える
                          "/api/accounting",
                          # 振込先と角印つきの請求書が出る。送信もここから
@@ -3096,6 +3112,10 @@ async def auth_middleware(request: _StarletteRequest, call_next):
     # 照らし合わせ、合わなければ何もしない。POSTのこの1本だけ
     if (request.method == "POST"
             and path == "/api/work-status/login-code/sms"):
+        return await call_next(request)
+    # LINEで話しかけられたものを受け取る口。LINEからはログインできないので通す。
+    # 本当にLINEからかは、ルートの側で署名を確かめる。POSTのこの1本だけ
+    if request.method == "POST" and path == "/api/line-talk/webhook":
         return await call_next(request)
     # 動画を外注さんに見てもらう口。ログインを渡せない相手なので、
     # URLに入れた合言葉だけで開けるようにする。GETだけで、その1本だけ。
@@ -3248,6 +3268,7 @@ app.include_router(qty_ask_routes.router, prefix="/api")
 app.include_router(product_plan_routes.router, prefix="/api")
 app.include_router(draft_job_routes.router, prefix="/api")
 app.include_router(secretary_routes.router, prefix="/api")
+app.include_router(line_talk_routes.router, prefix="/api")
 app.include_router(research_routes.router, prefix="/api")
 app.include_router(wholesale.router, prefix="/api")
 app.include_router(product_draft_routes.router, prefix="/api")
