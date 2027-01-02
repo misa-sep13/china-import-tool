@@ -1744,7 +1744,7 @@
             <tr><td>4. 粗利</td><td><b>30%以上、かつ1個500円以上</b><br>（1,000円未満は30%以上だけ）</td>
               <td>タオタロウオーダーアシストで原価を見てシートに入力。目安は第0章（1,500円→13元 / 2,000円→22元 / 3,000円→35元）。<b>1,500円未満はシートの計算した粗利率で判断</b>（目安表はありません）</td></tr>
             <tr><td>5. 競合</td><td><b>1ページ目に5セラー以下</b></td>
-              <td>同じ商品を売るセラー数。<b>「スポンサー」も「高評価」枠も広告なのでノーカン</b>、<b><span class="man-prime"><i>✓</i>prime</span> 無しもノーカン</b>（シートには記入）。数え方は第0章</td></tr>
+              <td>同じ商品を売るセラー数。<b>「スポンサー」も「高評価」枠も広告なのでノーカン</b>、<b><span class="man-prime"><i>✓</i>prime</span> 無しもノーカン</b>（シートには記入）。数え方は第0章。<br><b>🖼見せ方で勝てる市場</b>（その商品を名指しする検索語が週500〜9,000回くらい検索されていて、1ページ目の画像がほとんど白抜きの商品だけ）なら、6セラー以上でもOK。1枚目の画像で差をつけるための枠です（2027-01-02に足しました）</td></tr>
             <tr><td>6. 大きさ</td><td><b>三辺合計60cm・1kg以内</b><br>（2,000円以上は80cm・2kgまで）</td>
               <td>梱包したときの大きさ。<b>三辺合計80cm超・2kg超は不可</b>（2026-12-13に足しました）。国際送料とFBAの保管料で利益が残りません。<b>家具・大型ラック・大型の収納ボックス・布団・カーペット・椅子・テーブル・ベビーカー・大型のペット用品・かさばる衣類・傘・突っ張り棒のような長物は、数字を見る前に外します。</b>同じ売価なら、小さくて軽いほうが良い商品です</td></tr>
             <tr><td>7. 低評価の不満</td><td><b>自社で直せる</b></td>
@@ -3339,7 +3339,7 @@ if(FIREBASE_CONFIG.databaseURL){
         d.style.cssText = 'border:1px solid #dbe3f0;background:#f8fafc;border-radius:8px;padding:8px 12px;margin:8px 0;font-size:13px;line-height:1.8';
         const sm = document.createElement('summary');
         sm.style.cssText = 'cursor:pointer;font-weight:700';
-        sm.textContent = '🤖 クロコの下調べ' + (c.source === 'sprout' ? '　🌱伸び始めの市場' : '') + ((research.rows || []).length > 1 ? '（' + c.asin + '）' : '');
+        sm.textContent = '🤖 クロコの下調べ' + (c.source === 'sprout' ? '　🌱伸び始めの市場' : c.source === 'image' ? '　🖼見せ方で勝てる市場' : '') + ((research.rows || []).length > 1 ? '（' + c.asin + '）' : '');
         d.appendChild(sm);
         if(c.summary) d.appendChild(el('div', null, c.summary));
         (c.notes || []).forEach(n => d.appendChild(el('div', null, '・' + n)));
@@ -14939,15 +14939,22 @@ if(FIREBASE_CONFIG.databaseURL){
       }catch(e){ list.textContent = '読めませんでした'; return; }
       list.textContent = items.length ? '' : 'いまは候補がありません。クロコが1時間おきに探して足していきます。';
       // 🌱は売れ始める前に入る枠。販売数が少なくても載るので、いつもの候補と分けて先に出す
+      // 🖼は同じ形が5件を超えても、1ページ目の画像が弱ければ載る枠。これも分けて出す
       const sprouts = items.filter(c => c.source === 'sprout');
-      if(sprouts.length) items = sprouts.concat(items.filter(c => c.source !== 'sprout'));
-      items.forEach((c, i) => {
-        if(sprouts.length && (i === 0 || i === sprouts.length)){
-          const h = el('div', null, i === 0
-            ? '🌱 伸び始めの市場（' + sprouts.length + '件）　検索が伸びていて、まだ強い商品が少ない市場です。月50個未満の商品も入ります。初回は少なめの数で'
-            : 'いつもの候補（' + (items.length - sprouts.length) + '件）');
-          h.style.cssText = 'font-size:13px;font-weight:700;border-radius:6px;padding:6px 10px;margin:8px 0;'
-            + (i === 0 ? 'background:#ecfdf5;color:#065f46' : 'background:#f1f5f9;color:#334155');
+      const images = items.filter(c => c.source === 'image');
+      const rest = items.filter(c => c.source !== 'sprout' && c.source !== 'image');
+      const heads = [
+        [sprouts, 'background:#ecfdf5;color:#065f46', '🌱 伸び始めの市場（' + sprouts.length + '件）　検索が伸びていて、まだ強い商品が少ない市場です。月50個未満の商品も入ります。初回は少なめの数で'],
+        [images, 'background:#eff6ff;color:#1e40af', '🖼 見せ方で勝てる市場（' + images.length + '件）　検索はあるのに、1ページ目の画像が弱い市場です。同じ形が5件を超えていても入ります。1枚目の画像で差をつけます'],
+        [rest, 'background:#f1f5f9;color:#334155', 'いつもの候補（' + rest.length + '件）'],
+      ];
+      const split = sprouts.length + images.length > 0;
+      items = sprouts.concat(images, rest);
+      items.forEach(c => {
+        const hd = split && heads.find(x => x[0][0] === c);
+        if(hd){
+          const h = el('div', null, hd[2]);
+          h.style.cssText = 'font-size:13px;font-weight:700;border-radius:6px;padding:6px 10px;margin:8px 0;' + hd[1];
           list.appendChild(h);
         }
         const card = el('div', 'cand-card');
@@ -14974,7 +14981,8 @@ if(FIREBASE_CONFIG.databaseURL){
           + '　「' + (c.keyword || '') + '」' + (c.volume ? '（週' + c.volume.toLocaleString('ja-JP') + '回）' : '')
           + (c.source === 'aba' ? '　📈伸びている言葉' : c.source === 'own' ? '　🔗うちの商品の関連' + (c.seed ? '（' + c.seed + '）' : '')
             : c.source === 'scout' ? '　🔎セラースカウトから' + (c.seed ? '（' + c.seed + '）' : '')
-            : c.source === 'sprout' ? '　🌱伸び始めの市場' : '')));
+            : c.source === 'sprout' ? '　🌱伸び始めの市場'
+            : c.source === 'image' ? '　🖼見せ方で勝てる市場' : '')));
         if(c.summary){ const s1 = el('div', null, c.summary); s1.style.color = '#0f172a'; more.appendChild(s1); }
         (c.notes || []).forEach(n => { const d = el('div', null, n); d.style.cssText = 'font-size:12px;color:#475569'; more.appendChild(d); });
         const acts = el('div', 'cand-act'); acts.style.cssText = 'display:flex;gap:8px;margin-top:6px';
